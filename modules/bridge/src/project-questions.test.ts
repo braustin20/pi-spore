@@ -1277,7 +1277,8 @@ it("does not certify a substituted work brief under an approved run name", {
 it("refuses a passed subset of review stages and invalidates a fresh review on proof drift", {
   timeout: 20000,
 }, async () => {
-  const { server, origin, path, launch, edit, evidence } = await taskReviewFixture("light");
+  const { server, origin, path, launch, edit, evidence, work, writeArtifact } =
+    await taskReviewFixture("light");
   const write = (content: string) =>
     asAgent(server, origin.agentId, origin.workspaceId)("POST", "artifacts", {
       scope: "workspace",
@@ -1286,8 +1287,20 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
     }).then((r) => json(r));
   edit(path, "cache");
   await write("fails before, passes after");
-  await launch(false);
+  const partial = await launch(false);
   expect(await evidence()).toBeUndefined();
+  if (!partial) throw new Error("Expected a planned work pass");
+  await writeArtifact("copy.md", partial.brief);
+  await json(
+    await post(
+      server,
+      origin,
+      { ...work, brief: "copy.md", previousRunId: partial.id },
+      "substitute",
+      "pipelines",
+    ),
+    409,
+  );
   await launch(true);
   const result = await evidence();
   expect(result?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);

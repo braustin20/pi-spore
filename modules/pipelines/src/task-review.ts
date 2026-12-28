@@ -291,27 +291,39 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         if (prior && !isDeepStrictEqual(prior, item)) throw unavailable();
         scheduled.set(item.name, item);
       }
-      const started = work.filter(({ run }) => run.workerAgentId && !run.cuts);
-      if (
-        !scheduled.size ||
-        started.length !== scheduled.size ||
-        new Set(started.map(({ run }) => run.name)).size !== started.length
-      )
-        throw unavailable();
-      for (const { run, planId } of work) {
+      const started = new Set<string>();
+      for (const [index, { run, planId }] of work.entries()) {
         if (!run.workerAgentId || run.cuts) continue;
         const plan = plans.find((item) => item.id === planId);
+        const launch = run.name && scheduled.get(run.name);
         if (
-          !plan?.task.runs.some(
-            (r) =>
-              r.kind === "work" &&
-              r.name === run.name &&
-              r.pipeline === run.pipelineId &&
-              matchesBrief(plan, r.brief, run.brief),
-          )
+          !launch ||
+          !plan?.task.runs.some((item) => isDeepStrictEqual(item, launch)) ||
+          launch.pipeline !== run.pipelineId ||
+          !matchesBrief(plan, launch.brief, run.brief)
         )
           throw unavailable();
+        if (run.previousRunId) {
+          const prior = work[index - 1];
+          if (
+            !prior ||
+            prior.run.id !== run.previousRunId ||
+            prior.run.endedAt === undefined ||
+            !prior.run.workerAgentId ||
+            prior.run.cuts ||
+            !run.rootId ||
+            prior.run.rootId !== run.rootId ||
+            prior.planId !== planId ||
+            prior.run.name !== run.name
+          )
+            throw unavailable();
+        } else {
+          if ((run.rootId && run.rootId !== run.id) || started.has(launch.name))
+            throw unavailable();
+          started.add(launch.name);
+        }
       }
+      if (!scheduled.size || started.size !== scheduled.size) throw unavailable();
     }
     const seenProofs = new Set<string>();
     for (const { run, planId } of work) {
@@ -455,6 +467,10 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     },
     current,
     verify,
+    requiresPlan(caller: BridgeCaller) {
+      const context = reader?.context(caller);
+      return !!context && !context.grant.directStart;
+    },
     advanced: (advance: TaskBaseAdvance) => reader?.advanced(advance),
     recovering: (workspaceId: string) => reader?.recovering(workspaceId),
     replacementRequest(task: TaskReview, run: PipelineRun): StartRunRequest {

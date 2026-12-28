@@ -5,7 +5,6 @@ import {
   type PipelineRun,
   type PipelineTurn,
   pipelineElapsed,
-  pipelineHistories,
   stageGroups,
   type Workspace,
 } from "@pi-spore/shared";
@@ -30,6 +29,7 @@ import {
   type Context,
   coordinatorStatus,
   type Destinations,
+  groupFor,
   laneStatus,
   latestGates,
   pipelineStatus,
@@ -234,12 +234,8 @@ function ReviewHistory({ group, links }: { group: PipelineHistory; links: Destin
   );
 }
 
-function phase(
-  lane: Lane,
-  pipeline: PipelineRun | undefined,
-  links: Destinations,
-  group?: PipelineHistory,
-): Step {
+function phase(lane: Lane, links: Destinations, group?: PipelineHistory): Step {
+  const pipeline = group?.current;
   const status = laneStatus(lane);
   const stage = pipeline && active(pipeline) && pipeline.stages[pipeline.stageIndex];
   return {
@@ -302,14 +298,12 @@ export function Work({
   const href = (tab: string) =>
     workspaceDestinationHref({ workspaceId: workspace.id, chatId, tab });
   const run = context && "run" in context ? context.run : undefined;
-  const pipeline = context && !("run" in context) ? context : undefined;
-  const groupFor = (pass?: PipelineRun) =>
-    pass &&
-    pipelineHistories(pipelines.get(pass.workspaceId)?.current ?? [pass]).find(
-      (item) => item.current.id === pass.id,
-    );
-  const group = groupFor(pipeline);
-  const lanes = run?.lanes.toSorted((a, b) => a.wave - b.wave) ?? [];
+  const group = context && !("run" in context) ? groupFor(context, pipelines) : undefined;
+  const pipeline = group?.current;
+  const lanes = (run?.lanes.toSorted((a, b) => a.wave - b.wave) ?? []).map((lane) => {
+    const pass = lanePipeline(lane, pipelines);
+    return { lane, group: pass && groupFor(pass, pipelines) };
+  });
   const status = run
     ? coordinatorStatus(run)
     : pipeline
@@ -321,13 +315,10 @@ export function Work({
         : `Workspace ${workspace.state}`;
   const steps = pipeline
     ? stages(pipeline, links, inspect, group?.revisions)
-    : lanes.map((item) => {
-        const pass = lanePipeline(item, pipelines);
-        return phase(item, pass, links, groupFor(pass));
-      });
+    : lanes.map((item) => phase(item.lane, links, item.group));
   const current = pipeline && active(pipeline) && steps.find((step) => step.current);
   const count = run
-    ? lanes.filter((item) => item.state === "merged").length
+    ? lanes.filter((item) => item.lane.state === "merged").length
     : steps.filter((step) => step.status === "Complete").length;
   const team = (execution: PipelineRun, item: PipelineTurn, owner?: Lane) => (
     <button
@@ -363,14 +354,14 @@ export function Work({
   return (
     <div className="min-h-0 overflow-y-auto px-[22px] py-5 text-[13px] [scrollbar-width:thin] max-md:px-[18px] max-[22rem]:px-[14px]">
       <h2 className="m-0 line-clamp-3 text-[17px] font-semibold" title={workspace.name}>
-        {group?.root.name ?? workspace.name}
+        {group?.title ?? workspace.name}
       </h2>
       <p className="my-2 text-muted">
         {run
           ? `Coordinator · ${run.line}`
           : lane
             ? `Lane · Wave ${lane.wave} · ${laneStatus(lane)}`
-            : group?.root.name
+            : group
               ? workspace.name
               : workspace.line}
       </p>
@@ -386,7 +377,7 @@ export function Work({
             {new Date(
               "run" in context
                 ? context.run.createdAt
-                : (!group?.awaiting && context.endedAt) ||
+                : (!group?.awaiting && pipeline?.endedAt) ||
                     group?.root.createdAt ||
                     context.createdAt,
             ).toLocaleDateString()}
@@ -469,8 +460,8 @@ export function Work({
           )}
           {pipeline && turns(pipeline).map((turn) => team(pipeline, turn))}
           {lanes.map((item) => {
-            const execution = lanePipeline(item, pipelines);
-            return execution && turns(execution).map((turn) => team(execution, turn, item));
+            const execution = item.group?.current;
+            return execution && turns(execution).map((turn) => team(execution, turn, item.lane));
           })}
         </div>
       )}

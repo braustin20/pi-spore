@@ -215,6 +215,12 @@ function reportTitle(turn: PipelineTurn) {
   return `${roleName[turn.role]} reported`;
 }
 
+export function groupFor(pass: PipelineRun, pipelines: Pipelines) {
+  return pipelineHistories(pipelines.get(pass.workspaceId)?.current ?? [pass]).find((group) =>
+    group.passes.some((item) => item.id === pass.id),
+  );
+}
+
 export function activity(context: Context, pipelines: Pipelines, links: Destinations) {
   const events: ActivityEntry[] = [];
   function execution(run: PipelineRun, lane?: Lane) {
@@ -291,9 +297,7 @@ export function activity(context: Context, pipelines: Pipelines, links: Destinat
       });
     }
   } else {
-    const group = pipelineHistories(pipelines.get(context.workspaceId)?.current ?? []).find(
-      (item) => item.current.id === context.id,
-    );
+    const group = groupFor(context, pipelines);
     for (const pass of group?.passes ?? [context]) execution(pass);
   }
   return events.sort((a, b) => a.time - b.time || a.key.localeCompare(b.key));

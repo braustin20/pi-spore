@@ -4198,9 +4198,23 @@ export const pipelinesModule: ServerModule = {
                 stages: [],
               }
             : candidate;
+        const planId =
+          source === "agent" && request.name && !only && !laneLookup?.(workspaceId)
+            ? taskPlanId(confirmations.taskPlans(caller), "work", request)
+            : undefined;
         const prior = previous && prOf(previous);
+        const priorPlanId = previous && storedPr(previous)?.planId;
         if (
           (prior?.task && !isDeepStrictEqual(prior.task.grant, review?.task?.grant)) ||
+          (previous &&
+            (priorPlanId || planId) &&
+            tasks.requiresPlan(caller) &&
+            (!previous.worker_agent_id ||
+              !planId ||
+              priorPlanId !== planId ||
+              previous.name !== request.name ||
+              previous.pipeline_id !== request.pipeline ||
+              previous.brief !== request.brief)) ||
           (prior?.approvalId &&
             (!review?.approvalId ||
               review.agentId !== prior.agentId ||
@@ -4219,10 +4233,6 @@ export const pipelinesModule: ServerModule = {
             review.agentId !== askingAgentId)
         )
           throw new ApiError(409, "review_not_allowed", "No current PR decline for this chat");
-        const planId =
-          source === "agent" && request.name && !only && !laneLookup?.(workspaceId)
-            ? taskPlanId(confirmations.taskPlans(caller), "work", request)
-            : undefined;
         const stageIndex = only ? 1 : 0;
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,

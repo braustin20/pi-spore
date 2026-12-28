@@ -1059,11 +1059,16 @@ gates = ${JSON.stringify(gates)}
     }
   }, 30000);
 
-  it("preserves pre-upgrade Task PR grants without directStart on their original plan-confirmation terms", async () => {
+  it("certifies linked corrections once under the original pre-upgrade Task PR plan", async () => {
     const approve = { summary: "Looks good", verdict: "approve" };
+    const fix = { summary: "Fixed", tests: [{ name: "handles null" }] };
     const fx = await taskPrSetup({
       name: "legacy-grant",
-      script: { worker: [DONE], reviewer: [approve], "adversarial-reviewer": [approve] },
+      script: {
+        worker: [REGRESSION, fix, DONE],
+        reviewer: [REVISE, approve, approve],
+        "adversarial-reviewer": [approve, approve, approve],
+      },
       legacyGrant: true,
     });
     writeFileSync(join(fx.path, "a.txt"), "legacy work\n");
@@ -1088,8 +1093,16 @@ gates = ${JSON.stringify(gates)}
       409,
     );
 
-    // After confirming the pre-upgrade plan, the exact named work run certifies cleanly.
-    const planReceipt = await json<{ homeQuestionId: string }>(
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: "proofs/adds.md",
+        content: "Failed before, passed after",
+      }),
+    );
+    const work = { name: "Work", pipeline: "default", brief: "brief.md" };
+    const final = { ...work, name: "Final" };
+    const planReceipt = await json<{ homeQuestionId: string; requestId: string }>(
       await post(
         fx.server,
         fx.origin,
@@ -1103,7 +1116,10 @@ gates = ${JSON.stringify(gates)}
               { scope: "workspace", path: "plan.md" },
               { scope: "workspace", path: "brief.md" },
             ],
-            taskRuns: [{ name: "Work", kind: "work", pipeline: "default", brief: "brief.md" }],
+            taskRuns: [
+              { ...work, kind: "work" },
+              { ...final, kind: "review" },
+            ],
           },
         },
         "legacy-plan",
@@ -1118,17 +1134,37 @@ gates = ${JSON.stringify(gates)}
         { answers: [{ type: "confirm", yes: true }] },
       ),
     );
-    const { run } = await json<{ run: PipelineRun }>(
-      await post(
-        fx.server,
-        fx.origin,
-        { name: "Work", pipeline: "default", brief: "brief.md" },
-        "planned",
-        "pipelines",
-      ),
-      201,
+    const launch = (body: object, key: string) =>
+      post(fx.server, fx.origin, body, key, "pipelines");
+    const run = async (body: object, key: string) => {
+      const { run } = await json<{ run: PipelineRun }>(await launch(body, key), 201);
+      return untilEnded(fx.server, run.id);
+    };
+    const first = await run({ ...work, bugFix: true }, "planned");
+    expect(first.state).toBe("changes_requested");
+    const correction = { ...work, previousRunId: first.id, freshWorker: true };
+    await json(await launch({ ...correction, brief: "plan.md" }, "wrong-brief"), 409);
+    writeFileSync(join(fx.path, "a.txt"), "corrected work\n");
+    git(fx.path, "commit", "-qam", "correct work");
+    const last = await run(correction, "correct");
+    expect(last.state, last.message).toBe("passed");
+    const reviews = fx.host.use(TaskPrReviewsKey);
+    const evidence = await reviews.taskPrEvidence(fx.workspaceId);
+    const planId = planReceipt.requestId;
+    expect(evidence?.manifests).toMatchObject([
+      { runId: first.id, planId, tests: REGRESSION.tests },
+      { runId: last.id, planId, tests: [...REGRESSION.tests, ...fix.tests] },
+    ]);
+    expect(evidence?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);
+    expect(evidence?.sessions.map((s) => s.agentId)).toEqual(
+      expect.arrayContaining([first.workerAgentId, last.workerAgentId]),
     );
-    expect((await untilEnded(fx.server, run.id)).state).toBe("passed");
-    expect(await fx.host.use(TaskPrReviewsKey).taskPrEvidence(fx.workspaceId)).toBeDefined();
+    const review = { ...final, taskReview: { tests: [] } };
+    expect((await run(review, "reuse")).id).toBe(last.id);
+    expect(await reviews.taskPrEvidence(fx.workspaceId, evidence?.digest)).toEqual(evidence);
+
+    await run(work, "unlinked-duplicate");
+    expect(await reviews.taskPrEvidence(fx.workspaceId)).toBeUndefined();
+    await json(await launch(review, "duplicate-review"), 409);
   }, 30000);
 });

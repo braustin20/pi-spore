@@ -288,6 +288,56 @@ it("keeps the original Work title, findings and links during a fifth implementat
   expect(page.textContent).not.toContain("Outstanding findings");
 });
 
+it("shows current Work and the unnamed root title when the lane points to an older pass", async () => {
+  const { send, links } = await mount("csv", "work");
+  await send("runs:list", parent);
+  const { name: _name, ...unnamed } = base;
+  const first: PipelineRun = {
+    ...unnamed,
+    rootId: base.id,
+    state: "changes_requested",
+    endedAt: minute(14),
+    turns: [task, review],
+  };
+  const next: PipelineRun = {
+    ...base,
+    id: "csv2",
+    rootId: base.id,
+    previousRunId: first.id,
+    name: "Restore columns",
+    stageIndex: 0,
+    createdAt: minute(15),
+    turns: [
+      {
+        ...openReview,
+        runId: "csv2",
+        id: "repair",
+        agentId: "fresh",
+        kind: "task",
+        stage: "implement",
+        stageIndex: 0,
+        role: "worker",
+        createdAt: minute(15),
+        model: "provider/new",
+      },
+    ],
+  };
+  await send("pipelines:csv", next, first);
+  expect(page.querySelector("h2")?.textContent).toBe("default");
+  expect(page.textContent).toContain("Correction 1 · Restore columns");
+  expect(page.textContent).toContain("Revising · implement");
+  expect(page.textContent).toContain("task · Round 2");
+  expect(page.textContent).toContain("provider/new");
+  expect(page.textContent).not.toContain("provider/sonnet");
+  expect(page.textContent).toContain("blockingEmpty rows lose a column.");
+  expect(links()).toContain("#/workspaces/csv/chats/middle?pane=pipeline&run=csv1&turn=review1");
+  expect(links()).toContain("#/workspaces/csv/chats/middle?pane=pipeline&run=csv2");
+  await send("pipelines:csv", { ...next, state: "passed", endedAt: minute(20) }, first);
+  expect(page.textContent).toContain("16 min elapsed");
+  expect(page.textContent).toContain("All complete");
+  expect(page.textContent).not.toContain("Outstanding findings");
+});
+
 it("separates lane failure from stage progress and inspects the linked worker in place", async () => {
   const source = "#/workspaces/export/chats/middle";
   window.location.hash = source;

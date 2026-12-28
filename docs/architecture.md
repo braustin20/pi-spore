@@ -1533,9 +1533,11 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
 - **Work tab.** The runs module registers the default workspace view with `addTab`. It shares the Run tab's
   feeds and timed activity. A coordinator shows lanes by wave and counts merged lanes. The pipeline beside
   each lane and the progress inside a lane workspace start from that lane's `pipelineRunId`. An ordinary
-  workspace shows the active or latest pipeline. Work follows explicit links back to the original task (section 8).
-  It shows total elapsed time, revisions, the current correction, outstanding findings by severity, team status
-  and progress by stage group. Review history folds away and links to the individual passes and verdicts.
+  workspace shows the active or latest pipeline. Work and Pipeline use the original name or, if unnamed, the
+  original pipeline ID. Even when a lane points to an earlier linked pass, Work shows the latest pass in that
+  history (section 8). It shows total elapsed time, revisions, the current correction, outstanding findings
+  by severity, team status and progress by stage group. Review history folds away and links to the individual
+  passes and verdicts.
   No execution means no predicted stages. The Run and Pipeline tabs offer the context picker, logs and controls.
   Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
   Work sheet. The chat pane reads the stage directly from `GET /api/agents/:id`, even for an archived lane,
@@ -3128,7 +3130,9 @@ R11.
     directly without mandatory pre-work `TaskPlan`/`taskRuns` confirmation. Orchestrators and coordinators may adapt
     slice structure, lanes, and corrective work within the approved task scope. Pre-upgrade grants without
     `directStart` preserve their original plan-confirmation, amendment, and replacement-prefix rules (ADR 0254,
-    ADR 0264).
+    ADR 0264). A scheduled implementation counts once across explicitly linked corrections. Every pass must
+    match the same confirmed plan, work name, pipeline and brief. Each keeps its own manifest and contributes
+    authors, tests and proofs to the cumulative review. An unlinked duplicate does not qualify.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?, issue?)` reports a verified base
     advance separately from usable evidence. It certifies either a clean passing
     cumulative review or a single-pass review where a `revise` verdict or completed nonzero nonmandatory local-only
