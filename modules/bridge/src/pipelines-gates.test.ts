@@ -210,6 +210,39 @@ describe("a gate stage", () => {
     }
   });
 
+  it("keeps each proof check ahead of the actions it protected on correction", async () => {
+    const { module, startThrough } = probe();
+    const server = await start({
+      env: scriptEnv({ worker: [REGRESSION], reviewer: [REVISE] }),
+      extraModules: [module],
+    });
+    const proof = 'fail_first = "artifact"';
+    const checks = GATES.replace(IMPLEMENT, withReview());
+    const lint = `\n[[stage]]\nname = "lint"\ngates = ["lint"]\n${proof}\n`;
+    const early = '\n[[stage]]\nname = "early"\ngates = ["test"]\n';
+    const { workspaceId, runId } = await startGates(
+      server,
+      "proof-order",
+      checks + lint,
+      { check: "pass", test: "pass", lint: "pass" },
+      true,
+    );
+    await untilState(server, runId, "changes_requested");
+    for (const weaker of [
+      checks.replace(proof, "") + lint,
+      checks + lint.replace(proof, ""),
+      checks.replace(withReview(), withReview() + early).replace(', "test"', "") + lint,
+      checks.replace(withReview(), withReview() + early) + lint,
+      `${checks}${early}with_previous = true\n${lint}`,
+    ]) {
+      userPipeline(server.paths.root, "p", weaker);
+      await expect(
+        startThrough(workspaceId, { pipeline: "p", brief: "Fix", previousRunId: runId }),
+      ).rejects.toMatchObject({ status: 409, code: "missing_proof" });
+    }
+    expect(ran()).toEqual(["check", "test", "lint"]);
+  });
+
   it("still needs the proof of a regression test that a later run leaves out", async () => {
     const { module, startThrough } = probe();
     const server = await start({

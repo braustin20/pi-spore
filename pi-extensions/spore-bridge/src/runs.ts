@@ -187,10 +187,10 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     name: "revise_lane",
     label: "Revise lane",
     description:
-      "Send a passed, failed or changes-requested lane back with a new brief (an artifact path). The lane's worker gets the brief as a " +
-      "correction, then fresh reviewers and gates check the full change. If the worker chat is gone, the lane's full pipeline " +
-      "runs again. With a model (provider/id), the lane moves to it: a fresh worker on that model runs the lane's full " +
-      "pipeline in the same workspace. The model gets the same checks as a lane's model: Pi must run it, and a model " +
+      "Send a passed, failed or changes-requested lane back with a new brief (an artifact path). Run the same pipeline " +
+      "in the same workspace with fresh reviewers and all declared gates. Reuse a compatible open worker. " +
+      "With a model (provider/id), the lane moves to a fresh worker on that model. " +
+      "The model gets the same checks as a lane's model: Pi must run it, and a model " +
       "above the worker default needs the user's approval.",
     promptSnippet: "Send a lane back with a new brief",
     executionMode: "sequential",

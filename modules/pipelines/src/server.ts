@@ -1809,14 +1809,17 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
-    const coverage = async (run: RunRow) => {
+    const coverage = async (run: RunRow, laneApproval: boolean) => {
       const tests = contributingTests(run.workspace_id, []);
+      if (laneApproval && run.bug_fix && !tests.some((test) => test.regression))
+        throw unavailable();
       const hash = createHash("sha256").update(
         JSON.stringify([rootBrief(run), run.brief, run.bug_fix, tests]),
       );
       for (const test of tests) {
         if (!test.regression) continue;
-        if (!test.proof || !supportsReview(stagesOf(run), true)) throw unavailable();
+        if (!test.proof || (!laneApproval && !supportsReview(stagesOf(run), true)))
+          throw unavailable();
         const { bytes } = await artifacts.readEvidence(run.workspace_id, test.proof);
         if (!bytes.toString().trim()) throw unavailable();
         hash.update(createHash("sha256").update(bytes).digest());
@@ -1839,7 +1842,7 @@ export const pipelinesModule: ServerModule = {
           throw unavailable();
         review.task.material = material;
       } else {
-        const stamp = await coverage(run);
+        const stamp = await coverage(run, !!laneLookup?.(run.workspace_id) && !review.conflict);
         if (review.coverage && review.coverage !== stamp) throw unavailable();
         review.coverage = stamp;
       }
@@ -1903,6 +1906,7 @@ export const pipelinesModule: ServerModule = {
       review: PrReview,
       options?: {
         completedState?: "passed" | "failed";
+        laneApproval?: boolean;
         acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance };
       },
     ) => {
@@ -1921,15 +1925,16 @@ export const pipelinesModule: ServerModule = {
       const snapshot = snapshotOf(run);
       const diff = await renderChanges(run, undefined, review);
       const { inventory, mergeBase } = reviewDigest(diff, review);
+      const laneApproval = options?.laneApproval === true && effectiveRun.state === "passed";
       if (
         !snapshot ||
         snapshot.head !== review.headId ||
-        !supportsReview(view.stages, !!view.bugFix) ||
+        (!laneApproval && !supportsReview(view.stages, !!view.bugFix)) ||
         runGatesLookup?.(run.workspace_id)?.some((name) => !snapshot.actions[name])
       )
         throw new Error("Missing required review or gate coverage on the final commit");
       if (!review.task) {
-        if (!review.coverage || review.coverage !== (await coverage(run)))
+        if (!review.coverage || review.coverage !== (await coverage(run, laneApproval)))
           throw new Error("The reviewed tests or proofs changed");
         const read = async (file: string) =>
           (
@@ -2009,7 +2014,7 @@ export const pipelinesModule: ServerModule = {
           review,
           ...(actor && { actor }),
           ...(options?.acceptance?.input && { acceptance: options.acceptance.input }),
-          strict: !!review.conflict,
+          strict: laneApproval || !!review.conflict,
         }),
       };
     };
@@ -2108,9 +2113,14 @@ export const pipelinesModule: ServerModule = {
           throw new Error("Missing review of the final lane revision");
         await checkPrAuthors(run, review);
         const result = await verifyPr(run, review, {
+          laneApproval: !acceptance,
           acceptance: { caller, ...(acceptance && { input: acceptance }) },
         });
-        if (!("evaluated" in result)) throw unavailable();
+        if (
+          !("evaluated" in result) ||
+          !sameRevision(review, await cleanRevision(run.workspace_id))
+        )
+          throw unavailable();
         requireNewest(run);
         if (!isDeepStrictEqual(requireRun(run.id), run)) throw unavailable();
         const { evaluated } = result;
@@ -2262,6 +2272,7 @@ export const pipelinesModule: ServerModule = {
       if (
         !pr &&
         (group.some((index) => isReviewer(stageOf(run, index))) ||
+          (laneLookup?.(run.workspace_id) && stagesOf(run).some(isReviewer)) ||
           supportsReview(stagesOf(run), !!run.bug_fix))
       ) {
         try {
@@ -3147,7 +3158,10 @@ export const pipelinesModule: ServerModule = {
       const complete = next >= stagesOf(run).length;
       if (complete) {
         const stale = await checkPr(run, prOf(run), async (review) => {
-          const checked = await verifyPr(run, review, { completedState: "passed" });
+          const checked = await verifyPr(run, review, {
+            completedState: "passed",
+            laneApproval: !!laneLookup?.(run.workspace_id) && !review.conflict,
+          });
           if (review.task && "evidence" in checked) {
             review.task.digest = checked.evidence.digest;
             savePr(run, review);
@@ -3715,6 +3729,29 @@ export const pipelinesModule: ServerModule = {
       return mergeTests(merged, explicit);
     };
 
+    const missingGate = (required: string[], available: string[]) => {
+      const remaining = [...available];
+      return required.find((name) => {
+        const index = remaining.indexOf(name);
+        if (index < 0) return true;
+        remaining.splice(index, 1);
+        return false;
+      });
+    };
+
+    // A failed proof stops its own actions and later groups, not parallel siblings.
+    const outsideProof = (stages: PipelineStage[], proof: string) => {
+      const gates: string[] = [];
+      for (const group of stageGroups(stages)) {
+        const members = group.map((index) => stages[index] as PipelineStage);
+        for (const stage of members) {
+          if (stage.name !== proof && stage.gates) gates.push(...stage.gates);
+        }
+        if (members.some((stage) => stage.name === proof)) break;
+      }
+      return gates;
+    };
+
     const requireCorrectionCoverage = (
       previous: RunRow,
       stages: PipelineStage[],
@@ -3731,21 +3768,31 @@ export const pipelinesModule: ServerModule = {
           );
       }
       const gates = stages.flatMap((stage) => stage.gates ?? []);
-      for (const name of mandatoryGates(previous)) {
-        const index = gates.indexOf(name);
-        if (index < 0)
+      const missing = missingGate(mandatoryGates(previous), gates);
+      if (missing)
+        throw new ApiError(
+          409,
+          "missing_gate",
+          `A correction must retain mandatory gate "${missing}"`,
+        );
+      const savedActions = new Set(saved.flatMap((stage) => stage.gates ?? []));
+      for (const proof of saved.filter((stage) => stage.fail_first === "artifact")) {
+        const next = stages.find((stage) => stage.name === proof.name);
+        if (
+          next?.fail_first !== "artifact" ||
+          missingGate(proof.gates ?? [], next.gates ?? []) ||
+          missingGate(
+            outsideProof(stages, proof.name).filter((name) => savedActions.has(name)),
+            outsideProof(saved, proof.name),
+          )
+        )
           throw new ApiError(
             409,
-            "missing_gate",
-            `A correction must retain mandatory gate "${name}"`,
+            "missing_proof",
+            `A correction must retain the fail-first check in "${proof.name}" before its protected actions`,
           );
-        gates.splice(index, 1);
       }
-      if (
-        (saved.some((stage) => stage.fail_first === "artifact") &&
-          !stages.some((stage) => stage.fail_first === "artifact")) ||
-        (supportsReview(saved, !!previous.bug_fix) && !eligible)
-      )
+      if (supportsReview(saved, !!previous.bug_fix) && !eligible)
         throw new ApiError(
           409,
           "missing_proof",
@@ -3908,7 +3955,8 @@ export const pipelinesModule: ServerModule = {
       const reuse =
         previous?.worker_agent_id &&
         !request.freshWorker &&
-        !request.workerModel &&
+        (!request.workerModel ||
+          (laneLookup?.(workspaceId) && previous.worker_model === request.workerModel)) &&
         previous.hash === entry.hash &&
         previous.source === entry.source &&
         unlessGone(() => !agents.isClosed(previous.worker_agent_id as string));

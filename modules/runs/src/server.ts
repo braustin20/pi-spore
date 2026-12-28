@@ -366,8 +366,10 @@ const workerGoneMessage = (lane: LaneRow) =>
 const modelMovedMessage = (lane: LaneRow, model: string) =>
   `Lane "${lane.name}" (${lane.id}): the revise moves it to model ${model}, so it runs the full pipeline "${lane.pipeline}" with a new worker.`;
 
-/** The built-in pipeline that gives a revise brief to the lane's own worker chat. */
-const REVISE_PIPELINE = "revise";
+const hasReview = (pipeline: PipelineRun) =>
+  pipeline.stages.some(
+    (stage) => stage.role === "reviewer" || stage.role === "adversarial-reviewer",
+  );
 
 const conflictMessage = (lane: LaneRow, line: string, files: readonly string[]) =>
   [
@@ -971,7 +973,7 @@ export const runsModule: ServerModule = {
         lane.pipeline_run_id &&
         (acceptance ||
           (!pipelines.conflictOf(lane.pipeline_run_id) &&
-            pipelines.get(lane.pipeline_run_id).stages.some((stage) => stage.role === "reviewer")))
+            hasReview(pipelines.get(lane.pipeline_run_id))))
       ) {
         await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
       }
@@ -1409,32 +1411,16 @@ export const runsModule: ServerModule = {
       const worker = !lane.new_model ? previous?.workerAgentId : undefined;
       const reuse = worker !== undefined && workerPresent(worker);
       const workerModel = lane.new_model ?? lane.model;
-      const shortRevision =
-        reuse &&
-        previous?.stages
-          .slice(1)
-          .every(
-            (stage) =>
-              stage.name === "review" && stage.role === "reviewer" && !stage.model && !stage.tier,
-          );
       let pipelineRunId: string | undefined;
       try {
         const started = await pipelines.start(lane.workspace_id as string, {
           brief,
           name: lane.name,
           askingAgentId: run.coordinator_agent_id,
-          // A revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
-          // the earlier run's test manifest, so a revise that adds no test still has the lane's regression proof.
+          pipeline: lane.pipeline,
           bugFix: lane.bug_fix === 1,
-          ...(lane.pipeline_run_id
-            ? { previousRunId: lane.pipeline_run_id, freshWorker: !reuse }
-            : {}),
-          pipeline: shortRevision
-            ? REVISE_PIPELINE
-            : reuse && previous
-              ? previous.pipelineId
-              : lane.pipeline,
-          ...(!reuse && workerModel ? { workerModel } : {}),
+          ...(previous ? { previousRunId: previous.id, freshWorker: !reuse } : {}),
+          ...(workerModel ? { workerModel } : {}),
         });
         pipelineRunId = started.id;
       } catch (error) {
@@ -1567,7 +1553,7 @@ export const runsModule: ServerModule = {
       const site = { project, integrate, owner, location: { path: owner.path, line: run.line } };
       const pipeline = pipelines.get(pipelineId);
       if (!conflict) {
-        const reviewed = pipeline.stages.some((stage) => stage.role === "reviewer");
+        const reviewed = hasReview(pipeline);
         if (reviewed && !pipeline.headId) throw new Error("Missing reviewed lane revision");
         return {
           ...site,

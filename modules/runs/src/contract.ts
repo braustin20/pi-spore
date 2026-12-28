@@ -35,20 +35,19 @@ export interface Runs {
    */
   startLane(caller: BridgeCaller, request: StartLaneRequest): Promise<Lane>;
   /**
-   * Sends a `passed` or `failed` lane of the caller's run back with a new brief and starts a new pipeline run in its
-   * workspace. With a `model`, the lane runs its own pipeline with a new worker on that model. 409
-   * `lane_not_revisable` for a lane in another state.
+   * Starts a linked pass of the same pipeline for a `passed`, `changes_requested` or `failed` lane.
+   * A model change requires a fresh worker. Other states answer 409 `lane_not_revisable`.
    */
   reviseLane(caller: BridgeCaller, request: ReviseLaneRequest): Promise<Lane>;
   /**
    * Merges a lane of the caller's run into the run line, committing only when the run's gates pass on the merged
-   * tree. Accepts a `passed` lane directly, or a `failed` lane on a running run when its independent review and
-   * mandatory checks completed and the coordinator supplies an attributable explanation / diagnostic evidence.
+   * tree. Checks a passed lane's declared review and gates. A running run may also accept a `failed` or
+   * `changes_requested` lane with full review, mandatory checks and an attributed decision.
    */
   mergeLane(caller: BridgeCaller, request: MergeLaneRequest): Promise<Lane>;
   /**
    * Drops a lane of the caller's run that will not be merged, with the reason as its message. Only a
-   * `waiting`, `passed`, or `failed` lane: anything else answers 409 `lane_not_declinable` naming the state. A
+   * `waiting`, `passed`, `changes_requested` or `failed` lane: otherwise 409 `lane_not_declinable`. A
    * `waiting` lane's lane job is cancelled, and lanes that waited on the declined lane wake. It merges and deletes
    * nothing: the lane's workspace and branch stay. 404 `lane_not_found` for a lane outside the run; 409
    * `run_cancelled` for a cancelled run.
