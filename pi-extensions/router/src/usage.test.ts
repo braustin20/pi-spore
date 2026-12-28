@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ULTRA, ultraView } from "./ultra.js";
 import {
   planState,
   readHeaders,
@@ -9,6 +10,7 @@ import {
   readPlans,
   readStreamEvent,
   readUsageEndpoint,
+  recordUltraMessage,
   windowViews,
   writeReading,
 } from "./usage.js";
@@ -204,6 +206,69 @@ describe("plan files", () => {
     const { plans, errors } = await readPlans(home);
     expect(plans).toEqual([]);
     expect(errors[0]).toMatch(/codex\.json/);
+  });
+});
+
+describe("Ultra snapshots", () => {
+  const monthly = "429 You've reached your monthly Google AI Ultra allowance in third-party apps.";
+  const observe = (at: number, errorMessage?: string) =>
+    recordUltraMessage(
+      home,
+      {
+        role: "assistant",
+        provider: ULTRA,
+        ...(errorMessage ? { stopReason: "error", errorMessage } : { stopReason: "stop" }),
+      },
+      at,
+    );
+  const snapshot = async () => {
+    const plan = await readPlan(home, ULTRA);
+    if (!plan) throw new Error("Missing Ultra snapshot");
+    return plan;
+  };
+
+  it("orders late Ultra decisions separately from the latest ambiguous observation", async () => {
+    await observe(10, monthly);
+    await observe(50, "401 Please sign in again.");
+    await observe(30);
+    await observe(20, monthly);
+    expect(await snapshot()).toMatchObject({ seenAt: 50, ultra: { result: "sign-in" } });
+    expect((await snapshot()).ultra?.exhaustion).toBeUndefined();
+    await observe(40, monthly);
+    await observe(35);
+    expect(await snapshot()).toMatchObject({
+      seenAt: 50,
+      ultra: { result: "sign-in", exhaustion: { seenAt: 40 } },
+    });
+  });
+
+  it("merges concurrent Ultra writes without losing a recovery or refreshing exhaustion", async () => {
+    await observe(10, monthly);
+    const results = await Promise.allSettled([
+      observe(40, "429 Too Many Requests"),
+      observe(30),
+      observe(20, monthly),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+    expect((await snapshot()).ultra?.exhaustion).toBeUndefined();
+    await Promise.all([observe(60, monthly), observe(70, "429 Too Many Requests"), observe(50)]);
+    expect(await snapshot()).toMatchObject({
+      seenAt: 70,
+      ultra: { result: "unknown", exhaustion: { seenAt: 60 } },
+    });
+  });
+
+  it("accepts long Ultra reset estimates within Date range without extending freshness", async () => {
+    const reset = (duration: string) =>
+      observe(1000, `${monthly} Resets in ${duration}. Learn more: https://ai.dev/connect`);
+    await reset("123d 4h");
+    const plan = await snapshot();
+    expect(plan.ultra?.exhaustion?.estimatedResetAt).toBe(1000 + (123 * 24 + 4) * 3_600_000);
+    expect(ultraView(plan, 1000 + 3_600_001, 3_600_000)?.exhaustion?.stale).toBe(true);
+    for (const duration of ["100000000d 0h", "32d 24h", "32d 1m"]) {
+      await reset(duration);
+      expect((await snapshot()).ultra?.exhaustion).toEqual({ seenAt: 1000 });
+    }
   });
 });
 

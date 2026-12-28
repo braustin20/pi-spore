@@ -3,6 +3,7 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   utimesSync,
@@ -18,6 +19,7 @@ import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
 import { vcsGitModule } from "@pi-spore/mod-vcs-git/server";
 import { workspacesModule } from "@pi-spore/mod-workspaces/server";
 import type { ServerModule } from "@pi-spore/module-api";
+import { recordUltraMessage } from "@pi-spore/router";
 import { createTestServer, type TestServer } from "@pi-spore/server-core/testing";
 import {
   CreateWorkspaceResponse,
@@ -73,7 +75,10 @@ beforeEach(async () => {
       workspacesModule,
       agents,
       attentionModule,
-      createUsageModule({ agentDir: join(scratch, "pi-agent") }),
+      createUsageModule({
+        agentDir: join(scratch, "pi-agent"),
+        codexHome: join(scratch, "no-codex"),
+      }),
       otherModule,
     ],
     { startAt: START },
@@ -223,6 +228,58 @@ describe("Home items follow plan files live", () => {
 });
 
 describe("GET /api/usage/plans", () => {
+  it("reports sanitized Ultra results and ages the monthly rejection separately from sign-in and burst errors", async () => {
+    const plans = async () =>
+      parse(
+        UsagePlansResponse,
+        await json(await server.request("GET", "/api/usage/plans")),
+        "plans",
+      ).plans;
+    const monthly =
+      "429 You've reached your monthly Google AI Ultra allowance in third-party apps.";
+    const message = {
+      role: "assistant",
+      provider: "google-ai-ultra",
+      model: "gemini-helium",
+      api: "google-interactions",
+      stopReason: "error",
+      content: [{ type: "text", text: monthly }],
+    };
+    const report = (errorMessage: string, at = START) =>
+      recordUltraMessage(server.paths.root, { ...message, errorMessage }, at);
+    await recordUltraMessage(
+      server.paths.root,
+      { ...message, provider: "google", errorMessage: monthly },
+      START,
+    );
+    expect(await plans()).toEqual([]);
+    for (const error of [
+      "429 Too Many Requests",
+      "429 Quota exceeded. Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then. Learn more: https://ai.dev/connect",
+      "429 Rate limit exceeded (limit: 0 requests per month) gemini-helium is not available on the Google AI Ultra plan. Choose another model.",
+    ]) {
+      await report(error);
+      expect((await plans())[0]?.ultra).toEqual({ result: "unknown", stale: false });
+    }
+    await report("429 Rate limit exceeded (requests per minute)");
+    expect((await plans())[0]?.ultra).toEqual({ result: "transient", stale: false });
+    await report(`${monthly} Resets in 5h 18m. Learn more: https://ai.dev/connect`);
+    const exhaustion = { seenAt: START, estimatedResetAt: START + 318 * 60_000, stale: false };
+    expect(await plans()).toMatchObject([
+      { windows: [], ultra: { result: "exhausted", exhaustion } },
+    ]);
+    const file = readFileSync(join(server.paths.root, "usage", "google-ai-ultra.json"), "utf8");
+    expect(file).not.toContain("429");
+    expect(file).not.toContain("gemini-helium");
+    server.advance(61 * 60_000);
+    await report("401 Please sign in again.", START + 61 * 60_000);
+    expect((await plans())[0]?.ultra).toEqual({
+      result: "sign-in",
+      stale: false,
+      exhaustion: { ...exhaustion, stale: true },
+    });
+  });
+
   it("shows each plan's windows with their age, marks stale ones, and warns over a threshold", async () => {
     writePlan("claude", {
       plan: "claude",

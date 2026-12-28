@@ -1,6 +1,6 @@
 # 0208. Record every model call in a table, with a backfill and a daily rollup
 
-- Status: Accepted
+- Status: Accepted; Ultra error storage amended by [0266](0266-google-ultra-allowance.md)
 - Date: 2026-12-05
 - Requirements: R18.2, R4.7
 - Builds on: [0004](0004-state-in-sqlite.md) (jobs), [0022](0022-usage-tracking.md) (usage module),

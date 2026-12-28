@@ -1,5 +1,6 @@
 import { GOOD, HEAVY_QUESTIONS, type JevAnswers, type Question } from "./jev.js";
 import type { LadderEntry, RouterSettings, ThinkingLevel } from "./settings.js";
+import { ULTRA } from "./ultra.js";
 import type { PlanState } from "./usage.js";
 
 export interface DecideInput {
@@ -47,12 +48,11 @@ export interface Decision {
   resetsAt?: number;
 }
 
-/** The first ladder plan that is not full. A plan with no fresh numbers counts as having room. */
-const openPlan = (
-  settings: RouterSettings,
-  plans: Readonly<Record<string, PlanState>>,
-): string | undefined =>
-  settings.ladders.find((ladder) => plans[ladder.plan]?.room !== "full")?.plan;
+/** Ultra is a physical provider pool, even on a mixed ladder or under a custom label. */
+export function usageKey(plan: string, model: string): string | undefined {
+  if (model.startsWith(`${ULTRA}/`)) return ULTRA;
+  return plan === ULTRA ? undefined : plan;
+}
 
 /**
  * The rung's model on the first plan that is not full, or `wait` when every plan is full. Also used to
@@ -66,14 +66,19 @@ export function ladderChoice(
   const reasons: string[] = [];
   const resets: number[] = [];
   for (const { plan, rungs } of settings.ladders) {
-    const state = plans[plan];
+    const { model, thinking } = rungs[rung - 1] as LadderEntry;
+    const key = usageKey(plan, model);
+    const state = key ? plans[key] : undefined;
     if (state?.room === "full") {
-      reasons.push(`${plan} plan is full`);
+      reasons.push(
+        key === ULTRA
+          ? `${plan}: Google AI Ultra monthly allowance exhausted`
+          : `${plan} plan is full`,
+      );
       if (state.resetsAt !== undefined) resets.push(state.resetsAt);
       continue;
     }
     if (state?.room !== "room") reasons.push(`${plan} usage unknown, treated as room`);
-    const { model, thinking } = rungs[rung - 1] as LadderEntry;
     return { route: "cloud", plan, model, thinking, reasons };
   }
   return {
@@ -137,14 +142,16 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
  */
 export function decide(input: DecideInput): Decision {
   const { settings, local, plans } = input;
-  const plan = openPlan(settings, plans);
-  const pressure = plan !== undefined && plans[plan]?.pressure === true;
+  const cheap = ladderChoice(settings, 1, plans);
+  const key = cheap.plan && cheap.model && usageKey(cheap.plan, cheap.model);
+  const pressure = !!key && plans[key]?.pressure === true;
   const threshold = pressure ? settings.pressureThreshold : settings.threshold;
   const pressureNote = pressure
-    ? [`${plan} usage pressure: straightforward threshold ${threshold}`]
+    ? [`${cheap.plan} usage pressure: straightforward threshold ${threshold}`]
     : [];
 
   const { rung, why } = rungFor(input, threshold);
+  const choice = rung === 1 ? cheap : ladderChoice(settings, rung, plans);
   const rungReasons = why.map((reason) => `rung ${rung}: ${reason}`);
   const base = { rung, pressure, threshold };
 
@@ -162,7 +169,7 @@ export function decide(input: DecideInput): Decision {
       return {
         route: "local",
         ...base,
-        ...(plan === undefined ? {} : { plan }),
+        ...(choice.plan === undefined ? {} : { plan: choice.plan }),
         model: local.model,
         thinking: local.thinking,
         reasons: [...rungReasons, ...pressureNote],
@@ -170,7 +177,6 @@ export function decide(input: DecideInput): Decision {
     }
     notLocal = [block as string];
   }
-  const choice = ladderChoice(settings, rung, plans);
   return {
     ...choice,
     ...base,
