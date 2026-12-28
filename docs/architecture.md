@@ -46,7 +46,11 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   The manager sets `interrupted` before dispatch, not on acceptance. A refusal or handled command
   releases only its own pending dispatch. A queued receipt and its queue update can arrive in either
   order. A finish without a start settles a confirmed start first. Otherwise the manager waits for
-  receipts: one late start can match that finish. Retained steering and follow-up prompts stay protected
+  receipts: one late start receipt can match that finish. If acceptance is unknown (a timeout, transport
+  failure or invalid reply), the caller gets the error, but the manager keeps the dispatch until a start
+  or queue entry identifies it or the session exits. An unmatched finish cannot identify it. Explicitly
+  stopping the session releases the guard and preserves the interruption mark.
+  Retained steering and follow-up prompts stay protected
   through the first queue update, even if the finish preceded acceptance. If the process or server dies
   with work pending, the restored chat is stopped with an interruption notice. Reading history never
   sends another prompt.

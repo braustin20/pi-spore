@@ -144,7 +144,7 @@ interface PendingPrompt {
   continuation: boolean;
   followUp: boolean;
   sentWhileBusy: boolean;
-  disposition?: "started" | "queued";
+  disposition?: "started" | "queued" | "unconfirmed";
   earlyFinishes: Set<symbol>;
   queueCleared?: boolean;
   message: string;
@@ -215,7 +215,7 @@ const confirmedStart = (live: Live) =>
 
 const canStartPrompt = (live: Live, prompt: PendingPrompt): boolean =>
   prompt.disposition === "started" ||
-  (!prompt.disposition &&
+  (prompt.disposition !== "queued" &&
     !prompt.earlyFinishes.size &&
     (!prompt.sentWhileBusy || live.chat.queue.followUp.length === 0));
 
@@ -608,7 +608,13 @@ export class AgentManager {
     try {
       disposition = await process.prompt({ text, images, whileBusy });
     } catch (error) {
-      this.releasePrompt(live, pending, error instanceof PromptUnconfirmed);
+      if (error instanceof PromptUnconfirmed) {
+        // No receipt can claim an earlier finish. A later start or queue entry can still match.
+        pending.disposition = "unconfirmed";
+        pending.earlyFinishes.clear();
+      } else {
+        this.releasePrompt(live, pending);
+      }
       throw error;
     }
     if (live.pendingPrompts.includes(pending)) {
@@ -635,12 +641,11 @@ export class AgentManager {
     };
   }
 
-  private releasePrompt(live: Live, pending: PendingPrompt, unconfirmed = false) {
+  private releasePrompt(live: Live, pending: PendingPrompt) {
     // A start, queue event, settlement or exit may already have consumed this dispatch.
     const index = live.pendingPrompts.indexOf(pending);
     if (index < 0) return;
     live.pendingPrompts.splice(index, 1);
-    if (unconfirmed) live.priorInterruption = true;
     if (!hasTurn(live)) this.markInterrupted(live, live.priorInterruption);
     this.armIdle(live);
   }

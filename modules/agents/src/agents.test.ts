@@ -34,7 +34,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_PNG } from "../test-fixtures/png.mjs";
 import type { AgentChange, Agents, LaunchHook } from "./contract.js";
-import type { Emit, Launch, Runtime, SessionHistory } from "./runtime.js";
+import {
+  type Emit,
+  type Launch,
+  PromptUnconfirmed,
+  type Runtime,
+  type SessionHistory,
+} from "./runtime.js";
 import type { AgentsModuleOptions } from "./server.js";
 import { type AgentEvent, AgentsKey, createAgentsModule } from "./server.js";
 import { reduceAgentList, workspaceStatus } from "./status.js";
@@ -2106,6 +2112,9 @@ describe("runtime sessions", () => {
     { mode: "followUp", order: ["finish", "receipt", "snapshot"] },
     { mode: "followUp", order: ["finish", "snapshot", "receipt"] },
     { mode: "followUp", order: ["snapshot", "finish", "receipt"] },
+    { mode: "followUp", order: ["unconfirmed", "finish", "snapshot"] },
+    { mode: "followUp", order: ["unconfirmed", "finish"] },
+    { mode: "followUp", order: ["finish", "unconfirmed"] },
   ] as const)(
     "protects a pre-start $mode through $order until settlement",
     async ({ mode, order }) => {
@@ -2129,6 +2138,9 @@ describe("runtime sessions", () => {
             followUp: mode === "followUp" ? ["pending"] : [],
           });
           expect.soft(status(id)).toBe("busy");
+        } else if (step === "unconfirmed") {
+          fake.accept.reject(new PromptUnconfirmed("Lost receipt"));
+          await expect(result).rejects.toThrow("Lost receipt");
         } else {
           fake.accept.resolve("queued");
           await result;
@@ -2145,8 +2157,10 @@ describe("runtime sessions", () => {
         expect.soft(replace.status).toBe(409);
         expect.soft(close.status).toBe(409);
       }
-      emit({ kind: "queue", steering: [], followUp: [] });
-      expect.soft(interruptionMark(id)).toBe(1);
+      if (order.some((step) => step === "snapshot")) {
+        emit({ kind: "queue", steering: [], followUp: [] });
+        expect.soft(interruptionMark(id)).toBe(1);
+      }
       emit({ kind: "started" });
       expect(interruptionMark(id)).toBe(1);
       emit({ kind: "finished", outcome: "completed", retainsQueue: true });
@@ -2157,6 +2171,35 @@ describe("runtime sessions", () => {
       expect(interruptionMark(id)).toBe(0);
     },
   );
+
+  it("protects only unconsumed dispatches with lost receipts from idle eviction until stop", async () => {
+    const fake = memoryRuntime();
+    await setup({ ...fake.options, maxLive: 1 });
+    const { agentId: id } = await makeAgent();
+    const { agentId: other } = await makeAgent("other");
+    const manager = agentsModule.manager();
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    const emit = fake.sessions.get(id);
+    if (!emit) throw new Error("Missing session");
+    emit({ kind: "started" });
+    emit({ kind: "finished", outcome: "completed" });
+    fake.accept.reject(new PromptUnconfirmed("Lost receipt"));
+    await expect(result).rejects.toThrow("Lost receipt");
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(0);
+
+    await expect(manager.prompt(id, "pending")).rejects.toThrow("Lost receipt");
+    const waiting = manager.prompt(other, "handled");
+    expect.soft(manager.liveCount()).toBe(1);
+    expect.soft(status(id)).toBe("idle");
+    expect.soft(status(other)).toBe("waiting");
+    await manager.stop(id);
+    await waiting;
+    expect(status(id)).toBe("stopped");
+    expect(manager.isWorking(id)).toBe(false);
+    expect(interruptionMark(id)).toBe(1);
+  });
 
   it("settles a confirmed start ahead of an unresolved dispatch on early finish", async () => {
     const fake = memoryRuntime(["queue"]);
