@@ -218,7 +218,10 @@ let streaming = false;
 let abortRun = null;
 /** Set while a `bash:<command>` run waits for its `bash-done` command. */
 let bashDone = null;
+const steering = [];
 const followUps = [];
+const publishQueue = () =>
+  write({ type: "queue_update", steering, followUp: followUps.map((entry) => entry.label) });
 const queueReplyGate = process.env.FAKE_PI_HOLD_QUEUE_REPLIES;
 const promptGate = process.env.FAKE_PI_HOLD_PROMPT;
 const heldPrompt =
@@ -605,7 +608,7 @@ async function scripted(text) {
   }
 }
 
-async function run(text, images = [], queuedFollowUp, emitStart = true, startResponse) {
+async function run(text, images = [], emitStart = true, startResponse) {
   streaming = true;
   let aborted = false;
   abortRun = () => {
@@ -619,9 +622,7 @@ async function run(text, images = [], queuedFollowUp, emitStart = true, startRes
         `${JSON.stringify(startResponse)}\n${JSON.stringify({ type: "agent_start" })}\n`,
       );
     else write({ type: "agent_start" });
-  }
-  if (queuedFollowUp !== undefined)
-    write({ type: "queue_update", steering: [], followUp: queuedFollowUp });
+  } else publishQueue();
   const user = {
     role: "user",
     content: images.length > 0 ? [{ type: "text", text }, ...images] : text,
@@ -782,14 +783,13 @@ async function run(text, images = [], queuedFollowUp, emitStart = true, startRes
   }
   streaming = false;
   abortRun = null;
+  if (!aborted && steering.length) {
+    steering.length = 0;
+    publishQueue();
+  }
   const next = followUps.shift();
   if (next) {
-    void run(
-      next.message,
-      next.images,
-      followUps.map((queued) => queued.label),
-      false,
-    );
+    void run(next.message, next.images, false);
     return;
   }
   write({ type: "agent_end", messages: [] });
@@ -885,11 +885,8 @@ const handle = async (command) => {
           : command.message;
         if (behavior === "followUp")
           followUps.push({ message: command.message, images: command.images, label: queued });
-        write({
-          type: "queue_update",
-          steering: behavior === "steer" ? [queued] : [],
-          followUp: followUps.map((entry) => entry.label),
-        });
+        else steering.push(queued);
+        publishQueue();
         if (queueReplyGate && existsSync(queueReplyGate)) await waitUntilGone(queueReplyGate);
         return respond(id, type, { disposition: "queued" });
       }
@@ -901,7 +898,7 @@ const handle = async (command) => {
           success: true,
           data: { disposition: "started" },
         };
-        return void run(command.message, command.images, undefined, true, startResponse);
+        return void run(command.message, command.images, true, startResponse);
       }
       respond(id, type, { disposition: "started" });
       return void run(command.message, command.images);

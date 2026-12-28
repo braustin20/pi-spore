@@ -43,8 +43,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
   `session_reserved`. A successful history read or the first user or assistant message clears it. A missing file
   without that mark, including a missing pre-upgrade file, blocks resume rather than starting a new chat.
-  The manager sets `interrupted` before dispatch, not on acceptance. A refusal, command or queued receipt
-  releases only its own pending dispatch. A terminal event settles the turn. If the process or server dies
+  The manager sets `interrupted` before dispatch, not on acceptance. A refusal or handled command
+  releases only its own pending dispatch. A queued receipt and its queue update can arrive in either
+  order. Both steering and follow-up work stay protected until settlement. If the process or server dies
   first, the restored chat is stopped with an interruption notice. Reading history never sends another prompt.
   Durable delivery is separate: a pending row can retry after restart, even if the runtime accepted it
   before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
@@ -52,7 +53,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
 - **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
   permission requests can arrive during launch or `ready`, before a start event or even prompt dispatch.
   The manager immediately marks the session busy and sets `interrupted`. A refusal, command or queued
-  receipt does not clear that activity. Readiness cannot override live activity or undo settlement.
+  receipt does not clear that activity. A queue drain can precede the start and is not a terminal event.
+  Pi can retain unconsumed entries even after abort. They still block eviction and chat replacement or
+  closure until drained or explicitly stopped. Readiness cannot override live activity or undo settlement.
   Even if a turn finishes during startup, the chat cannot be closed, replaced or stopped for idleness
   until startup settles. A pending prompt also blocks closing or replacing the chat before its first event.
   Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
@@ -65,6 +68,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   level discovery, independent of changing the model or effort. A stopped chat replacing a model server
   can still list replacement models without starting that session.
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
+  Delivery handover checks the runtime of both chats before moving rows or changing jobs.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and
@@ -96,7 +100,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
 - **Launch hooks** (ADR 0150). `AgentsKey.addLaunchContext(hook)` registers a synchronous hook that the manager calls
   at each launch with the agent and its workspace. It may add `env` and replace the tool allowlist with `tools`
   (`--tools <tools> --exclude-tools mcp__*`). Two hooks that give `tools` for one agent fail the launch. A hook never
-  changes the bridge token's read-only flag.
+  changes the bridge token's read-only flag. Registering a launch hook requires bridge support even for
+  ordinary orchestrators. The manager checks before running prompt or launch hooks, looking up history
+  defaults through a hook, or replacing the active worker.
 - **Prompt hooks** (R8.3). `AgentsKey.addPromptHook(hook)` registers a synchronous hook that `POST /api/agents/:id/prompt`
   calls for each prompt, inside one transaction. A hook returns text to add to the message and marks what
   it took in that transaction. If any hook returns text, the route queues the whole message, with its images and

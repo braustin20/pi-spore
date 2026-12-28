@@ -475,12 +475,15 @@ describe("agents", () => {
 
   it("queues a message sent while the agent works, and aborts a run", async () => {
     await setup();
-    const { agentId } = await makeAgent();
-    await json(await prompt(agentId, "slow:400"));
+    const { agentId, folder } = await makeAgent();
+    const gate = join(folder, ".fake-pi-hold-delta");
+    writeFileSync(gate, "");
+    await json(await prompt(agentId, "first"));
     await until(() => status(agentId) === "busy");
 
     expect(await json(await prompt(agentId, "also this"))).toEqual({ disposition: "queued" });
     await json(await server.request("POST", `/api/agents/${agentId}/abort`));
+    rmSync(gate);
     await until(() => status(agentId) === "idle" && statuses(agentId).length >= 4);
     const settled = events(agentId).flatMap((event) =>
       event.type === "pi" && (event.event as { type: string }).type === "agent_settled"
@@ -488,6 +491,12 @@ describe("agents", () => {
         : [],
     );
     expect(settled.at(-1)).toMatchObject({ aborted: true });
+    const manager = agentsModule.manager();
+    expect((await chat(agentId)).queue.steering).toEqual(["also this"]);
+    expect(manager.isWorking(agentId)).toBe(true);
+    await manager.stop(agentId);
+    expect(manager.isWorking(agentId)).toBe(false);
+    expect((await chat(agentId)).queue.steering).toEqual([]);
   });
 
   it("queues a follow-up after Pi accepts a prompt but before it announces the turn", async () => {
@@ -2083,6 +2092,44 @@ describe("runtime sessions", () => {
     },
   );
 
+  it.each(["steer", "followUp"] as const)(
+    "protects a pre-start %s across queue and receipt ordering until settlement",
+    async (mode) => {
+      const fake = memoryRuntime();
+      await setup(fake.options);
+      const { agentId: id, workspaceId } = await makeAgent();
+      const manager = agentsModule.manager();
+      const result = manager.prompt(id, "pending", mode);
+      await fake.pending.promise;
+      const emit = fake.sessions.get(id);
+      if (!emit) throw new Error("Missing session");
+      if (mode === "steer") emit({ kind: "queue", steering: ["pending"], followUp: [] });
+      fake.accept.resolve("queued");
+      await result;
+      expect.soft(interruptionMark(id)).toBe(1);
+      expect.soft(manager.isWorking(id)).toBe(true);
+      await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+      if (mode === "followUp") emit({ kind: "queue", steering: [], followUp: ["pending"] });
+      expect.soft(status(id)).toBe("busy");
+      const replace = await server.request("POST", "/api/agents/chats", {
+        workspaceId,
+        kind: "worker",
+      });
+      const close = await server.request("POST", `/api/agents/${id}/close`);
+      expect.soft(replace.status).toBe(409);
+      expect.soft(close.status).toBe(409);
+      expect.soft(interruptionMark(id)).toBe(1);
+      emit({ kind: "queue", steering: [], followUp: [] });
+      expect(interruptionMark(id)).toBe(1);
+      emit({ kind: "started" });
+      expect(interruptionMark(id)).toBe(1);
+      emit({ kind: "finished", outcome: "completed" });
+      expect(manager.isWorking(id)).toBe(false);
+      expect(status(id)).toBe("idle");
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
   it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
     const home = join(scratch, "home");
     const fake = memoryRuntime(["queue"]);
@@ -2094,7 +2141,12 @@ describe("runtime sessions", () => {
     expect(interrupted()).toBe(0);
     await manager.prompt(id, "handled");
     expect(interrupted()).toBe(0);
-    await manager.prompt(id, "queued");
+    await manager.prompt(id, "queued", "followUp", [], undefined, true);
+    expect(interrupted()).toBe(1);
+    fake.sessions.get(id)?.({ kind: "queue", steering: [], followUp: ["queued"] });
+    await manager.abort(id);
+    expect(manager.isWorking(id)).toBe(false);
+    expect((await chat(id)).queue.followUp).toEqual([]);
     expect(interrupted()).toBe(0);
     await manager.prompt(id, "early finish");
     expect(interrupted()).toBe(0);
@@ -2205,6 +2257,42 @@ describe("runtime sessions", () => {
     expect(fake.trap).not.toHaveBeenCalled();
   });
 
+  it("refuses delivery handover in either direction across runtimes after restart", async () => {
+    const home = join(scratch, "home");
+    const probe = agentsProbe();
+    await setup({}, {}, { home }, [probe.module]);
+    const { agentId: original, workspaceId } = await makeAgent();
+    const replace = async () => {
+      const { agent } = await json<{ agent: Agent }>(
+        await server.request("POST", "/api/agents/chats", { workspaceId, kind: "worker" }),
+        201,
+      );
+      return agent.id;
+    };
+    await replace();
+    probe.agents().deliver(original, "only for Pi");
+    server.close();
+    const fake = memoryRuntime();
+    await setup(fake.options, {}, { home, firstId: 100 }, [probe.module]);
+    const inactive = await replace();
+    const active = await replace();
+    const api = probe.agents();
+    api.deliver(inactive, "only for memory");
+    const rows = () =>
+      server.store.all("SELECT agent_id, job_id, state FROM agents_deliveries ORDER BY id");
+    const jobs = () => server.services.jobs.list({ kind: "agents.delivery" });
+    const before = { rows: rows(), jobs: jobs() };
+    expect(before.rows).toHaveLength(2);
+    const move = (from: string, to: string) =>
+      server.store.transaction(() => api.moveDeliveries(from, to));
+    expect.soft(() => move(inactive, original)).toThrow(/runtime pi/);
+    expect.soft(() => move(original, active)).toThrow(/runtime pi/);
+    expect.soft(rows()).toEqual(before.rows);
+    expect.soft(jobs()).toEqual(before.jobs);
+    expect(fake.launched).toEqual([]);
+    expect(existsSync(record)).toBe(false);
+  });
+
   it("rejects unsupported commands and busy deliveries without creating rows or jobs", async () => {
     const fake = memoryRuntime();
     const probe = agentsProbe();
@@ -2267,6 +2355,33 @@ describe("runtime sessions", () => {
     expect.soft(issue.mock.calls.length).toBe(0);
     expect(fake.launched.length).toBe(0);
     expect(manager.liveCount()).toBe(0);
+  });
+
+  it("requires a bridge before launch context, prompt hooks, history defaults or worker retirement", async () => {
+    const fake = memoryRuntime();
+    fake.options.runtime.roleDefaults = vi.fn(async () => ({}));
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id, workspaceId } = await makeAgent();
+    const launch = vi.fn(() => ({ env: { EXAMPLE: "yes" }, tools: ["read"], role: "coordinator" }));
+    const user = vi.fn(async () => undefined);
+    probe.agents().addLaunchContext(launch);
+    probe.agents().addUserPromptHook(user);
+    const manager = agentsModule.manager();
+    await expect.soft(manager.snapshot(id)).rejects.toMatchObject({ code: "runtime_unsupported" });
+    expect(await json(await prompt(id, "hello"), 409)).toMatchObject({
+      error: { code: "runtime_unsupported", message: expect.stringContaining("bridge") },
+    });
+    const replace = await server.request("POST", "/api/agents/chats", {
+      workspaceId,
+      kind: "worker",
+    });
+    expect.soft(replace.status).toBe(409);
+    expect.soft(manager.view(id)).toMatchObject({ active: true, status: "stopped" });
+    expect.soft(user).not.toHaveBeenCalled();
+    expect.soft(launch).not.toHaveBeenCalled();
+    expect.soft(fake.options.runtime.roleDefaults).not.toHaveBeenCalled();
+    expect(fake.launched).toEqual([]);
   });
 
   it("rejects unsupported operations before launch, hooks or chat replacement", async () => {
@@ -4290,13 +4405,14 @@ describe("stage agents", () => {
   });
 
   describe("endedRun", () => {
+    const refuse = () => join(scratch, "refuse-prompt");
     /** A stage agent whose turns follow a fake Pi script, started the way a pipeline does. */
     const scripted = async (entries: unknown[]) => {
       const script = join(scratch, "script.json");
       writeFileSync(script, JSON.stringify({ worker: entries }));
       await setup(
         { roleDefaults: async () => ({ provider: "fake", modelId: "fake-1", thinking: "high" }) },
-        { FAKE_PI_SCRIPT: script },
+        { FAKE_PI_SCRIPT: script, FAKE_PI_REFUSE_FILE: refuse() },
         {},
         [probe],
       );
@@ -4384,11 +4500,11 @@ describe("stage agents", () => {
       expect(await api.endedRun(stage.id)).toBe(true);
     });
 
-    // Pi answers a command at once ("handled"), and rejects a plain prompt while it streams; neither starts a run.
     it.each([
-      ["a command it handled", "helper-clear"],
-      ["a prompt it rejected", "plain"],
-    ])("stays false for a held prompt after %s", async (_name, message) => {
+      ["a command it handled", "helper-clear", "handled"],
+      ["a prompt it rejected", "plain", "refused"],
+      ["a steer it queued", "also this", "queued"],
+    ])("stays false for a held prompt after %s", async (_name, message, disposition) => {
       const stage = await scripted(["silent", "silent"]);
       await until(() => assistantReplies(stage.id) >= 1 && status(stage.id) === "idle");
       const gate = join(scratch, "notes", ".fake-pi-hold-turn");
@@ -4401,8 +4517,11 @@ describe("stage agents", () => {
         )?.count;
       await until(() => pending() === 0);
 
-      await prompt(stage.id, message);
-      expect(status(stage.id)).toBe("idle");
+      if (disposition === "refused") writeFileSync(refuse(), "Refused");
+      const response = await prompt(stage.id, message);
+      if (disposition === "refused") expect(response.ok).toBe(false);
+      else expect(await json(response)).toEqual({ disposition });
+      expect(status(stage.id)).toBe(disposition === "queued" ? "busy" : "idle");
       expect(await api.endedRun(stage.id)).toBe(false);
 
       rmSync(gate);

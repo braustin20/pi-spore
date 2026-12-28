@@ -488,7 +488,8 @@ class PiSession implements Session {
                 ? "completed"
                 : "unknown";
         delete this.reason;
-        return this.emit({ kind: "finished", outcome }, raw);
+        // In Pi, aborting a run and clearing the queue are separate operations.
+        return this.emit({ kind: "finished", outcome, retainsQueue: true }, raw);
       }
       case "turn_end":
         return this.emit({ kind: "step" }, raw);

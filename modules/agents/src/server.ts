@@ -330,6 +330,10 @@ export function createAgentsModule(
             return agentEnv(options.baseEnv ?? process.env, extra);
           },
         });
+      const checkBridge = (kind: ChatKind, role: AgentRole) => {
+        if (kind !== "worker" || role !== "orchestrator" || launchHooks.length > 0)
+          requireCapability(runtime, "bridge");
+      };
       const agents = new AgentManager({
         catalog,
         saveEndpoint: (id, endpoint) => {
@@ -338,7 +342,9 @@ export function createAgentsModule(
         runtime,
         events: host.events,
         log: host.log,
+        checkBridge,
         launchContext: (agent, workspace) => {
+          checkBridge(agent.kind, agent.role);
           const merged: LaunchContext & { env: Record<string, string> } = { env: {} };
           for (const hook of launchHooks) {
             const context = hook(agent, workspace);
@@ -580,7 +586,7 @@ export function createAgentsModule(
           title: null,
         },
       ): Row => {
-        if (kind !== "worker" || role !== "orchestrator") requireCapability(runtime, "bridge");
+        checkBridge(kind, role);
         return {
           runtime: runtime.id,
           resume_ref: null,
@@ -687,7 +693,7 @@ export function createAgentsModule(
           return agents.turnError(agentId);
         },
         // The pending row covers the idle of a process that starts before its prompt is sent; the manager's
-        // `unstarted` covers the gap from Pi taking the prompt until its `agent_start`. The check before the read keeps a
+        // pending prompts cover the gap from Pi taking the prompt until its `agent_start`. The check before the read keeps a
         // short turn that runs while the session file is read from looking like the old one that ended.
         endedRun: async (agentId) =>
           !queue.hasPending(agentId) &&
@@ -725,7 +731,11 @@ export function createAgentsModule(
           await agents.stop(agentId);
         },
         dropDeliveries: (agentId) => queue.drop(agentId),
-        moveDeliveries: (fromAgentId, toAgentId) => queue.move(fromAgentId, toAgentId),
+        moveDeliveries: (fromAgentId, toAgentId) => {
+          agents.checkRuntime(fromAgentId);
+          agents.checkRuntime(toAgentId);
+          queue.move(fromAgentId, toAgentId);
+        },
         attention: (home) =>
           agents.attention(home && new Set([...liveIds, ...home.asking, ...interruptions])),
         onChange: (listener) => {

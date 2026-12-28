@@ -34,7 +34,12 @@ export type Call = Omit<
 
 export type SessionEvent =
   | { kind: "started" }
-  | { kind: "finished"; outcome: "completed" | "failed" | "cancelled" | "unknown" }
+  | {
+      kind: "finished";
+      outcome: "completed" | "failed" | "cancelled" | "unknown";
+      /** Unconsumed entries remain queued for another run, even after cancellation. */
+      retainsQueue?: boolean;
+    }
   | { kind: "step" }
   | { kind: "stream"; message: ChatMessage }
   | { kind: "text"; chunk: string }
