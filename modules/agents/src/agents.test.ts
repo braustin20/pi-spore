@@ -1761,7 +1761,7 @@ describe("runtime sessions", () => {
           async prompt({ text }) {
             prompts.push(text);
             if (text === "refuse") throw new Error("Refused");
-            if (text === "handled" || text === "queued") return text;
+            if (text === "handled" || text === "queued" || text === "started") return text;
             if (text === "early finish") {
               emit({ kind: "finished", outcome: "completed" });
               return "started";
@@ -1867,6 +1867,14 @@ describe("runtime sessions", () => {
     expect(fake.trap).not.toHaveBeenCalled();
     expect(existsSync(record)).toBe(false);
   });
+
+  function observeSettlements(agents: Agents, id: string) {
+    const outcomes: string[] = [];
+    agents.onChange((agent, change, settled) => {
+      if (agent === id && change === "status" && settled) outcomes.push(settled);
+    });
+    return outcomes;
+  }
 
   const interruptionMark = (id: string) =>
     server.store.get<{ interrupted: number }>(
@@ -2092,43 +2100,82 @@ describe("runtime sessions", () => {
     },
   );
 
-  it.each(["steer", "followUp"] as const)(
-    "protects a pre-start %s across queue and receipt ordering until settlement",
-    async (mode) => {
+  it.each([
+    { mode: "steer", order: ["snapshot", "receipt"] },
+    { mode: "followUp", order: ["receipt", "snapshot"] },
+    { mode: "followUp", order: ["finish", "receipt", "snapshot"] },
+    { mode: "followUp", order: ["finish", "snapshot", "receipt"] },
+    { mode: "followUp", order: ["snapshot", "finish", "receipt"] },
+  ] as const)(
+    "protects a pre-start $mode through $order until settlement",
+    async ({ mode, order }) => {
       const fake = memoryRuntime();
-      await setup(fake.options);
+      const probe = agentsProbe();
+      await setup(fake.options, {}, {}, [probe.module]);
       const { agentId: id, workspaceId } = await makeAgent();
       const manager = agentsModule.manager();
-      const result = manager.prompt(id, "pending", mode);
+      const outcomes = observeSettlements(probe.agents(), id);
+      const result = manager.prompt(id, "pending", mode, [], undefined, true);
       await fake.pending.promise;
       const emit = fake.sessions.get(id);
       if (!emit) throw new Error("Missing session");
-      if (mode === "steer") emit({ kind: "queue", steering: ["pending"], followUp: [] });
-      fake.accept.resolve("queued");
-      await result;
-      expect.soft(interruptionMark(id)).toBe(1);
-      expect.soft(manager.isWorking(id)).toBe(true);
-      await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
-      if (mode === "followUp") emit({ kind: "queue", steering: [], followUp: ["pending"] });
-      expect.soft(status(id)).toBe("busy");
-      const replace = await server.request("POST", "/api/agents/chats", {
-        workspaceId,
-        kind: "worker",
-      });
-      const close = await server.request("POST", `/api/agents/${id}/close`);
-      expect.soft(replace.status).toBe(409);
-      expect.soft(close.status).toBe(409);
-      expect.soft(interruptionMark(id)).toBe(1);
+      for (const step of order) {
+        if (step === "finish") {
+          emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+        } else if (step === "snapshot") {
+          emit({
+            kind: "queue",
+            steering: mode === "steer" ? ["pending"] : [],
+            followUp: mode === "followUp" ? ["pending"] : [],
+          });
+          expect.soft(status(id)).toBe("busy");
+        } else {
+          fake.accept.resolve("queued");
+          await result;
+        }
+        expect.soft(interruptionMark(id)).toBe(1);
+        expect.soft(manager.isWorking(id)).toBe(true);
+        await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+        if (step === "snapshot") continue;
+        const replace = await server.request("POST", "/api/agents/chats", {
+          workspaceId,
+          kind: "worker",
+        });
+        const close = await server.request("POST", `/api/agents/${id}/close`);
+        expect.soft(replace.status).toBe(409);
+        expect.soft(close.status).toBe(409);
+      }
       emit({ kind: "queue", steering: [], followUp: [] });
-      expect(interruptionMark(id)).toBe(1);
+      expect.soft(interruptionMark(id)).toBe(1);
       emit({ kind: "started" });
       expect(interruptionMark(id)).toBe(1);
-      emit({ kind: "finished", outcome: "completed" });
+      emit({ kind: "finished", outcome: "completed", retainsQueue: true });
+      if (order.some((step) => step === "finish"))
+        expect(outcomes).toEqual(["reported", "continued"]);
       expect(manager.isWorking(id)).toBe(false);
       expect(status(id)).toBe("idle");
       expect(interruptionMark(id)).toBe(0);
     },
   );
+
+  it("settles a confirmed start ahead of an unresolved dispatch on early finish", async () => {
+    const fake = memoryRuntime(["queue"]);
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    const outcomes = observeSettlements(probe.agents(), id);
+    const result = manager.prompt(id, "pending");
+    await fake.pending.promise;
+    await manager.prompt(id, "started", "followUp", [], undefined, true);
+    fake.sessions.get(id)?.({ kind: "finished", outcome: "completed", retainsQueue: true });
+    expect.soft(outcomes).toEqual(["continued"]);
+    expect(manager.isWorking(id)).toBe(true);
+    fake.accept.resolve("handled");
+    await result;
+    expect.soft(manager.isWorking(id)).toBe(false);
+    expect.soft(interruptionMark(id)).toBe(0);
+  });
 
   it("protects a retained receipt until its delayed queue snapshot or session exit", async () => {
     const home = join(scratch, "home");
@@ -2137,10 +2184,7 @@ describe("runtime sessions", () => {
     await setup(fake.options, {}, { home }, [probe.module]);
     const { agentId: id, workspaceId } = await makeAgent();
     const manager = agentsModule.manager();
-    const outcomes: string[] = [];
-    probe.agents().onChange((agent, change, settled) => {
-      if (agent === id && change === "status" && settled) outcomes.push(settled);
-    });
+    const outcomes = observeSettlements(probe.agents(), id);
     await manager.prompt(id, "queued", "followUp", [], undefined, true);
     const emit = fake.sessions.get(id);
     if (!emit) throw new Error("Missing session");
@@ -2190,10 +2234,7 @@ describe("runtime sessions", () => {
     const emit = fake.sessions.get(id);
     if (!emit) throw new Error("Missing session");
     emit({ kind: "finished", outcome: "cancelled", retainsQueue: true });
-    const outcomes: string[] = [];
-    probe.agents().onChange((agent, change, settled) => {
-      if (agent === id && change === "status" && settled) outcomes.push(settled);
-    });
+    const outcomes = observeSettlements(probe.agents(), id);
     emit({ kind: "queue", steering: [], followUp: ["queued", "pending"] });
     emit({ kind: "queue", steering: [], followUp: [] });
     emit({ kind: "finished", outcome: "completed", retainsQueue: true });

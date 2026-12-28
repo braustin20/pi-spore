@@ -143,9 +143,10 @@ export type AgentEvent =
 interface PendingPrompt {
   continuation: boolean;
   followUp: boolean;
-  /** Sent while busy, or answered as queued. */
-  queued: boolean;
+  sentWhileBusy: boolean;
   disposition?: "started" | "queued";
+  earlyFinishes: Set<symbol>;
+  queueCleared?: boolean;
   message: string;
   queueLabel: string;
 }
@@ -209,8 +210,14 @@ const hasTurn = (live: Live): boolean =>
 const hasWork = (live: Live): boolean =>
   !!live.starting || live.status === "starting" || live.status === "waiting" || hasTurn(live);
 
+const confirmedStart = (live: Live) =>
+  live.pendingPrompts.find((prompt) => prompt.disposition === "started");
+
 const canStartPrompt = (live: Live, prompt: PendingPrompt): boolean =>
-  prompt.disposition !== "queued" && (!prompt.queued || live.chat.queue.followUp.length === 0);
+  prompt.disposition === "started" ||
+  (!prompt.disposition &&
+    !prompt.earlyFinishes.size &&
+    (!prompt.sentWhileBusy || live.chat.queue.followUp.length === 0));
 
 /** The chat's model as `provider/id`: the one in memory, else the one stored on its row. */
 const chatModel = (live: Live): string | undefined =>
@@ -589,7 +596,8 @@ export class AgentManager {
     const pending: PendingPrompt = {
       continuation,
       followUp: whileBusy === "followUp",
-      queued: queue,
+      sentWhileBusy: queue,
+      earlyFinishes: new Set(),
       message: text,
       queueLabel: images.length > 0 ? `${text} [${images.length} images]` : text,
     };
@@ -600,14 +608,20 @@ export class AgentManager {
     try {
       disposition = await process.prompt({ text, images, whileBusy });
     } catch (error) {
-      this.notStarted(live, pending, error instanceof PromptUnconfirmed);
+      this.releasePrompt(live, pending, error instanceof PromptUnconfirmed);
       throw error;
     }
-    if (disposition === "handled") this.notStarted(live, pending);
-    else if (live.pendingPrompts.includes(pending)) {
-      pending.disposition = disposition;
-      pending.queued = disposition === "queued";
-      if (pending.queued && live.status === "idle") this.setStatus(live, "busy");
+    if (live.pendingPrompts.includes(pending)) {
+      const [finish] = pending.earlyFinishes;
+      if (disposition === "started" && finish) {
+        for (const prompt of live.pendingPrompts) prompt.earlyFinishes.delete(finish);
+        this.releasePrompt(live, pending);
+      } else if (disposition === "handled" || (disposition === "queued" && pending.queueCleared)) {
+        this.releasePrompt(live, pending);
+      } else {
+        pending.disposition = disposition;
+        if (disposition === "queued" && live.status === "idle") this.setStatus(live, "busy");
+      }
     }
     if (!continuation) return { disposition, commit: context?.commit };
     return {
@@ -621,7 +635,7 @@ export class AgentManager {
     };
   }
 
-  private notStarted(live: Live, pending: PendingPrompt, unconfirmed = false) {
+  private releasePrompt(live: Live, pending: PendingPrompt, unconfirmed = false) {
     // A start, queue event, settlement or exit may already have consumed this dispatch.
     const index = live.pendingPrompts.indexOf(pending);
     if (index < 0) return;
@@ -1394,13 +1408,13 @@ export class AgentManager {
     const wasStarted = live.chat.busy;
     const previousQueue = live.chat.queue;
     this.project(live, event, display);
-    const queueGrew =
+    const queueChanged =
       event.kind === "queue" &&
-      (event.steering.length > previousQueue.steering.length ||
-        event.followUp.length > previousQueue.followUp.length);
+      (event.steering.length !== previousQueue.steering.length ||
+        event.followUp.length !== previousQueue.followUp.length);
     const beforeStart =
       live.status === "starting" ||
-      (live.status === "idle" && (live.pendingPrompts.length > 0 || queueGrew));
+      (live.status === "idle" && (live.pendingPrompts.length > 0 || queueChanged));
     if (event.kind === "permission") {
       if (live.stopping || live.cancelling || (!beforeStart && live.status !== "busy")) return;
       // A buffered request can precede an exit. Record the work, but never offer a dead request.
@@ -1410,7 +1424,7 @@ export class AgentManager {
         respond: event.respond,
       });
     }
-    if (beforeStart && hasActivity(live)) {
+    if (beforeStart && (queueChanged || hasActivity(live))) {
       this.markInterrupted(live, true);
       this.clearIdle(live);
       this.setStatus(live, "busy");
@@ -1470,17 +1484,12 @@ export class AgentManager {
     } else if (event.kind === "started") {
       this.markInterrupted(live, true);
       if (!wasStarted) {
-        const confirmed = live.pendingPrompts.findIndex(
-          (prompt) => prompt.disposition === "started",
-        );
         const candidates = live.pendingPrompts.filter((prompt) => canStartPrompt(live, prompt));
-        const candidate = candidates.length === 1 ? candidates[0] : undefined;
-        const index =
-          confirmed >= 0 ? confirmed : candidate ? live.pendingPrompts.indexOf(candidate) : -1;
-        const prompt = index >= 0 ? live.pendingPrompts[index] : undefined;
+        const prompt =
+          confirmedStart(live) ?? (candidates.length === 1 ? candidates[0] : undefined);
         if (prompt) {
           live.continued = prompt.continuation;
-          live.pendingPrompts.splice(index, 1);
+          live.pendingPrompts.splice(live.pendingPrompts.indexOf(prompt), 1);
           live.awaitingStartMessage = false;
         } else {
           live.awaitingStartMessage =
@@ -1500,21 +1509,30 @@ export class AgentManager {
     } else if (event.kind === "finished") {
       delete live.cancelling;
       live.permissions.clear();
-      // A finish can precede the start or receipt, but a queued receipt belongs to a later turn.
+      if (live.awaitingStartMessage) live.continued = false;
       if (!wasStarted || live.awaitingStartMessage) {
-        const index = live.pendingPrompts.findIndex((prompt) => prompt.disposition !== "queued");
-        if (index >= 0) live.pendingPrompts.splice(index, 1);
+        const started = confirmedStart(live);
+        if (started) {
+          live.continued = started.continuation;
+          live.pendingPrompts.splice(live.pendingPrompts.indexOf(started), 1);
+        } else {
+          // Only one outstanding receipt can claim this finish, and only if it started a turn.
+          const finish = Symbol();
+          for (const prompt of live.pendingPrompts) {
+            if (!prompt.disposition) prompt.earlyFinishes.add(finish);
+          }
+        }
       }
       if (!event.retainsQueue) {
         live.pendingPrompts = live.pendingPrompts.filter(
           (prompt) => prompt.disposition !== "queued",
         );
+        for (const prompt of live.pendingPrompts) prompt.queueCleared = true;
         live.followUpContinuations.length = 0;
         if (hasQueue(live)) this.project(live, { kind: "queue", steering: [], followUp: [] });
       }
       live.priorInterruption = false;
       this.markInterrupted(live, live.pendingPrompts.length > 0 || hasQueue(live));
-      if (live.awaitingStartMessage) live.continued = false;
       live.awaitingStartMessage = false;
       this.setRouterStatus(live, undefined);
       if (event.outcome !== "cancelled") this.setWaiting(live, this.options.now());
