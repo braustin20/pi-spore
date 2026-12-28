@@ -1721,7 +1721,7 @@ describe("runtime sessions", () => {
     const histories = new Map<string, SessionHistory>();
     const sessions = new Map<string, Emit>();
     const pending = Promise.withResolvers<void>();
-    const accept = Promise.withResolvers<void>();
+    const accept = Promise.withResolvers<"handled" | "queued" | "started">();
     const replies: string[] = [];
     const runtime: Runtime = {
       id: "memory",
@@ -1745,6 +1745,9 @@ describe("runtime sessions", () => {
           async ready() {
             return { ref, model: { provider: "fake", id: "fake-1" } };
           },
+          ...(capabilities.includes("models") && {
+            models: async () => [{ provider: "fake", id: "fake-1" }],
+          }),
           async prompt({ text }) {
             prompts.push(text);
             if (text === "refuse") throw new Error("Refused");
@@ -1755,8 +1758,7 @@ describe("runtime sessions", () => {
             }
             if (text === "pending") {
               pending.resolve();
-              await accept.promise;
-              return "started";
+              return accept.promise;
             }
             if (text !== "stream") emit({ kind: "started" });
             const message = { role: "user", content: text };
@@ -1836,7 +1838,7 @@ describe("runtime sessions", () => {
     if (!emit) throw new Error("Missing session");
     emit({ kind: "toolEnded", id: "7", result: "receipt", failed: false });
     expect(await chat(id)).toMatchObject({ running: [], busy: false });
-    fake.accept.resolve();
+    fake.accept.resolve("started");
     await Promise.all([result, second]);
     expect(manager.view(id).status).toBe("busy");
     emit({
@@ -1856,17 +1858,65 @@ describe("runtime sessions", () => {
     expect(existsSync(record)).toBe(false);
   });
 
+  const interruptionMark = (id: string) =>
+    server.store.get<{ interrupted: number }>(
+      "SELECT interrupted FROM agents_agents WHERE id = ?",
+      id,
+    )?.interrupted;
+
+  it.each(["stream", "tool", "permission"])(
+    "protects a pre-start %s from a late non-start receipt until settlement",
+    async (activity) => {
+      const fake = memoryRuntime(["queue"]);
+      await setup({ ...fake.options, maxLive: 1 });
+      const { agentId: id } = await makeAgent();
+      const { agentId: other } = await makeAgent("other");
+      const manager = agentsModule.manager();
+      const result = manager.prompt(id, "pending");
+      await fake.pending.promise;
+      const emit = fake.sessions.get(id);
+      if (!emit) throw new Error("Missing session");
+      const respond = vi.fn();
+      if (activity === "stream") {
+        emit({ kind: "stream", message: { role: "assistant" } });
+        fake.accept.resolve("handled");
+      } else if (activity === "tool") {
+        emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+        fake.accept.reject(new Error("Refused"));
+      } else {
+        emit({
+          kind: "permission",
+          request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+          respond,
+        });
+        fake.accept.resolve("queued");
+      }
+      if (activity === "tool") await expect(result).rejects.toThrow("Refused");
+      else await result;
+      expect.soft(interruptionMark(id)).toBe(1);
+      if (activity === "permission") {
+        const [request] = manager.permissions(id);
+        if (!request) throw new Error("Receipt dropped the pending permission");
+        manager.answerPermission(id, request.handle, "once");
+        expect(respond).toHaveBeenCalledWith("once");
+      }
+      const waiting = manager.prompt(other, "another");
+      expect(status(other)).toBe("waiting");
+      expect.soft(status(id)).toBe("busy");
+      emit({ kind: "finished", outcome: "completed" });
+      await waiting;
+      expect(status(id)).toBe("stopped");
+      expect(interruptionMark(id)).toBe(0);
+    },
+  );
+
   it("records dispatch before acceptance and keeps an interrupted prompt stopped on restart", async () => {
     const home = join(scratch, "home");
     const fake = memoryRuntime(["queue"]);
     await setup(fake.options, {}, { home });
     const { agentId: id } = await makeAgent();
     const manager = agentsModule.manager();
-    const interrupted = () =>
-      server.store.get<{ interrupted: number }>(
-        "SELECT interrupted FROM agents_agents WHERE id = ?",
-        id,
-      )?.interrupted;
+    const interrupted = () => interruptionMark(id);
     await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
     expect(interrupted()).toBe(0);
     await manager.prompt(id, "handled");
@@ -1883,7 +1933,7 @@ describe("runtime sessions", () => {
     await expect(manager.prompt(id, "refuse")).rejects.toThrow("Refused");
     expect(interrupted()).toBe(1);
     fake.sessions.get(id)?.({ kind: "exit", reason: "lost" });
-    fake.accept.resolve();
+    fake.accept.resolve("started");
     await result;
     server.close();
     await setup(fake.options, {}, { home, firstId: 100 });
@@ -1994,6 +2044,25 @@ describe("runtime sessions", () => {
     expect(server.store.all("SELECT 1 FROM agents_deliveries")).toEqual([]);
     expect(server.services.jobs.list({ kind: "agents.delivery" })).toEqual([]);
     expect(fake.prompts).toEqual(["first"]);
+  });
+
+  it("rejects model listing without effort levels before launch hooks or token issuance", async () => {
+    const fake = memoryRuntime(["models", "bridge"]);
+    const probe = agentsProbe();
+    await setup(fake.options, {}, {}, [probe.module]);
+    const { agentId: id } = await makeAgent();
+    const hook = vi.fn(() => undefined);
+    probe.agents().addLaunchContext(hook);
+    const issue = vi.spyOn(server.agentTokens, "issue");
+    const manager = agentsModule.manager();
+    await expect(manager.models(id)).rejects.toMatchObject({
+      code: "runtime_unsupported",
+      message: expect.stringContaining("effort"),
+    });
+    expect.soft(hook.mock.calls.length).toBe(0);
+    expect.soft(issue.mock.calls.length).toBe(0);
+    expect(fake.launched.length).toBe(0);
+    expect(manager.liveCount()).toBe(0);
   });
 
   it("rejects unsupported operations before launch, hooks or chat replacement", async () => {

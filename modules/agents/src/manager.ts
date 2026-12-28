@@ -195,6 +195,12 @@ interface Live {
   lastStopReason?: string;
 }
 
+const hasActivity = (live: Live): boolean =>
+  !!live.chat.streaming || live.chat.running.length > 0 || live.permissions.size > 0;
+
+const hasTurn = (live: Live): boolean =>
+  live.status === "busy" || live.unstarted.size > 0 || hasActivity(live);
+
 const canStartPrompt = (live: Live, prompt: PendingPrompt): boolean =>
   prompt.disposition !== "queued" && (!prompt.queued || live.chat.queue.followUp.length === 0);
 
@@ -317,7 +323,7 @@ export class AgentManager {
     const runtime = this.checkRuntime(id);
     if (images) requireCapability(runtime, "images");
     if (text.trim().startsWith("/")) requireCapability(runtime, "commands");
-    if (live.chat.busy || live.unstarted.size || live.chat.compactingSince !== undefined)
+    if (hasTurn(live) || live.chat.compactingSince !== undefined)
       requireCapability(runtime, "queue");
   }
 
@@ -565,7 +571,7 @@ export class AgentManager {
       const card = context && cardEnvelope(message);
       this.setTitle(live, chatTitle(card?.title ?? message));
     }
-    const queue = live.chat.busy || live.chat.compactingSince !== undefined;
+    const queue = live.status === "busy" || live.chat.compactingSince !== undefined;
     const body =
       queue && this.options.runtime.queueText
         ? this.options.runtime.queueText(message, images.length)
@@ -578,7 +584,7 @@ export class AgentManager {
       message: text,
       queueLabel: images.length > 0 ? `${text} [${images.length} images]` : text,
     };
-    if (!live.chat.busy && !live.unstarted.size) delete live.cancelling;
+    if (!hasTurn(live)) delete live.cancelling;
     this.markInterrupted(live, true);
     live.pendingPrompts.push(pending);
     live.unstarted.add(pending);
@@ -610,7 +616,7 @@ export class AgentManager {
       commit: () => {
         context?.commit?.();
         // Pi can settle in the same RPC batch as its acknowledgment, before the delivery commits.
-        if (!live.unstarted.size && (live.status === "idle" || live.status === "failed"))
+        if (!hasTurn(live) && (live.status === "idle" || live.status === "failed"))
           this.options.onChange(id, "delivery-ended");
       },
     };
@@ -619,10 +625,7 @@ export class AgentManager {
   private notStarted(live: Live, pending: PendingPrompt) {
     // Exit, settlement or a start may already have consumed this dispatch.
     if (!live.unstarted.delete(pending)) return;
-    if (!live.chat.busy && !live.unstarted.size) {
-      this.markInterrupted(live, live.priorInterruption);
-      live.permissions.clear();
-    }
+    if (!hasTurn(live)) this.markInterrupted(live, live.priorInterruption);
     this.armIdle(live);
   }
 
@@ -698,14 +701,15 @@ export class AgentManager {
   }
 
   async turnError(id: string): Promise<{ error: string; provider?: string } | undefined> {
-    const { status, error, record, unstarted } = this.get(id);
+    const live = this.get(id);
+    const { status, error, record } = live;
     if (status === "failed") return error === undefined ? undefined : { error };
     if (status === "busy" || status === "starting" || status === "waiting") return undefined;
     const refused = this.options.deliveryError(id);
     if (refused !== undefined) return { error: refused };
     // A prompt Pi took but has not started is a new run, so the last one's failure no longer counts. A refused
     // message still waits, so its error counts even then.
-    if (unstarted.size > 0) return undefined;
+    if (hasTurn(live)) return undefined;
     const last = (await this.writtenMessages(record)).findLast(
       (message) => message.role === "assistant",
     );
@@ -725,7 +729,7 @@ export class AgentManager {
     );
     return (
       live.status === "idle" &&
-      live.unstarted.size === 0 &&
+      !hasTurn(live) &&
       last !== undefined &&
       last.stopReason !== "error" &&
       last.stopReason !== "aborted"
@@ -771,7 +775,7 @@ export class AgentManager {
     if ((server?.endpoint ?? null) !== endpoint)
       throw new ApiError(409, "server_replaced", "Model server changed. Start a new chat.");
     if (server) {
-      const idle = () => !live.chat.busy && !live.unstarted.size && live.status !== "busy";
+      const idle = () => !hasTurn(live);
       if (!idle()) throw new ApiError(409, "agent_busy", "Retry when Pi is idle");
       if (!process.syncCatalog) unsupported(this.options.runtime, "trusted model servers");
       const generation = await process.syncCatalog(server.name);
@@ -855,6 +859,7 @@ export class AgentManager {
       // A stopped chat can choose a replacement even if its last model can no longer start.
       return { models: await this.availableModels(), thinkingLevels: ["off"] };
     }
+    requireCapability(runtime, "effort");
     const process = await this.ensureRunning(live);
     if (!process.levels) unsupported(runtime, "effort levels");
     const [models, thinkingLevels] = await Promise.all([
@@ -1365,6 +1370,8 @@ export class AgentManager {
   }
 
   private onEvent(live: Live, event: SessionEvent, display?: Record<string, unknown>) {
+    // Work can make a session busy before the runtime signals the start used for attribution.
+    const wasStarted = live.chat.busy;
     const projected = projectEvent(
       live.chat,
       event,
@@ -1375,24 +1382,26 @@ export class AgentManager {
       live.chat = projected.chat;
       this.publish(live, projected.update);
     }
+    if (event.kind === "permission") {
+      if (
+        live.stopping ||
+        live.cancelling ||
+        !live.session?.alive ||
+        (live.status !== "busy" && !live.unstarted.size)
+      )
+        return;
+      live.permissions.set(randomUUID(), {
+        request: structuredClone(event.request),
+        respond: event.respond,
+      });
+    }
+    if (live.status === "idle" && live.unstarted.size && hasActivity(live)) {
+      this.clearIdle(live);
+      this.setStatus(live, "busy");
+    }
     switch (event.kind) {
       case "historyEstablished":
         return this.establishHistory(live.record);
-      case "permission": {
-        if (
-          live.stopping ||
-          live.cancelling ||
-          !live.session?.alive ||
-          (!live.chat.busy && !live.unstarted.size)
-        )
-          return;
-        const handle = randomUUID();
-        live.permissions.set(handle, {
-          request: structuredClone(event.request),
-          respond: event.respond,
-        });
-        return;
-      }
       case "notice":
         return this.publish(live, { type: "notice", message: event.message, level: event.level });
       case "dialog":
@@ -1454,7 +1463,7 @@ export class AgentManager {
       });
     } else if (event.kind === "started") {
       this.markInterrupted(live, true);
-      if (live.status !== "busy") {
+      if (!wasStarted) {
         const confirmed = live.pendingPrompts.findIndex(
           (prompt) => prompt.disposition === "started",
         );
@@ -1475,7 +1484,7 @@ export class AgentManager {
         }
       }
       this.clearIdle(live);
-      if (live.status !== "busy") delete live.lastStopReason;
+      if (!wasStarted) delete live.lastStopReason;
       this.setStatus(live, "busy");
       if (!live.awaitingStartMessage) {
         this.options.onChange(live.record.id, "queue", undefined, {
@@ -1486,7 +1495,7 @@ export class AgentManager {
     } else if (event.kind === "finished") {
       delete live.cancelling;
       live.permissions.clear();
-      if (live.status !== "busy" || live.awaitingStartMessage) {
+      if (!wasStarted || live.awaitingStartMessage) {
         // A terminal event can precede both the start event and the dispatch receipt.
         const index = live.pendingPrompts.findIndex((prompt) => live.unstarted.has(prompt));
         const prompt = live.pendingPrompts[index];
@@ -1669,15 +1678,10 @@ export class AgentManager {
   }
 
   private isIdle(live: Live): boolean {
-    if (
-      live.unstarted.size ||
-      live.permissions.size ||
-      live.preparingContext ||
-      live.chat.compactingSince !== undefined
-    )
+    if (hasTurn(live) || live.preparingContext || live.chat.compactingSince !== undefined)
       return false;
     const queued = live.chat.queue.steering.length + live.chat.queue.followUp.length;
-    if (!live.session?.alive || live.chat.busy || queued > 0 || live.dialogs.size > 0) return false;
+    if (!live.session?.alive || queued > 0 || live.dialogs.size > 0) return false;
     // A running helper delivers its result to this process.
     return runningCount(live.children) === 0;
   }

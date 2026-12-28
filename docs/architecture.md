@@ -50,12 +50,15 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
   protocol (section 8).
 - **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
-  permission requests can arrive before either a start event or prompt acceptance. A tool ending
-  does not settle the run. Only a terminal event settles it. The manager binds a structured permission to
-  one live session and request, with a single-use handle and an offered choice ID. Tool IDs and labels
-  cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
+  permission requests can arrive before either a start event or prompt acceptance. This activity keeps
+  the session busy and its interruption mark set, even after a refusal, command or queued receipt.
+  Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
+  structured permission to one live session and request, with a single-use handle and an offered choice ID.
+  Tool IDs and labels cannot answer it. Cancellation, settlement or exit drops pending requests. This is internal only;
   Pi extension dialogs are separate. Neither grants model or publication approval. Operations such as
   model changes, commands, compaction, helpers, forks and bridge access require runtime support.
+  Listing a session's models and effort levels requires both capabilities before launch. A stopped chat
+  replacing a model server can still list replacement models without starting that session.
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
