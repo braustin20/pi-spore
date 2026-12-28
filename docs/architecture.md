@@ -50,8 +50,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   before the server could commit its receipt (section 6). Stages keep the pipeline's report and continuation
   protocol (section 8).
 - **Events.** The manager drains launch events in order before calling `ready`. Streaming, tools and
-  permission requests can arrive before either a start event or prompt acceptance. This activity keeps
-  the session busy and its interruption mark set, even after a refusal, command or queued receipt.
+  permission requests can arrive during launch or `ready`, before a start event or even prompt dispatch.
+  The manager immediately marks the session busy and sets `interrupted`. A refusal, command or queued
+  receipt does not clear that activity. Readiness cannot override live activity or undo settlement.
   A pending prompt also blocks closing or replacing the chat, even before the first event arrives.
   Only a terminal event settles the run, not a tool result or a permission reply. The manager binds each
   structured permission to one live session and request, with a single-use handle and an offered choice ID.

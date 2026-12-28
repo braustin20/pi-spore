@@ -1380,20 +1380,19 @@ export class AgentManager {
       live.chat = projected.chat;
       this.publish(live, projected.update);
     }
+    const beforeStart =
+      live.status === "starting" || (live.status === "idle" && live.unstarted.size > 0);
     if (event.kind === "permission") {
-      if (
-        live.stopping ||
-        live.cancelling ||
-        !live.session?.alive ||
-        (live.status !== "busy" && !live.unstarted.size)
-      )
-        return;
+      if (live.stopping || live.cancelling || (!beforeStart && live.status !== "busy")) return;
+      // A buffered request can precede an exit. Record the work, but never offer a dead request.
+      if (!live.session?.alive) return this.markInterrupted(live, true);
       live.permissions.set(randomUUID(), {
         request: structuredClone(event.request),
         respond: event.respond,
       });
     }
-    if (live.status === "idle" && live.unstarted.size && hasActivity(live)) {
+    if (beforeStart && hasActivity(live)) {
+      this.markInterrupted(live, true);
       this.clearIdle(live);
       this.setStatus(live, "busy");
     }

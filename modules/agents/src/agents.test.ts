@@ -1865,6 +1865,96 @@ describe("runtime sessions", () => {
       id,
     )?.interrupted;
 
+  it.each(["permission", "stream", "tool"])(
+    "protects a launch-time %s across idle readiness and restart",
+    async (activity) => {
+      const home = join(scratch, "home");
+      const fake = memoryRuntime();
+      const runtime = fake.options.runtime;
+      const launch = runtime.launch;
+      const respond = vi.fn();
+      runtime.launch = async (input, emit) => {
+        const session = await launch(input, emit);
+        if (activity === "permission")
+          emit({
+            kind: "permission",
+            request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+            respond,
+          });
+        if (activity === "stream") emit({ kind: "stream", message: { role: "assistant" } });
+        const ready = session.ready;
+        session.ready = async () => {
+          if (activity === "tool") emit({ kind: "toolStarted", id: "7", name: "lookup", args: {} });
+          expect.soft(interruptionMark(input.agent.id)).toBe(1);
+          return { ...(await ready()), busy: false };
+        };
+        return session;
+      };
+      await setup(fake.options, {}, { home });
+      const { agentId: id } = await makeAgent();
+      const manager = agentsModule.manager();
+      await expect.soft(manager.prompt(id, "handled")).rejects.toThrow(/queue/);
+      expect.soft(status(id)).toBe("busy");
+      expect.soft(fake.prompts).toEqual([]);
+      if (activity === "permission") {
+        const [request] = manager.permissions(id);
+        if (!request) throw new Error("Missing launch permission");
+        manager.answerPermission(id, request.handle, "once");
+        expect(respond).toHaveBeenCalledWith("once");
+        expect(status(id)).toBe("busy");
+      }
+      fake.sessions.get(id)?.({ kind: "exit", reason: "lost" });
+      server.close();
+      await setup(fake.options, {}, { home, firstId: 100 });
+      expect(agentsModule.manager().view(id)).toMatchObject({
+        status: "stopped",
+        error: expect.stringContaining("interrupted"),
+      });
+      expect(fake.launched).toHaveLength(1);
+    },
+  );
+
+  it("records a launch-time permission before early exit but never revives a settled request", async () => {
+    const fake = memoryRuntime();
+    const runtime = fake.options.runtime;
+    const launch = runtime.launch;
+    const respond = vi.fn();
+    runtime.launch = async (input, emit) => {
+      const session = await launch(input, emit);
+      const ask = () =>
+        emit({
+          kind: "permission",
+          request: { requestId: "7", toolId: "7", choices: [{ id: "once", label: "Allow" }] },
+          respond,
+        });
+      if (fake.launched.length === 1) {
+        ask();
+        await session.stop();
+      } else {
+        const ready = session.ready;
+        session.ready = async () => {
+          ask();
+          expect.soft(agentsModule.manager().permissions(input.agent.id)).toHaveLength(1);
+          emit({ kind: "finished", outcome: "completed" });
+          ask();
+          return { ...(await ready()), busy: true };
+        };
+      }
+      return session;
+    };
+    await setup(fake.options);
+    const { agentId: id } = await makeAgent();
+    const manager = agentsModule.manager();
+    await expect(manager.prompt(id, "first")).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect.soft(interruptionMark(id)).toBe(1);
+    expect(manager.permissions(id)).toEqual([]);
+    await manager.prompt(id, "handled");
+    expect(manager.permissions(id)).toEqual([]);
+    expect(respond).not.toHaveBeenCalled();
+    expect(status(id)).toBe("idle");
+    expect(interruptionMark(id)).toBe(0);
+  });
+
   it.each(["stream", "tool", "permission"])(
     "protects a pre-start %s from a late non-start receipt until settlement",
     async (activity) => {
