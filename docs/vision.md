@@ -136,6 +136,7 @@ not built in v1.
   shows read-only history without making it active.
 - R5.8 One resizable, collapsible sidebar, or the same destinations in a phone drawer, connects projects,
   workspaces and lanes. Project names open chat. Separate buttons fold branches. Keyboard search includes Runs.
+  Home groups active lanes under their coordinator, with lane activity and blockers visible while folded.
   Workspaces opens a grouped list, including when filtered by project. Graph and List keep that filter and
   support direct links and Back. Switching pages in a tab keeps each chat’s draft, attachments and reading
   position.
