@@ -73,7 +73,7 @@ export function fakeContext(
   cwd: string,
   options: {
     models?: string[];
-    classifier?: boolean;
+    classifier?: boolean | string;
     images?: boolean;
     classify?: (context: ClassifierContext) => unknown;
     sessionId?: string;
@@ -117,7 +117,8 @@ export function fakeContext(
     modelRegistry: {
       find: (provider: string, id: string) => models.get(`${provider}/${id}`),
       findOfType: (_type: string, provider: string, id: string) =>
-        options.classifier === false || `${provider}/${id}` !== JEV
+        options.classifier === false ||
+        `${provider}/${id}` !== (typeof options.classifier === "string" ? options.classifier : JEV)
           ? undefined
           : { provider, id, api: "typesafe-system-one" },
       classify: async (_model: unknown, context: ClassifierContext) => {

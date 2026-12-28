@@ -1729,14 +1729,19 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     allowance from token counts, assistant text, generic quota failures, retry delays or Pi's appended monthly hint.
   - Only an error starting with Google's 429 message that the monthly Google AI Ultra allowance in third-party
     apps has been reached establishes exhaustion. A matching Pi `Resets in …` duration gives an **estimate** from
-    the observation time, since Pi rounds it. There is no assumed cycle or reset date. Other 429s can mean burst
+    the observation time, since Pi rounds it. Day counts have no monthly cap; estimates outside the supported
+    date range are omitted. There is no assumed cycle or reset date. Other 429s can mean burst
     limits or unsupported features. Explicit short-term limits and sign-in errors appear separately; ambiguous
     errors are unknown. None clears or extends exhaustion. Aborts are ignored.
-  - `usage/google-ai-ultra.json` holds the latest result and time plus any exhaustion time and optional reset
-    estimate, not messages, identities or response data. A successful Ultra response clears exhaustion across
-    models. Otherwise it goes stale at the estimated reset or after `router.usageMaxAgeMinutes`, whichever comes
-    first, including when no reset is known. Stale and unknown readings allow new routes. Refresh Usage to see
-    changes. Existing pins, pipeline approvals, local eligibility and percentage thresholds do not change.
+  - `usage/google-ai-ultra.json` holds the latest result and time. It also keeps the last decisive observation:
+    exhaustion time and optional reset estimate, or the time of a success if a later error was inconclusive.
+    Writers merge those two observations by time under a SQLite write lock on `google-ai-ultra.json.lock`.
+    The lock file holds no data and the OS releases the lock on exit. The snapshot contains no messages,
+    identities or response data. Router diagnostics omit Ultra error text on retries and classifier failures.
+  - A successful Ultra response clears exhaustion across models. Otherwise exhaustion goes stale at the
+    estimated reset or after `router.usageMaxAgeMinutes`, whichever comes first. The age limit also applies
+    when no reset is known. Stale and unknown readings allow new routes. Refresh Usage to see changes.
+    Existing pins, pipeline approvals, local eligibility and percentage thresholds do not change.
 - Claude is passive (ADR 0022). Codex is polled (ADR 0153), because the `openai` login sends no headers. The `usage`
   module's job `usage.codex-poll` asks `GET https://chatgpt.com/backend-api/wham/usage` once a minute, started in
   `onStarted`. It reads the Codex CLI login from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) read-only and

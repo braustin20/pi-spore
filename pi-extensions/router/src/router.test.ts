@@ -5,7 +5,7 @@ import type { ClassifierContext } from "@earendil-works/pi-ai";
 import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { MAX_PROMPT_CHARS, WORKER_BRIEF } from "./jev.js";
 import { LocalLocks } from "./lock.js";
-import { readRecords } from "./records.js";
+import { readRecords, routingFile } from "./records.js";
 import {
   NoRoomError,
   Router,
@@ -1082,6 +1082,43 @@ describe("Router: escalation", () => {
       state: current,
       failed: failure(current.model, error),
     } as never);
+
+  it("keeps Ultra retry and classifier errors out of routing records, notices and pins", async () => {
+    const { router } = harness();
+    const sentinel = "synthetic-private-detail";
+    const classifier = "google-ai-ultra/test-classifier";
+    writeSettings({ classifier });
+    let throws = false;
+    const { ctx, notices } = fakeContext(cwd, {
+      classifier,
+      classify: () => {
+        if (throws) throw new Error(sentinel);
+        return { stopReason: "error", errorMessage: sentinel };
+      },
+    });
+    const pin = cloudState("google-ai-ultra/gemini-helium", 1, { failures: 1 });
+    const second = await router.route(retry(pin, sentinel), ctx);
+    expect(second.state).toMatchObject({
+      rung: 2,
+      reasons: expect.arrayContaining([expect.stringContaining("failed 2 times")]),
+    });
+    const result = await router.route(userRequest(BRIEF), ctx);
+    throws = true;
+    const thrown = await router.route(userRequest(BRIEF), ctx);
+    ctx.modelRegistry.findOfType = () => {
+      throw new Error(sentinel);
+    };
+    const fallback = await router.route(userRequest(BRIEF), ctx);
+    for (const route of [result, thrown, fallback]) expect(route.state?.rung).toBe(3);
+    const { records } = await readRecords(home, 4);
+    expect(records.map((r) => r.kind)).toEqual(["error", "initial", "initial", "escalation"]);
+    expect(readFileSync(routingFile(home), "utf8").includes(sentinel)).toBe(false);
+    for (const record of records.slice(1, 3))
+      expect(record.jev).toMatchObject({ error: expect.stringMatching(/classifier/i) });
+    expect(JSON.stringify([notices, second, result, thrown, fallback]).includes(sentinel)).toBe(
+      false,
+    );
+  });
 
   it("moves a local session to rung 2 on a context overflow, records it, and frees the slot", async () => {
     const { router } = harness();

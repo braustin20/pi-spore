@@ -1,9 +1,11 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import Type, { type Static } from "typebox";
 import { Check } from "typebox/value";
 import { parse } from "./settings.js";
-import { ULTRA, UltraSnapshot, ultraReading } from "./ultra.js";
+import { mergeUltra, ULTRA, UltraSnapshot, ultraReading } from "./ultra.js";
 
 /**
  * Plan windows seen in provider responses. One file per plan, `<home>/usage/<plan>.json`, replaced with an
@@ -226,29 +228,35 @@ export async function readPlan(home: string, plan: string): Promise<PlanSnapshot
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    throw new Error(`${path} is not valid JSON`);
-  }
-  if (plan === ULTRA) {
-    if (!Check(UltraSnapshot, value)) throw new Error(`Invalid Google AI Ultra snapshot: ${path}`);
-    const { result, exhaustion } = value.ultra;
-    if (
-      (result === "exhausted" && exhaustion?.seenAt !== value.seenAt) ||
-      (exhaustion &&
-        (result === "success" ||
-          exhaustion.seenAt > value.seenAt ||
-          (exhaustion.estimatedResetAt !== undefined &&
-            exhaustion.estimatedResetAt <= exhaustion.seenAt)))
-    )
-      throw new Error(`Inconsistent Google AI Ultra snapshot: ${path}`);
-    return value;
-  }
+  const value = parseSnapshot(text, path);
+  if (plan === ULTRA) return validateUltra(value, path);
   const snapshot = parse(PlanSnapshot, value, path);
   if (snapshot.plan !== plan) throw new Error(`Wrong plan in ${path}`);
   return snapshot;
+}
+
+function parseSnapshot(text: string, path: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${path} is not valid JSON`);
+  }
+}
+
+function validateUltra(value: unknown, path: string): UltraSnapshot {
+  if (!Check(UltraSnapshot, value)) throw new Error(`Invalid Google AI Ultra snapshot: ${path}`);
+  const { result, exhaustion, successAt } = value.ultra;
+  if (
+    (result === "exhausted" && exhaustion?.seenAt !== value.seenAt) ||
+    (successAt !== undefined && (successAt > value.seenAt || exhaustion || result === "success")) ||
+    (exhaustion &&
+      (result === "success" ||
+        exhaustion.seenAt > value.seenAt ||
+        (exhaustion.estimatedResetAt !== undefined &&
+          exhaustion.estimatedResetAt <= exhaustion.seenAt)))
+  )
+    throw new Error(`Inconsistent Google AI Ultra snapshot: ${path}`);
+  return value;
 }
 
 /** Every stored plan snapshot, by plan name. A file that does not read is listed in `errors` with the reason. */
@@ -308,18 +316,33 @@ export async function recordUltraMessage(
 ): Promise<void> {
   const ultra = ultraReading(message, now);
   if (!ultra) return;
-  // Only another monthly rejection or a completed request changes the exhaustion clock.
-  if (ultra.result !== "success" && !ultra.exhaustion) {
-    const previous = (await readPlan(home, ULTRA))?.ultra?.exhaustion;
-    if (previous && previous.seenAt <= now) ultra.exhaustion = previous;
-  }
-  await writeSnapshot(home, {
+  const incoming: UltraSnapshot = {
     plan: ULTRA,
     source: "Pi message_end",
     seenAt: now,
     windows: {},
     ultra,
-  } satisfies UltraSnapshot);
+  };
+  await mkdir(usageDir(home), { recursive: true });
+  const path = planFile(home, ULTRA);
+  // SQLite supplies a crash-released process lock only. No await while holding it:
+  // another synchronous lock attempt on this event loop would block our release.
+  const lock = new DatabaseSync(`${path}.lock`, { timeout: 5_000 });
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    let snapshot = incoming;
+    try {
+      const value = parseSnapshot(readFileSync(path, "utf8"), path);
+      snapshot = mergeUltra(validateUltra(value, path), incoming);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(snapshot, null, 2)}\n`);
+    renameSync(temp, path);
+  } finally {
+    lock.close();
+  }
 }
 
 async function writeSnapshot(home: string, snapshot: PlanSnapshot): Promise<PlanSnapshot> {

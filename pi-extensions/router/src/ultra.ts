@@ -2,7 +2,8 @@ import Type, { type Static } from "typebox";
 import { Check } from "typebox/value";
 
 export const ULTRA = "google-ai-ultra";
-const epoch = Type.Integer({ minimum: 0, maximum: 8_640_000_000_000_000 });
+const MAX_DATE = 8_640_000_000_000_000;
+const epoch = Type.Integer({ minimum: 0, maximum: MAX_DATE });
 const strict = { additionalProperties: false };
 const Exhaustion = Type.Object({ seenAt: epoch, estimatedResetAt: Type.Optional(epoch) }, strict);
 const Observation = Type.Object(
@@ -15,6 +16,7 @@ const Observation = Type.Object(
       Type.Literal("unknown"),
     ]),
     exhaustion: Type.Optional(Exhaustion),
+    successAt: Type.Optional(epoch),
   },
   strict,
 );
@@ -41,7 +43,7 @@ const UltraMessage = Type.Object({
 const monthly =
   /^429 You['’]ve reached your monthly Google AI Ultra allowance in third-party apps(?:\.|$| Resets in | Learn more:)/i;
 const reset =
-  / Resets in ([1-9]\d?)([dhm])(?: ([1-9]?\d)([hm]))?\. Learn more: https:\/\/ai\.dev\/connect$/;
+  / Resets in ([1-9]\d*)([dhm])(?: ([1-9]?\d)([hm]))?\. Learn more: https:\/\/ai\.dev\/connect$/;
 
 function resetMinutes(error: string): number | undefined {
   const match = reset.exec(error);
@@ -49,7 +51,7 @@ function resetMinutes(error: string): number | undefined {
   const [, first, unit, second, tail] = match;
   const n = Number(first);
   const rest = Number(second);
-  if (unit === "d" && n <= 31 && tail === "h" && rest < 24) return n * 1440 + rest * 60;
+  if (unit === "d" && tail === "h" && rest < 24) return n * 1440 + rest * 60;
   if (unit === "h" && n < 24 && tail === "m" && rest < 60) return n * 60 + rest;
   if (unit === "m" && n >= 5 && n < 60 && !tail) return n;
   return;
@@ -67,9 +69,15 @@ export function ultraReading(message: unknown, now: number): UltraSnapshot["ultr
   }
   if (monthly.test(error)) {
     const minutes = resetMinutes(error);
+    const estimatedResetAt = minutes === undefined ? undefined : now + minutes * 60_000;
     return {
       result: "exhausted",
-      exhaustion: { seenAt: now, ...(minutes ? { estimatedResetAt: now + minutes * 60_000 } : {}) },
+      exhaustion: {
+        seenAt: now,
+        ...(estimatedResetAt !== undefined && estimatedResetAt <= MAX_DATE
+          ? { estimatedResetAt }
+          : {}),
+      },
     };
   }
   if (
@@ -86,6 +94,20 @@ export function ultraReading(message: unknown, now: number): UltraSnapshot["ultr
     return { result: "transient" };
   }
   return { result: "unknown" };
+}
+
+// A later sign-in or burst error changes the display but not the last allowance decision.
+export function mergeUltra(previous: UltraSnapshot, incoming: UltraSnapshot): UltraSnapshot {
+  const latest = previous.seenAt > incoming.seenAt ? previous : incoming;
+  if (latest.ultra.result === "success" || latest.ultra.result === "exhausted") return latest;
+
+  const decidedAt = ({ seenAt, ultra }: UltraSnapshot) =>
+    ultra.result === "success" ? seenAt : (ultra.exhaustion?.seenAt ?? ultra.successAt ?? -1);
+  const decision = decidedAt(previous) > decidedAt(incoming) ? previous : incoming;
+  const ultra: UltraSnapshot["ultra"] = { result: latest.ultra.result };
+  if (decision.ultra.exhaustion) ultra.exhaustion = decision.ultra.exhaustion;
+  else if (decidedAt(decision) >= 0) ultra.successAt = decidedAt(decision);
+  return { ...latest, ultra };
 }
 
 export function ultraView(

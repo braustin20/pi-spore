@@ -3,6 +3,7 @@ import {
   type AssistantMessage,
   getSupportedThinkingLevels,
   type Model,
+  type ModelTypeMap,
 } from "@earendil-works/pi-ai";
 import type {
   ExtensionContext,
@@ -306,9 +307,25 @@ export class Router {
     if (request.reason === "retry" && request.failed && state.rung < 3) {
       const failed = request.failed.message;
       const contextWindow = target?.contextWindow ?? lookup(ctx, state.model)?.contextWindow;
+      const ultra =
+        failed.provider === ULTRA ||
+        request.failed.model.provider === ULTRA ||
+        state.model.startsWith(`${ULTRA}/`);
+      let overflow: boolean;
+      try {
+        overflow = this.deps.isOverflow(failed, contextWindow);
+      } catch (error) {
+        if (ultra) throw new Error("Could not check Google AI Ultra context overflow");
+        throw error;
+      }
+      const errorMessage = ultra
+        ? failed.errorMessage?.includes("queue_wait_timeout")
+          ? "queue_wait_timeout"
+          : "Google AI Ultra request failed"
+        : failed.errorMessage;
       const verdict = escalation(state.failures, {
-        overflow: this.deps.isOverflow(failed, contextWindow),
-        ...(failed.errorMessage ? { errorMessage: failed.errorMessage } : {}),
+        overflow,
+        ...(errorMessage ? { errorMessage } : {}),
       });
       if (verdict.escalate) {
         return this.escalate(routing, state, verdict.reason ?? "failed on the model");
@@ -602,18 +619,23 @@ export class Router {
       return { error: `task exceeds classifier limit of ${MAX_PROMPT_CHARS} characters` };
     }
     const { provider, id } = splitModel(settings.classifier);
-    const classifier = ctx.modelRegistry.findOfType("classifier", provider, id);
-    if (!classifier) return { error: `classifier ${settings.classifier} is not in the catalog` };
+    let ultra = provider === ULTRA;
+    let classifier: ModelTypeMap["classifier"] | undefined;
     try {
+      classifier = ctx.modelRegistry.findOfType("classifier", provider, id);
+      if (!classifier) return { error: `classifier ${settings.classifier} is not in the catalog` };
+      ultra ||= classifier.provider === ULTRA;
       const result = await ctx.modelRegistry.classify(
         classifier,
         { state: { prompt: brief }, questions: prior ? INPUT_QUESTION : QUESTIONS },
         signal ? { signal } : {},
       );
+      ultra ||= result?.provider === ULTRA;
       return readAnswers(result, prior);
     } catch (error) {
-      if (signal?.aborted) throw error;
-      return { error: errorText(error) };
+      const failure = ultra ? new Error("Google AI Ultra classifier failed") : error;
+      if (!classifier || signal?.aborted) throw failure;
+      return { error: errorText(failure) };
     }
   }
 
