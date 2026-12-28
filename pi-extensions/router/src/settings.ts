@@ -95,7 +95,7 @@ const Ladder = Type.Object(
       pattern: "^[a-z0-9-]+$",
       title: "Plan name",
       description:
-        "Name of the cloud plan, such as claude. Its usage numbers come from usage/<name>.json in the pi-spore folder. Lowercase letters, digits, and hyphens.",
+        "Name of the cloud plan, such as claude. Usage comes from usage/<name>.json, except google-ai-ultra rungs always share the provider allowance. Lowercase letters, digits, and hyphens.",
     }),
     rungs: Type.Array(LadderEntry, {
       minItems: 3,

@@ -29,11 +29,13 @@ export {
   routerStatsFile,
   STATS_WINDOW_MS,
 } from "./stats.js";
+export { ULTRA, ultraView } from "./ultra.js";
 export {
   type PlanSnapshot,
   planState,
   readPlans,
   readUsageEndpoint,
+  recordUltraMessage,
   type WindowView,
   windowViews,
   writeReading,

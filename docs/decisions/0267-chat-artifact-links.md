@@ -1,4 +1,4 @@
-# 0266. Resolve artifact links in the source chat
+# 0267. Resolve artifact links in the source chat
 
 - Status: Accepted
 - Date: 2026-12-28

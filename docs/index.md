@@ -33,7 +33,7 @@ section, update this map in the same change.
   and merges.
 - [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
   calibration.
-- [11a. Usage module](architecture.md#11a-usage-module): plan usage windows for Claude and Codex.
+- [11a. Usage module](architecture.md#11a-usage-module): Claude and Codex windows and Google AI Ultra allowance.
 - [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home
   counts, active work, recent completions, questions, workspace inquiries, Project Agent threads, approvals and notifications.
 - [11c. Terminals](architecture.md#11c-terminals): PTY terminals in workspace folders.
@@ -134,7 +134,7 @@ section, update this map in the same change.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152, 0169, 0257 and 0265; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213, 0255, 0256 and 0257; eager catalog failure superseded by 0217.
+  changed by 0213, 0255, 0256, 0257 and 0266; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164; amended by 0250 and 0263.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
@@ -253,7 +253,7 @@ section, update this map in the same change.
 - [0207](decisions/0207-lean-tests-and-lean-comments.md): Few, targeted tests and brief comments with no document
   references; reviewers check both. Accepted.
 - [0208](decisions/0208-model-call-metrics.md): Record every model call (tokens, times, speeds) in a usage table,
-  backfill it once, and roll old rows up by day. Accepted.
+  backfill it once, and roll old rows up by day. Accepted; amended by 0266.
 - [0209](decisions/0209-polish-turn-after-approved-reviews.md): An approved review's findings get one polish turn,
   where the worker fixes or declines each one. Superseded by 0265.
 - [0210](decisions/0210-settings-entries-carry-their-schema.md): Settings entries carry their schema, default, and
@@ -374,7 +374,9 @@ section, update this map in the same change.
 - [0265](decisions/0265-simplify-delegation-and-review.md): Simplify delegation and review to single-pass evidence.
   Accepted; supersedes 0015, 0209, 0214, 0227 and 0254 for new work; amends 0120, 0140, 0150, 0158, 0162, 0163, 0178,
   0244, 0250, 0253, 0263 and 0264.
-- [0266](decisions/0266-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
+- [0266](decisions/0266-google-ultra-allowance.md): Route around confirmed Google AI Ultra monthly exhaustion.
+  Accepted; amends 0141 and 0208.
+- [0267](decisions/0267-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
 
 ## Hermes operator docs
 

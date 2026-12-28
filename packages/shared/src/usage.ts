@@ -16,6 +16,25 @@ export const UsageWindow = Type.Object({
 });
 export type UsageWindow = Static<typeof UsageWindow>;
 
+export const UltraUsage = Type.Object({
+  result: Type.Union([
+    Type.Literal("success"),
+    Type.Literal("exhausted"),
+    Type.Literal("sign-in"),
+    Type.Literal("transient"),
+    Type.Literal("unknown"),
+  ]),
+  stale: Type.Boolean(),
+  exhaustion: Type.Optional(
+    Type.Object({
+      seenAt: Type.Number(),
+      estimatedResetAt: Type.Optional(Type.Number()),
+      stale: Type.Boolean(),
+    }),
+  ),
+});
+export type UltraUsage = Static<typeof UltraUsage>;
+
 export const UsagePlan = Type.Object({
   plan: Type.String(),
   status: Type.Optional(Type.String()),
@@ -23,6 +42,7 @@ export const UsagePlan = Type.Object({
   seenAt: Type.Number(),
   ageMs: Type.Number(),
   windows: Type.Array(UsageWindow),
+  ultra: Type.Optional(UltraUsage),
 });
 export type UsagePlan = Static<typeof UsagePlan>;
 

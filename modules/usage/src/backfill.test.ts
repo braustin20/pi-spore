@@ -649,11 +649,18 @@ describe("model call backfill", () => {
         ],
       }),
       toolResult(`out ${secret}`, T + 200),
+      assistant({
+        at: T + 300,
+        provider: "google-ai-ultra",
+        model: "gemini-helium",
+        stopReason: "error",
+        errorMessage: `429 ${secret}`,
+      }),
       `{"broken": "${secret}`,
     ]);
     await start();
 
-    expect(rows()).toHaveLength(1);
+    expect(rows()).toHaveLength(2);
     const text = JSON.stringify([
       rows(),
       log.info.mock.calls,

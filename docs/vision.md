@@ -265,8 +265,9 @@ not built in v1.
   work. Keep Git authoritative. Relay only the necessary technical requirement to workers and reviewers. Stop
   for a decision if approved scope would change (ADR 0225).
 - R11.8 When a Project Agent requests a card start and the user approves an ordinary workspace or a coordinator
-  run, notify the project's active Project Agent once per distinct report, failure, pipeline block or new Home
-  decision. Group linked delegated cards in one status-only notice. Lane traffic and routine coordinator
+  run, notify the project's active Project Agent once per distinct report, owning chat failure, pipeline block or new Home
+  decision. Failed pipeline results stay with the owning chat. Group linked delegated cards in one status-only
+  notice. Lane traffic and routine coordinator
   orchestration stay with the coordinator and do not wake it. A notice grants no authority. Keep plan and PR
   decisions separate (R3.10, R9.7). Only the user decides on Home.
 
@@ -288,7 +289,7 @@ not built in v1.
   shared by its workspaces). A workspace artifact can be promoted to its project (ADR 0070).
 - R14.2 Markdown is rendered. Images are shown. HTML is previewed in a sandboxed frame. The same viewer shows
   Markdown and image files inside the repository. A chat can link to a current artifact of its workspace or
-  project. The user can preview it in place or download the original (ADR 0266).
+  project. The user can preview it in place or download the original (ADR 0267).
 - R14.3 Artifacts are kept after archive.
 - R14.4 Agents write, read, and list artifacts through tools, limited to their own workspace and its project.
   Only the active Project Agent can also list and read artifacts of other retained workspaces in that project,
@@ -359,7 +360,7 @@ not built in v1.
 
 ## R18. Subscription usage
 
-- R18.1 A Usage screen shows each subscription plan (Claude, OpenAI Codex): 5-hour and weekly utilization, reset
+- R18.1 A Usage screen shows Claude and OpenAI Codex plan windows: 5-hour and weekly utilization, reset
   times, and when the numbers were last seen.
 - R18.2 It also shows token use per project, workspace, role, and model from Pi session files. Local models show
   as free.
@@ -367,6 +368,9 @@ not built in v1.
 - R18.4 Home warns when a window crosses a threshold. The router reads the same numbers (R4.10).
 - R18.5 Stale numbers are shown as stale and are not used for routing.
 - R18.6 Codex usage is polled with the Codex CLI login, because the `openai` login reports none (ADR 0153).
+- R18.7 Usage shows the shared Google AI Ultra coding-agent allowance from Pi observations, including unknown
+  remaining usage, sign-in or temporary limits, freshness and any estimated reset. New `spore/auto` decisions
+  skip Ultra only on fresh, explicit monthly exhaustion. Do not probe, switch credentials or change pins.
 
 ## R19. Remote peers
 
