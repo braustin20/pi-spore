@@ -1305,6 +1305,41 @@ async function onlyProposal(server: TestServer) {
   return item.approval.taskPr;
 }
 
+async function proposeAuthSource(literal?: string) {
+  const fixture = await taskReviewFixture();
+  const variable = "token";
+  const scheme = "Bearer";
+  const header = (value: string) => ["  authorization", `${value},`].join(": ");
+  const source = [
+    `const ${variable} = server.agentTokens.issue({ agentId, workspaceId: workspace.id });`,
+    ...["env?.PI_SPORE_TOKEN", variable, "launchOf(id)?.env.PI_SPORE_TOKEN"].map((expression) =>
+      header(`\`${scheme} \${${expression}}\``),
+    ),
+    literal ? header(JSON.stringify(literal)) : "",
+  ];
+  writeFileSync(join(fixture.path, "auth.ts"), source.join("\n"));
+  git(fixture.path, "add", "auth.ts");
+  git(fixture.path, "commit", "-qm", "Add auth fixture");
+  await fixture.launch(false);
+  return { ...(await fixture.propose()), server: fixture.server, source };
+}
+
+it("delivers the complete diff for runtime token expressions", async () => {
+  const { inspect, source, decide } = await proposeAuthSource();
+  const packet = await inspect();
+  for (const line of source.slice(0, -1)) expect(packet).toContain(`+${line}`);
+  await json(await decide());
+});
+
+it("keeps the whole inspection private when a literal follows runtime expressions", async () => {
+  const { read, server } = await proposeAuthSource(["Bearer", "synthetic-value"].join(" "));
+  await json(await read(0), 409);
+  expect(await onlyProposal(server)).toMatchObject({
+    state: "manual",
+    reason: expect.stringContaining("privacy"),
+  });
+});
+
 async function ordinaryProposal(receiver: boolean | ReturnType<typeof fakePublication> = true) {
   const fixture = await taskReviewFixture("ordinary", receiver);
   fixture.edit(fixture.path, "cache");

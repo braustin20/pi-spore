@@ -3011,6 +3011,9 @@ R11.
     inspection packet so the Project Agent exercises engineering judgment within the user's publication ceiling
     without automatic Home fallback solely because of a `revise` verdict or local diagnostic failure. Mandatory checks
     and all genuine security, ceiling, and revocation boundaries remain strictly enforced.
+  - The inspection privacy check treats simple token factory calls and interpolated authorization headers in diff lines
+    as code, not literal credentials. It scans proposal text and attachments separately. A suspected secret or
+    private path sends the proposal to Home with a privacy notice instead of returning a partial diff.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run
