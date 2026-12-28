@@ -64,6 +64,7 @@ export {
   ArtifactScope,
   ArtifactsEvent,
   ArtifactsLocal,
+  artifactPathError,
   BridgeArtifactFile,
   BridgeArtifactList,
   BridgeWriteArtifactRequest,

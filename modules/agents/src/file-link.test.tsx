@@ -36,6 +36,45 @@ describe("links to Markdown files in a message", () => {
     expect(root.querySelector("[data-file-link]")).toBeNull();
   });
 
+  it("never sends an unbound or malformed artifact URL to a file, image or browser link", async () => {
+    const invalid = [
+      "project/no-context.md",
+      "other/a.md",
+      "workspace/../a.md",
+      "workspace/%2e%2e/a.md",
+      "workspace/%252E%252E/a.md",
+      "workspace/a%2fb.md",
+      "workspace/a%5Cb.md",
+      "workspace/./x",
+      "workspace//tmp/x.md",
+      "workspace/C:/x.md",
+      "workspace/%00",
+      "workspace/%zz",
+      "workspace/a?ownerId=x",
+      "workspace/notes.md#title",
+      `workspace/${"a".repeat(256)}`,
+      "//workspace/other/file.md",
+    ];
+    agentsWeb.setup({
+      provide: (_: unknown, web: AgentsWeb) => {
+        web.setArtifactLink(() => <button type="button">Artifact</button>);
+        web.setFileLink(() => <button type="button">File</button>);
+      },
+      use: () => ({ setMain() {}, setStatus() {}, addSection() {} }),
+    } as unknown as WebHost);
+    const view = await show(
+      [
+        ...invalid.map((path) => `[bad](artifact:${path})`),
+        "![x](artifact:workspace/x.png) [x](ARTIFACT:workspace/x.md) [x](artifact%3Aworkspace/x.md)",
+        "[x](javascript:alert) [x](data:text/html,unsafe) [ok](https://example.org)",
+      ].join(" "),
+    );
+    expect(view.querySelector("button, img, iframe")).toBeNull();
+    expect([...view.querySelectorAll("[href]")].map((a) => a.getAttribute("href"))).toEqual([
+      "https://example.org",
+    ]);
+  });
+
   it("render the file link component with the workspace id and the path", async () => {
     let web: AgentsWeb | undefined;
     agentsWeb.setup({

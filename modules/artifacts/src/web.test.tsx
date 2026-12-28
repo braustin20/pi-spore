@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
-import { AgentsWebKey } from "@pi-spore/mod-agents/web";
+import { type AgentsWeb, AgentsWebKey, agentsWeb } from "@pi-spore/mod-agents/web";
 import {
   type ArtifactLink,
   type AttentionWeb,
   AttentionWebKey,
   attentionWeb,
 } from "@pi-spore/mod-attention/web";
-import { type WorkspaceTab, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
+import {
+  type WorkspaceMainProps,
+  type WorkspaceTab,
+  WorkspaceViewKey,
+} from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, ApiRequestError, type WebHost } from "@pi-spore/module-api";
 import type {
   ArtifactInfo,
@@ -15,7 +19,7 @@ import type {
   LinkedArtifact,
   Workspace,
 } from "@pi-spore/shared";
-import { TooltipProvider } from "@pi-spore/ui";
+import { PhoneHeaderSlot, TooltipProvider } from "@pi-spore/ui";
 import type { ComponentType } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -59,6 +63,7 @@ afterEach(async () => {
   root = undefined;
   container?.remove();
   vi.restoreAllMocks();
+  window.location.hash = "";
 });
 
 async function render(node: React.ReactNode, api: Partial<ApiClient>) {
@@ -124,13 +129,15 @@ describe("ArtifactView", () => {
   });
 });
 
+const noChat = { setFileLink() {}, setArtifactLink() {}, setProjectArtifacts() {} };
+
 describe("the Artifacts tab", () => {
   function tab(): WorkspaceTab {
     let added: WorkspaceTab | undefined;
     artifactsWeb.setup({
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: (each: WorkspaceTab) => (added = each) };
-        if (key === AgentsWebKey) return { setFileLink: () => {} };
+        if (key === AgentsWebKey) return noChat;
         if (key === AttentionWebKey) return { setArtifactLink: () => {} };
         throw new Error("unexpected interface");
       },
@@ -276,7 +283,7 @@ describe("a file a question links", () => {
     artifactsWeb.setup({
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: () => {} };
-        if (key === AgentsWebKey) return { setFileLink: () => {} };
+        if (key === AgentsWebKey) return noChat;
         if (key === AttentionWebKey)
           return { setArtifactLink: (component: ArtifactLink) => (set = component) };
         throw new Error("unexpected interface");
@@ -309,6 +316,170 @@ describe("a file a question links", () => {
   });
 });
 
+describe("artifact links in conversations", () => {
+  async function chat(text: string, inspect = false) {
+    let Pane!: ComponentType<WorkspaceMainProps>;
+    let agents!: AgentsWeb;
+    agentsWeb.setup({
+      provide: (_: unknown, web: AgentsWeb) => {
+        agents = web;
+      },
+      use: () => ({
+        setMain: (pane: typeof Pane) => {
+          Pane = pane;
+        },
+        setStatus() {},
+        addSection() {},
+      }),
+    } as unknown as WebHost);
+    artifactsWeb.setup({
+      use: (key: unknown) =>
+        key === AgentsWebKey ? agents : { addTab() {}, setArtifactLink() {} },
+    } as unknown as WebHost);
+    if (inspect) window.location.hash = "#/workspaces/w1?pane=inspect%3Astage";
+    const agent = {
+      id: inspect ? "stage" : "planner",
+      workspaceId: inspect ? "lane" : "w1",
+      kind: inspect ? "stage" : "worker",
+      role: inspect ? "worker" : "planner",
+      status: "idle",
+      active: true,
+      createdAt: 0,
+      statusSince: 0,
+    };
+    const getBlob = vi.fn(async (_path: string) => new Blob(["# First"]));
+    const view = await render(
+      <TooltipProvider>
+        <PhoneHeaderSlot value={document.createElement("header")}>
+          <Pane
+            workspace={{ ...workspace, planner: !inspect }}
+            {...(!inspect && {
+              projectAgent: { name: "Sample", header: null, memoryHref: () => "#/memory" },
+            })}
+          />
+        </PhoneHeaderSlot>
+      </TooltipProvider>,
+      {
+        getBlob,
+        get: async (path) => {
+          if (path === "agents/stage") return { agent };
+          if (path === "workspaces/lane")
+            return { workspace: { ...workspace, id: "lane", projectId: "other" } };
+          return { agents: [agent] };
+        },
+        send: async () => ({}),
+        subscribe(topic, emit) {
+          if (topic === `agent-recent:${agent.id}`)
+            emit({
+              type: "snapshot",
+              agent,
+              chat: {
+                messages: [{ role: "assistant", content: [{ type: "text", text }] }],
+                running: [],
+                busy: false,
+                queue: { steering: [], followUp: [] },
+              },
+            });
+          if (topic === "artifacts:w1")
+            emit({
+              type: "artifacts",
+              workspace: [info("workspace", "private.md")],
+              project: [
+                info("project", "folder/read.md"),
+                info("project", "foreign.md", { ownerId: "p2" }),
+              ],
+            });
+          return () => {};
+        },
+      },
+    );
+    return { view, getBlob };
+  }
+
+  const button = (name: string) =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(name));
+  const click = async (name: string) => act(async () => button(name)?.click());
+
+  it("opens current files from the inspected stage, not the surrounding project or workspace, and downloads only on request", async () => {
+    const { view, getBlob } = await chat(
+      "[Lie](artifact:workspace/reports/a%20b.html) [Lie](artifact:project/a.md)",
+      true,
+    );
+    expect(view.textContent).not.toContain("Lie");
+    expect(button("a b.html")?.textContent).toContain("Workspace artifact");
+    expect(button("a.md")?.textContent).toContain("Project artifact");
+    await click("a.md");
+    expect(getBlob).toHaveBeenCalledWith("artifacts/projects/other/file?path=a.md");
+    expect(document.querySelector("[role=dialog] h1")?.textContent).toBe("First");
+    await click("Back to chat");
+    const html = "<script>throw 1</script>";
+    getBlob.mockResolvedValue(new Blob([html], { type: "text/html" }));
+    const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const urls = vi.spyOn(URL, "createObjectURL");
+    await click("a b.html");
+    expect(getBlob).toHaveBeenLastCalledWith(
+      "artifacts/workspaces/lane/file?path=reports%2Fa%20b.html",
+    );
+    const frame = document.querySelector("[role=dialog] iframe");
+    expect(frame?.getAttribute("sandbox")).toBe("");
+    expect(frame?.getAttribute("srcdoc")).toContain(html);
+    expect(save).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=dialog] a")).toBeNull();
+    await click("Download original");
+    expect(save.mock.instances[0]).toHaveProperty("download", "a b.html");
+    const blob = urls.mock.calls[0]?.[0] as Blob;
+    expect(blob.type).toBe("application/octet-stream");
+    expect(await blob.text()).toBe(html);
+  });
+
+  it("keeps the draft and reading position, restricts Work to project files and handles failed reopens without exposing paths", async () => {
+    const { view, getBlob } = await chat("[Plan](artifact:project/folder/read.md)");
+    const panel = view.querySelector("aside");
+    expect(panel?.textContent).toContain("folder/read.md");
+    expect(panel?.textContent).not.toMatch(/private|foreign/);
+    const box = view.querySelector("textarea") as HTMLTextAreaElement;
+    const scroll = view.querySelector("section[aria-label=Chat] .overflow-y-auto") as HTMLElement;
+    Object.defineProperties(scroll, {
+      scrollHeight: { value: 1800 },
+      clientHeight: { value: 400 },
+    });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        box,
+        "Unsent",
+      );
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      scroll.dispatchEvent(new Event("touchmove", { bubbles: true }));
+      scroll.scrollTop = 300;
+      scroll.dispatchEvent(new Event("scroll"));
+      scroll.dispatchEvent(new Event("scrollend"));
+    });
+    await click("folder/read.md");
+    expect(getBlob).toHaveBeenCalledWith("artifacts/projects/p1/file?path=folder%2Fread.md");
+    await click("Back to chat");
+    for (const [code, reason] of [
+      [404, "No such"],
+      [403, "blocked"],
+      [413, "too large"],
+    ] as const) {
+      getBlob.mockRejectedValueOnce(new ApiRequestError(code, "error", "/private/path"));
+      await click("read.md");
+      const error = document.querySelector("[role=dialog] [role=alert]");
+      expect(error?.textContent).toContain(reason);
+      expect(error?.textContent).not.toContain("/private");
+      expect(button("Download original")).toBeUndefined();
+      await click("Back to chat");
+    }
+    getBlob.mockResolvedValue(new Blob(["# Updated"]));
+    await click("read.md");
+    expect(document.querySelector("[role=dialog] h1")?.textContent).toBe("Updated");
+    await click("Back to chat");
+    expect(view.querySelector("textarea")?.value).toBe("Unsent");
+    expect(scroll.isConnected).toBe(true);
+    expect(scroll.scrollTop).toBe(300);
+  });
+});
+
 const DialogCard = () => null;
 
 describe("a linked file on a question on Home", () => {
@@ -333,7 +504,7 @@ describe("a linked file on a question on Home", () => {
     artifactsWeb.setup({
       use: (key: unknown) => {
         if (key === WorkspaceViewKey) return { addTab: () => {} };
-        if (key === AgentsWebKey) return { setFileLink: () => {} };
+        if (key === AgentsWebKey) return noChat;
         if (key === AttentionWebKey) return attention;
         throw new Error("unexpected interface");
       },

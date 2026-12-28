@@ -374,6 +374,7 @@ section, update this map in the same change.
 - [0265](decisions/0265-simplify-delegation-and-review.md): Simplify delegation and review to single-pass evidence.
   Accepted; supersedes 0015, 0209, 0214, 0227 and 0254 for new work; amends 0120, 0140, 0150, 0158, 0162, 0163, 0178,
   0244, 0250, 0253, 0263 and 0264.
+- [0266](decisions/0266-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
 
 ## Hermes operator docs
 

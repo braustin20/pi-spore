@@ -1,5 +1,5 @@
 import { defineInterface } from "@pi-spore/module-api";
-import type { AgentDialog, ChatMessage } from "@pi-spore/shared";
+import type { AgentDialog, ChatMessage, LinkedArtifact, Workspace } from "@pi-spore/shared";
 import type { ComponentType, ReactNode } from "react";
 
 export interface DialogAnswerFields {
@@ -40,6 +40,8 @@ export interface AgentsWeb {
   setFileLink(
     component: ComponentType<{ workspaceId: string; path: string; children: ReactNode }>,
   ): void;
+  setArtifactLink(component: ComponentType<{ artifact: LinkedArtifact }>): void;
+  setProjectArtifacts(component: ComponentType<{ workspace: Workspace; phone: boolean }>): void;
   DialogCard: ComponentType<{
     dialog: AgentDialog;
     onAnswer: (answer: DialogAnswerFields) => void;

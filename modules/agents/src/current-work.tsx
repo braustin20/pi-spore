@@ -1,8 +1,8 @@
 import { useApi } from "@pi-spore/module-api";
-import { COLUMN_TITLES, ProjectStatus, parse } from "@pi-spore/shared";
+import { COLUMN_TITLES, ProjectStatus, parse, type Workspace } from "@pi-spore/shared";
 import { AgentSpore, Button, cn, Dialog, MenuItem, MenuLabel, Tooltip } from "@pi-spore/ui";
 import { BookOpen, ChevronRight, PanelRightClose, PanelRightOpen, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatMenu, PhoneSheet } from "./phone-row.js";
 
 function useProjectStatus(projectId: string) {
@@ -287,17 +287,24 @@ function WorkRows({ status }: { status: ProjectStatus }) {
   );
 }
 
+type ProjectFiles = ComponentType<{ workspace: Workspace; phone: boolean }>;
+let ProjectArtifacts: ProjectFiles | undefined;
+
+export function setProjectArtifacts(component: ProjectFiles) {
+  ProjectArtifacts = component;
+}
+
 export function PhoneProjectMenu({
-  projectId,
+  workspace,
   memoryHref,
   children,
 }: {
-  projectId: string;
+  workspace: Workspace;
   memoryHref: string;
   children: ReactNode;
 }) {
-  const { status, counts, refreshing, refresh } = useProjectStatus(projectId);
-  const [open, setOpen] = useState(false);
+  const { status, counts, refreshing, refresh } = useProjectStatus(workspace.projectId);
+  const [sheet, setSheet] = useState<"Current work" | "Project artifacts">();
   const trigger = useRef<HTMLButtonElement>(null);
   const summaryLine = (
     <span
@@ -310,10 +317,16 @@ export function PhoneProjectMenu({
   return (
     <>
       <ChatMenu trigger={trigger}>
-        <MenuItem onSelect={() => setOpen(true)}>
+        <MenuItem onSelect={() => setSheet("Current work")}>
           <span className="flex-1">Current work{summaryLine}</span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
         </MenuItem>
+        {ProjectArtifacts && (
+          <MenuItem onSelect={() => setSheet("Project artifacts")}>
+            <span className="flex-1">Project artifacts</span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          </MenuItem>
+        )}
         <MenuItem href={memoryHref}>
           <span className="flex-1">
             Memory
@@ -324,24 +337,30 @@ export function PhoneProjectMenu({
         <MenuLabel>Chat</MenuLabel>
         {children}
       </ChatMenu>
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <PhoneSheet title="Current work" returnFocus={trigger}>
-          <div className="flex items-center justify-between gap-2 border-b border-line px-2 py-2">
-            {summaryLine}
-            <Button
-              size="sm"
-              aria-label="Refresh current work"
-              aria-busy={refreshing}
-              onClick={refresh}
-            >
-              <RefreshCw aria-hidden="true" className={cn(refreshing && "animate-spin")} />
-              Refresh
-            </Button>
-          </div>
-          {status && status !== "unavailable" && (
-            <div className="flex flex-col gap-3 px-2 py-3 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:max-w-full [&_a]:items-center">
-              <WorkRows status={status} />
-            </div>
+      <Dialog.Root open={!!sheet} onOpenChange={() => setSheet(undefined)}>
+        <PhoneSheet title={sheet ?? "Current work"} returnFocus={trigger}>
+          {sheet === "Project artifacts" && ProjectArtifacts ? (
+            <ProjectArtifacts workspace={workspace} phone />
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b border-line px-2 py-2">
+                {summaryLine}
+                <Button
+                  size="sm"
+                  aria-label="Refresh current work"
+                  aria-busy={refreshing}
+                  onClick={refresh}
+                >
+                  <RefreshCw aria-hidden="true" className={cn(refreshing && "animate-spin")} />
+                  Refresh
+                </Button>
+              </div>
+              {status && status !== "unavailable" && (
+                <div className="flex flex-col gap-3 px-2 py-3 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:max-w-full [&_a]:items-center">
+                  <WorkRows status={status} />
+                </div>
+              )}
+            </>
           )}
         </PhoneSheet>
       </Dialog.Root>
@@ -350,14 +369,15 @@ export function PhoneProjectMenu({
 }
 
 export function CurrentWork({
-  projectId,
+  workspace,
   name,
   memoryHref,
 }: {
-  projectId: string;
+  workspace: Workspace;
   name: string;
   memoryHref: string;
 }) {
+  const { projectId } = workspace;
   const { status, counts, refreshing, refresh } = useProjectStatus(projectId);
   const [expanded, setExpanded] = useState(true);
   return (
@@ -412,6 +432,7 @@ export function CurrentWork({
               <WorkRows status={status} />
             </div>
           )}
+          {ProjectArtifacts && <ProjectArtifacts workspace={workspace} phone={false} />}
           <div className="my-5 flex items-center gap-3 border-y border-line py-5">
             <AgentSpore projectId={projectId} className="size-9 shrink-0" />
             <div>

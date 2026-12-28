@@ -465,7 +465,10 @@ describe("Current work in the Project Agent chat", () => {
     const read = vi.fn<(path: string) => Promise<ProjectStatus>>().mockResolvedValue(current);
     const events = new Map<string, (event: unknown) => void>();
     const show = mount({
-      get: async (path: string) => (path.startsWith("agents?") ? { agents: [worker] } : read(path)),
+      get: async (path: string) =>
+        path.startsWith("agents?workspaceId=")
+          ? { agents: [{ ...worker, workspaceId: path.slice("agents?workspaceId=".length) }] }
+          : read(path),
       send: async () => ({}),
       subscribe(topic: string, listener: (event: unknown) => void) {
         events.set(topic, listener);

@@ -2528,6 +2528,17 @@ See [ADR 0070](decisions/0070-artifacts-per-workspace-and-project.md). Requireme
   `<iframe sandbox="">` (no scripts, no same origin), and shows other text as code. In the chat, a link to a local
   `.md` or `.markdown` file opens the same viewer in a dialog through the `view` route. The agents module offers this
   slot as `AgentsWeb.setFileLink`; without it the link stays plain.
+- Chat references ([ADR 0266](decisions/0266-chat-artifact-links.md)) are ordinary Markdown links:
+  `[Plan](artifact:project/plans/plan.md)` or `[Report](artifact:workspace/reports/report.html)`. Only chat
+  link destinations accept this scheme. The path follows the artifact rules above. Spaces (`%20`) and UTF-8
+  characters can be encoded, not path syntax. No `%`, `:`, `?` or `#` in the decoded path. Invalid references
+  and references without an owner stay inert. The chat supplies the selected agent's workspace ID. For a stage
+  inspected from another workspace, it gets the project from `GET /api/workspaces/:id` for the stage's workspace.
+- `AgentsWeb.setArtifactLink` supplies the card. HTML and image thumbnails load only in view. Each open reads
+  the current scoped `file` bytes. HTML uses an empty sandbox and a `srcdoc` policy allowing inline CSS and
+  embedded data images and fonts. Download original uses the fetched bytes as an octet-stream blob, not a URL
+  that opens the document. `AgentsWeb.setProjectArtifacts` shows the project rows of the planner's artifact
+  subscription in Work and in the phone Chat actions sheet.
 - The artifacts web module (requires `workspaces`, `agents`, `attention`) also sets `AttentionWeb.setArtifactLink`:
   a question's Read button opens the file in the same viewer in a dialog, through the `file` route of its scope.
   Escape closes only the dialog, so the question keeps its step and draft (ADR 0200).
