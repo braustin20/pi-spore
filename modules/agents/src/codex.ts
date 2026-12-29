@@ -1,4 +1,4 @@
-import { NativeEffort, nativePin } from "@pi-spore/shared";
+import { ISOLATED_RULES, NativeEffort, nativePin } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
 import { codexHome, codexProcess } from "./codex-process.js";
@@ -314,6 +314,11 @@ function session(
           ephemeral: true,
           config: { model_reasoning_effort: effort, web_search: "disabled" },
           ...(isolated && {
+            baseInstructions: isolated.worker
+              ? `You are a coding worker. Implement and test a proposal. Spore owns the checkout and commits.\n${ISOLATED_RULES}`
+              : `You are an independent read-only reviewer. Evaluate the change without editing files or running code.\n${ISOLATED_RULES}`,
+            // Omitting this selects the default environment, which isolated threads reject.
+            environments: [],
             isolatedDynamicTools: true,
             dynamicTools: [
               {

@@ -142,6 +142,26 @@ if (isolated) {
   });
 }
 const start = await next("thread/start");
+const { baseInstructions, developerInstructions } = start.params;
+if (isolated) {
+  if (![baseInstructions, developerInstructions].every((s) => typeof s === "string" && s.trim())) {
+    send({
+      id: start.id,
+      error: {
+        code: -32600,
+        message:
+          "isolated dynamic tools require explicit baseInstructions and developerInstructions",
+      },
+    });
+    process.exit(0);
+  }
+  const ops = start.params.dynamicTools[0].inputSchema.properties.op.enum;
+  assert.match(baseInstructions, ops.includes("write") ? /worker/i : /read-only reviewer/i);
+  assert.match(baseInstructions, /workspace/);
+  assert.match(developerInstructions, /only workspace/);
+} else assert.match(developerInstructions, /Do not use any tools/);
+assert.match(developerInstructions, /final JSON/);
+assert.match(developerInstructions, /secrets/);
 const policy = {
   model,
   modelProvider: "openai",
@@ -154,8 +174,10 @@ assert.deepEqual(start.params, {
   ephemeral: true,
   sandbox: "read-only",
   config: { model_reasoning_effort: effort, web_search: "disabled" },
-  developerInstructions: start.params.developerInstructions,
+  developerInstructions,
   ...(isolated && {
+    baseInstructions,
+    environments: [],
     isolatedDynamicTools: true,
     dynamicTools: [
       {

@@ -140,13 +140,21 @@ Offline, in networkless namespaces with empty homes: `agy` 1.6.4 `acp --help` ad
 per-session processes and customization controls. `agy mcp add --help` advertises stdio and HTTP. `codex-cli`
 0.179.0 `app-server --help` and `mcp add --help` advertise stdio, schema generation and HTTP configuration.
 The generated experimental app-server schemas and TypeScript describe `isolatedDynamicTools`, `dynamicTools`,
-`item/tool/call`, `skills/list` and the `skill` input with `name` and `path`. `isolatedDynamicTools` starts
-an ephemeral thread without inherited instructions, MCP or built-in tools. Neither CLI's inspected MCP
-help establishes a way to pin outgoing arguments. Inline Codex stages still use the non-experimental
-report protocol. Isolated Codex stages opt into the experimental workspace function and use a structured
-final answer. Antigravity uses a separate `allow_once` per correlated MCP operation.
+`item/tool/call`, `skills/list` and the `skill` input with `name` and `path`. They describe isolated threads
+as excluding inherited instructions, MCP and built-in tools. Neither CLI's inspected MCP help establishes a
+way to pin outgoing arguments. Inline Codex stages still use the non-experimental report protocol.
 
-Both workflows use simulated CLI streams, staged skill files, real Git and deterministic action results.
-A separate test runs real offline Node actions where bubblewrap and systemd are available. These tests do
-not verify live login, model availability, event ordering, provider policy, CLI skill resolution or model use
-of the skill. No live inference, external MCP request or editor trial is implied.
+A separate offline probe sent the adapter's `initialize`, `initialized` and `thread/start` messages to
+`codex-cli` 0.179.0 over stdio for each isolated role. With `isolatedDynamicTools`, the CLI rejected missing
+`baseInstructions`, then rejected the default environment. Both roles now send explicit `baseInstructions`
+and `developerInstructions`, `environments: []` (no default environment) and one role-scoped `workspace`
+function. The CLI created both threads and confirmed the requested model and effort, ephemeral mode and a
+read-only sandbox with tool network access off. The probe simulated account, model catalog and skill replies.
+It used no login and stopped before `turn/start`.
+
+End-to-end workflow tests use simulated CLI streams, staged skill files, real Git and deterministic action
+results. This includes Codex workspace calls and structured answers, and Antigravity's separate `allow_once`
+per correlated MCP operation. A separate test runs real offline Node actions where bubblewrap and systemd
+are available. These checks do not verify live login, model availability, turn event ordering, provider
+policy, CLI skill resolution or model use of the skill. No live inference, external MCP request or editor
+trial is implied.
