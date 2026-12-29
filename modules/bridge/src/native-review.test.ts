@@ -1,5 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PipelineRun } from "@pi-spore/shared";
@@ -45,11 +52,12 @@ async function review(scenario: string) {
         : { worker: [scenario === "proof" ? REGRESSION : DONE] },
     ),
     ...(codex &&
-      !["codex-absent", "codex-auth-link"].includes(scenario) && {
+      scenario !== "codex-absent" &&
+      !scenario.startsWith("codex-auth-") && {
         codexCommand: {
           command: process.execPath,
           args: [
-            fileURLToPath(new URL("../test-fixtures/fake-codex.mjs", import.meta.url)),
+            fileURLToPath(new URL("../../agents/test-fixtures/fake-codex.mjs", import.meta.url)),
             scenario,
             sync,
           ],
@@ -85,11 +93,16 @@ async function review(scenario: string) {
   await json(await server.request("POST", "/api/agents", { workspaceId }), 201);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
-  if (scenario === "codex-auth-link") {
+  if (scenario.startsWith("codex-auth-")) {
     const dir = join(server.paths.root, "codex-stage");
     mkdirSync(join(dir, "login"), { recursive: true });
     writeFileSync(join(dir, "codex"), "", { mode: 0o700 });
-    symlinkSync("../codex", join(dir, "login", "auth.json"));
+    const path = join(dir, "login", "auth.json");
+    if (scenario === "codex-auth-link") symlinkSync("../codex", path);
+    else {
+      writeFileSync(path, "{}");
+      chmodSync(path, Number.parseInt(scenario.slice(-4), 8));
+    }
   }
   if (scenario === "sandbox") {
     const dir = join(server.paths.root, "antigravity-review");
@@ -650,12 +663,19 @@ it("links a fresh Codex correction and reviews the exact new commit before passi
 it.each([
   ["codex-absent", "Install standalone"],
   ["codex-auth-link", "private CLI file login"],
+  ["codex-auth-0400", "private CLI file login"],
+  ["codex-auth-0700", "private CLI file login"],
   ["codex-version", "Unsupported Codex CLI"],
   ["codex-login", "ChatGPT file login"],
   ["codex-effort", "does not support"],
+  ["codex-unavailable", "Unavailable Codex model"],
+  ["codex-ambiguous", "ambiguous"],
   ["codex-substitute", "did not confirm"],
   ["codex-reroute", "did not confirm"],
   ["codex-deny", "request denied"],
+  ["codex-deny-file", "request denied"],
+  ["codex-deny-permissions", "request denied"],
+  ["codex-deny-unknown", "request denied"],
   ["codex-duplicate", "finished Codex turn"],
   ["codex-wrong", "did not complete"],
   ["codex-cross", "invalid report"],
@@ -683,7 +703,7 @@ it.each([
   const { state, server, sync, git } = await review(scenario);
   const run = await state();
   expect(run.blocked).toContain(reason);
-  if (scenario === "codex-deny") await until(() => existsSync(join(sync, "denied")));
+  if (scenario.startsWith("codex-deny")) await until(() => existsSync(join(sync, "denied")));
   if (scenario === "worker-codex-path") {
     expect(run.turns[0]?.report).toBeUndefined();
     expect(git("status", "--porcelain")).toBe("");

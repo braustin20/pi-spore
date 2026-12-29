@@ -1071,12 +1071,14 @@ gates pass (ADR 0158, ADR 0265).
     Require a fresh ephemeral `thread/start` confirming version, provider, model, reasoning effort and
     policy. Send one `turn/start` with text and `outputSchema`, not dynamic tools. Correlate thread, turn
     and item events. Show progress without raw output, account data, stderr or reasoning. Reject reroutes,
-    conflicting settings, unexpected items and duplicate, stale or late answers. Limit input to 1 MiB
-    including the prompt and stdout to 16 MiB. Validate one final JSON answer against the scoped schema.
+    conflicting settings, unexpected items and duplicate, stale or late answers. Limit each input frame
+    to 1 MiB of UTF-8 including JSON escaping and the trailing newline. Limit total stdout to 16 MiB.
+    Validate one final JSON answer against the scoped schema.
     Only after matching `turn/completed` success, stdin close, drained stdout and zero exit does the adapter
     submit it through the in-process workbench. The report, packet limits, checks, three-minute deadline
     and recovery rules below apply to both runtimes. Cancellation revokes the grant and attempts
-    `turn/interrupt` for a known active turn before forced cleanup. Never resume a native thread.
+    `turn/interrupt` for a known active turn before forced cleanup. Terminate the detached process group
+    even if its leader exited while a descendant held a pipe open. Never resume a native thread.
     The CLI help, feature flags, generated schemas and sandboxed version probe were checked offline.
     Tests use a fake stdio server and real workbench and Git. Live login, model availability, inference,
     streamed event ordering and provider-side enforcement have not been verified against an account.

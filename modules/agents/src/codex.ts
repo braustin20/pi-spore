@@ -83,7 +83,14 @@ function session(
     signal.throwIfAborted();
     const id = ++serial;
     const response = Promise.withResolvers<unknown>();
-    peer.send({ method, id, params });
+    try {
+      peer.send({ method, id, params });
+    } catch (error) {
+      const reason =
+        error instanceof RangeError ? "Codex input exceeds 1 MiB" : "Codex input failed";
+      fail(reason);
+      throw new Error(reason);
+    }
     pending = { id, method, ...response };
     return response.promise;
   }
@@ -247,12 +254,18 @@ function session(
         images.length ||
         !wire ||
         !scope ||
-        !text.includes(`Turn: ${scope.turn}\n`) ||
-        Buffer.byteLength(text) > 1024 * 1024
+        !text.includes(`Turn: ${scope.turn}\n`)
       )
-        throw new Error("Wrong or oversized Codex stage turn");
+        throw new Error("Wrong Codex stage turn");
       scope.requireCurrent();
       prompted = true;
+      const response = request("turn/start", {
+        threadId,
+        model,
+        effort,
+        input: [{ type: "text", text, text_elements: [] }],
+        outputSchema: scope.workerFile ? proposal : review,
+      });
       emit({ kind: "started" });
       emit({
         kind: "stream",
@@ -260,13 +273,6 @@ function session(
           role: "assistant",
           content: [{ type: "text", text: scope.workerFile ? "Implementing " : "Reviewing " }],
         },
-      });
-      const response = request("turn/start", {
-        threadId,
-        model,
-        effort,
-        input: [{ type: "text", text, text_elements: [] }],
-        outputSchema: scope.workerFile ? proposal : review,
       });
       void finish(response, wire, scope).catch((error) =>
         fail(

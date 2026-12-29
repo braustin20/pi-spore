@@ -704,7 +704,7 @@ async function taskReviewFixture(
       codexCommand: {
         command: process.execPath,
         args: [
-          fileURLToPath(new URL("../test-fixtures/fake-codex.mjs", import.meta.url)),
+          fileURLToPath(new URL("../../agents/test-fixtures/fake-codex.mjs", import.meta.url)),
           "task",
           scratch,
         ],

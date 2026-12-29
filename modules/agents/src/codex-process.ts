@@ -55,7 +55,7 @@ async function sandbox(root: string, signal: AbortSignal) {
     !login?.isFile() ||
     login.nlink !== 1 ||
     login.uid !== process.getuid?.() ||
-    (login.mode & 0o077) !== 0
+    (login.mode & 0o7777) !== 0o600
   )
     throw new Error(
       "Codex needs a private CLI file login at codex-stage/login/auth.json (mode 0600)",
@@ -176,9 +176,20 @@ export async function codexProcess(
         resolve();
       }),
     );
+    async function closedWithin(ms: number) {
+      const timeout = Promise.withResolvers<boolean>();
+      const timer = setTimeout(() => timeout.resolve(false), ms);
+      try {
+        return await Promise.race([closed.then(() => true), timeout.promise]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     function send(message: object) {
       if (ending || !child.stdin.writable) throw new Error("Codex input closed");
-      child.stdin.write(`${JSON.stringify(message)}\n`);
+      const frame = `${JSON.stringify(message)}\n`;
+      if (Buffer.byteLength(frame) > 1024 * 1024) throw new RangeError("Codex input exceeds 1 MiB");
+      child.stdin.write(frame);
     }
     return {
       send,
@@ -189,21 +200,25 @@ export async function codexProcess(
       },
       async dispose(interrupt?: object) {
         if (interrupt && !ending && child.stdin.writable) {
-          child.stdin.end(`${JSON.stringify(interrupt)}\n`);
-          const grace = Promise.withResolvers<void>();
-          const timer = setTimeout(grace.resolve, 500);
-          await Promise.race([closed, grace.promise]);
-          clearTimeout(timer);
-        }
-        if (child.pid && child.exitCode === null && child.signalCode === null) {
           try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+            send(interrupt);
+            child.stdin.end();
+            await closedWithin(500);
+          } catch {
+            fail("Codex interrupt failed");
           }
         }
-        await closed;
-        await cleanup();
+        // A descendant may still own stdout after the group leader has exited.
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        } finally {
+          child.stdin.destroy();
+          child.stdout.destroy();
+          await cleanup();
+        }
+        if (!(await closedWithin(1000))) throw new Error("Codex cleanup timed out");
       },
     };
   } catch (error) {

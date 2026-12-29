@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readdirSync, watch, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { createInterface } from "node:readline";
+import { setImmediate } from "node:timers/promises";
 
 const [scenario, sync, command, ...args] = process.argv.slice(2);
+if (scenario === "holder") {
+  while (existsSync(sync)) {
+    try {
+      process.kill(Number(command), 0);
+    } catch (error) {
+      assert.equal(error.code, "ESRCH");
+      const socket = connect(`${sync}/holder`);
+      await once(socket.resume(), "end");
+      break;
+    }
+    await setImmediate();
+  }
+  process.exit(0);
+}
 assert.deepEqual(readdirSync("."), []);
 assert.equal(process.env.PI_SPORE_TOKEN, undefined);
 assert.equal(process.env.HOME, undefined);
@@ -31,6 +49,10 @@ const next = async (method) => {
 };
 const send = (message) => console.log(JSON.stringify(message));
 const notify = (method, params) => send({ method, params, emittedAtMs: 1 });
+if (scenario === "codex-size") {
+  for await (const line of lines) send(Buffer.byteLength(line) + 1);
+  process.exit(0);
+}
 const init = await next("initialize");
 assert.equal(init.params.capabilities.experimentalApi, false);
 send({
@@ -57,27 +79,29 @@ send({
 });
 const model = "gpt-5.4";
 const effort = "high";
+const entry = {
+  id: model,
+  model,
+  displayName: model,
+  description: "Fixture",
+  defaultReasoningEffort: "low",
+  isDefault: false,
+  hidden: false,
+  supportedReasoningEfforts: [
+    { reasoningEffort: scenario === "codex-effort" ? "low" : effort, description: "Fixture" },
+  ],
+};
 const list = await next("model/list");
-send({ id: list.id, result: { data: [], nextCursor: "page2" } });
+send({
+  id: list.id,
+  result: { data: scenario === "codex-ambiguous" ? [entry] : [], nextCursor: "page2" },
+});
 const page = await next("model/list");
 assert.equal(page.params.cursor, "page2");
 send({
   id: page.id,
   result: {
-    data: [
-      {
-        id: model,
-        model,
-        displayName: model,
-        description: "Fixture",
-        defaultReasoningEffort: "low",
-        isDefault: false,
-        hidden: false,
-        supportedReasoningEfforts: [
-          { reasoningEffort: scenario === "codex-effort" ? "low" : effort, description: "Fixture" },
-        ],
-      },
-    ],
+    data: scenario === "codex-unavailable" ? [] : [entry],
     nextCursor: null,
   },
 });
@@ -172,16 +196,24 @@ if (worker) {
       : [],
   };
 }
-if (scenario === "codex-deny") {
-  send({
-    method: "item/commandExecution/requestApproval",
-    id: 75,
-    params: { ...ids, itemId: "x", startedAtMs: 3, command: "private message" },
-  });
-  assert.deepEqual(JSON.parse((await lines.next()).value), {
-    id: 75,
-    result: { decision: "decline" },
-  });
+if (scenario.startsWith("codex-deny")) {
+  const methods = {
+    "codex-deny": "item/commandExecution/requestApproval",
+    "codex-deny-file": "item/fileChange/requestApproval",
+    "codex-deny-permissions": "item/permissions/requestApproval",
+    "codex-deny-unknown": "unknown/request",
+  };
+  const params = { ...ids, itemId: "x", startedAtMs: 3 };
+  if (scenario === "codex-deny") params.command = "private message";
+  if (scenario === "codex-deny-permissions") params.permissions = { network: { enabled: true } };
+  send({ method: methods[scenario], id: 75, params });
+  const denial =
+    scenario === "codex-deny-unknown"
+      ? { error: { code: -32601, message: "Unsupported request" } }
+      : scenario === "codex-deny-permissions"
+        ? { result: { permissions: {}, scope: "turn" } }
+        : { result: { decision: "decline" } };
+  assert.deepEqual(JSON.parse((await lines.next()).value), { id: 75, ...denial });
   writeFileSync(`${sync}/denied`, "");
 }
 if (scenario === "codex-cross") result.turn = "other";
@@ -234,3 +266,10 @@ notify("turn/completed", {
 assert.equal((await lines.next()).done, true);
 if (scenario === "codex-late") answer();
 if (scenario === "codex-crash") process.exit(2);
+if (scenario === "codex-descendant") {
+  // Keep stdout open across the leader's exit. Losing the test socket also releases the holder.
+  const holder = spawn(process.execPath, [process.argv[1], "holder", sync, String(process.pid)], {
+    stdio: ["ignore", "inherit", "ignore"],
+  });
+  holder.unref();
+}
