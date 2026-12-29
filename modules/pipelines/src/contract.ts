@@ -25,7 +25,8 @@ export interface PrDecline {
   agentId: string;
   line: string | null;
   base: string;
-  /** Only runs started strictly later can count. */
+  headId?: string | null;
+  /** Changed work needs evidence after this decision. */
   declinedAt: number;
 }
 
@@ -48,11 +49,11 @@ export interface StartRunRequest {
   askingAgentId?: string;
   /** `provider/id`. The model of the worker stage (stage 0) for this run only, instead of the stage's own. */
   workerModel?: string;
-  /**
-   * A run of the same workspace that this run continues. A pipeline whose worker stage has `worker = "reuse"` needs
-   * it and reuses that run's worker agent; other pipelines refuse it.
-   */
+  /** Exact finished pass to correct. Independent of worker reuse. */
   previousRunId?: string;
+  /** Other finished passes in the proposed comparison. Not correction links. */
+  contributingRunIds?: string[];
+  freshWorker?: boolean;
   /**
    * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
    * proofs. A missing run, or one of another workspace, is 404 `run_not_found`.
@@ -141,12 +142,13 @@ export interface TaskPrReviews {
   setTaskPrReader(reader: TaskPrReader): void;
   /** Recheck the source and reserve the replacement in the transaction starting review. */
   reviewAdvance(advance: TaskBaseAdvance, started: (id: string) => void): Promise<void>;
-  /** Newest exact certification only. Supply the proposal digest again before dispatch. Never permission to send. */
+  /** Pin the certification by ID at filing and by digest before dispatch. Never permission to send. */
   taskPrEvidence(
     workspaceId: string,
     expectedDigest?: string,
     acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance },
     issue?: (issue: TaskPrIssue) => void,
+    reviewRunId?: string,
   ): Promise<TaskPrEvidence | undefined>;
 }
 export const TaskPrReviewsKey = defineInterface<TaskPrReviews>("pipelines", "task-pr-reviews");
@@ -170,13 +172,15 @@ export interface Pipelines {
   setPrDeclineReader(
     read: (workspaceId: string, reviewing: boolean) => PrDecline | undefined,
   ): void;
-  /** Verifies and optionally records a responsible-agent decision on the newest review matching `current`. */
+  /** A dirty checkout observed at filing cannot reuse its old evidence after cleanup. */
+  invalidateReview(workspaceId: string): void;
+  /** Verifies and optionally records a responsible-agent decision on the selected review. */
   reviewEvidence(
     workspaceId: string,
     caller: BridgeCaller,
     current: PrRevision,
     acceptance?: ReviewAcceptance,
-    options?: { afterDecline?: PrDecline; require?: boolean },
+    options?: { afterDecline?: PrDecline; require?: boolean; reviewRunId?: string },
   ): Promise<PrReviewEvidence | undefined>;
   /** Validates and records a responsible-agent decision on a lane's reviewed pipeline before merge. */
   acceptLaneReview(
@@ -185,7 +189,7 @@ export interface Pipelines {
     acceptance?: ReviewAcceptance,
   ): Promise<ReviewDecision | undefined>;
   /** True when a valid review covers this clean PR diff after the decline (or unchanged). */
-  reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
+  reviewedPr(decline: PrDecline, current: PrRevision, reviewRunId?: string): Promise<boolean>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.
@@ -218,6 +222,7 @@ export interface Pipelines {
    * 409 `run_ended` when the run has ended.
    */
   stop(runId: string, message: string): void;
+  stopRevision(runId: string, caller: BridgeCaller): PipelineRun;
   /**
    * Records the report of a stage agent's turn and wakes the stage's job, in one transaction. A worker turn also keeps
    * the router's newest decision for its agent. Throws 404
@@ -260,6 +265,7 @@ export interface Pipelines {
           lane: string;
           coordinatorAgentId: string;
           runningPipelineId: string | null;
+          launchFrom?: string | null;
           runWorkspaceId: string;
           runGates: string[];
           conflictRun?: { projectId: string; line: string; base: string; fresh: boolean };

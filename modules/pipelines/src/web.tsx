@@ -8,11 +8,14 @@ import { useApi, type WebModule } from "@pi-spore/module-api";
 import {
   Agent,
   PipelineEvent,
+  type PipelineHistory,
   PipelineList,
   type PipelineRun,
   type PipelineRunState,
   type PipelineView,
   parse,
+  pipelineElapsed,
+  pipelineHistories,
   stageGroups,
   type Workspace,
 } from "@pi-spore/shared";
@@ -44,6 +47,7 @@ const STATES: Record<PipelineRunState, { text: string; tone: Tone }> = {
   waiting_user: { text: "Waiting for you", tone: "warn" },
   passed: { text: "Passed", tone: "ok" },
   failed: { text: "Failed", tone: "fail" },
+  changes_requested: { text: "Changes requested", tone: "warn" },
   stopped: { text: "Stopped", tone: "neutral" },
 };
 
@@ -53,7 +57,11 @@ const shownState = (run: PipelineRun) =>
     ? { text: "Waiting for recheck", tone: "fail" as const }
     : run.paused
       ? { text: "Paused", tone: "warn" as const }
-      : STATES[run.state];
+      : run.state === "changes_requested" && run.decision
+        ? { text: "Disagreement recorded", tone: "warn" as const }
+        : run.previousRunId && run.state === "running"
+          ? { text: "Revising", tone: "run" as const }
+          : STATES[run.state];
 
 /** The workspace's runs, newest first: the topic sends the snapshot, then every change. */
 function useRuns(workspaceId: string): PipelineRun[] | undefined {
@@ -226,6 +234,7 @@ function elapsed(run: PipelineRun, now: number): string {
 
 function RunCard({
   run,
+  revision,
   workspaceId,
   now,
   defaultOpen,
@@ -233,6 +242,7 @@ function RunCard({
   chatId,
 }: {
   run: PipelineRun;
+  revision: number;
   workspaceId: string;
   now: number;
   defaultOpen: boolean;
@@ -293,6 +303,7 @@ function RunCard({
               aria-hidden="true"
               className={`size-4 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
             />
+            {revision > 0 && `Correction ${revision} · `}
             {run.name ?? run.pipelineId}
           </button>
           {busy && <Spinner />}
@@ -304,6 +315,11 @@ function RunCard({
           {run.name && <Chip>{run.pipelineId}</Chip>}
           <Chip>{run.source}</Chip>
           <span className="text-xs text-muted">{elapsed(run, now)}</span>
+          {run.headId && (
+            <code className="text-xs text-muted" title={run.headId}>
+              {run.headId.slice(0, 8)}
+            </code>
+          )}
           {isActive(run) && (
             <div className="ml-auto flex flex-wrap gap-2">
               {run.state === "running" && !run.recheck && (
@@ -405,6 +421,7 @@ function RunCard({
         workspaceId={workspaceId}
         now={now}
         visible={open}
+        revision={revision}
         target={target}
         chatId={chatId}
       />
@@ -424,7 +441,8 @@ function PipelineTab({
   const runs = useRuns(workspace.id);
   const [now, setNow] = useState(() => Date.now());
   const active = runs?.find(isActive);
-  const anyActive = Boolean(active);
+  const groups = pipelineHistories(runs ?? []);
+  const anyActive = Boolean(active || groups.some((group) => group.awaiting));
   useEffect(() => {
     if (!anyActive) return;
     setNow(Date.now());
@@ -439,20 +457,40 @@ function PipelineTab({
     );
   }
   const lead = active ?? runs[0];
-  const earlier = runs.filter((run) => run !== lead);
+  const latest = groups.find((group) => group.current === lead);
+  const earlier = groups.filter((group) => group !== latest);
   const targetRun = target?.runId ? runs.find((run) => run.id === target.runId) : undefined;
-  const card = (run: PipelineRun) => {
+  const card = (run: PipelineRun, revision: number) => {
     const targeted = targetRun?.id === run.id;
     return (
       <RunCard
         key={targeted ? `target:${JSON.stringify(target)}` : run.id}
         run={run}
+        revision={revision}
         workspaceId={workspace.id}
         now={now}
         defaultOpen={target ? targeted : run === lead}
         target={targeted ? target : undefined}
         chatId={chatId}
       />
+    );
+  };
+  const sequence = (group: PipelineHistory) => {
+    if (!group.revisions) return card(group.current, 0);
+    return (
+      <section
+        key={group.root.id}
+        aria-label={group.title}
+        className="space-y-3 rounded-xl border border-line p-3 [overflow-wrap:anywhere]"
+      >
+        <strong className="text-sm">{group.title}</strong>
+        <div className="text-xs text-muted">
+          {group.revisions} {group.revisions === 1 ? "revision" : "revisions"} ·{" "}
+          {pipelineElapsed(group, now)} elapsed · {group.outstanding.length} outstanding{" "}
+          {group.outstanding.length === 1 ? "finding" : "findings"}
+        </div>
+        {group.passes.map(card).reverse()}
+      </section>
     );
   };
   // Keep the cards and draft keyed together as runs move into history.
@@ -476,9 +514,13 @@ function PipelineTab({
             </a>
           </Notice>
         )}
-        {lead && <SectionLabel>{active ? "Active run" : "Latest result"}</SectionLabel>}
+        {lead && (
+          <SectionLabel>
+            {active ? "Active run" : latest?.awaiting ? "Awaiting owner decision" : "Latest result"}
+          </SectionLabel>
+        )}
         {[
-          lead && card(lead),
+          latest && sequence(latest),
           <StartForm
             key={workspace.id}
             workspace={workspace}
@@ -489,7 +531,7 @@ function PipelineTab({
               Earlier runs
             </SectionLabel>
           ),
-          ...earlier.map(card),
+          ...earlier.map(sequence),
         ]}
         {!lead && (
           <EmptyState icon={Workflow} title="No runs yet">
@@ -510,11 +552,16 @@ function PipelinePanel({ workspace, onLoaded }: { workspace: Workspace; onLoaded
   const run = runs?.[0];
   if (!run) return null;
   const shown = shownState(run);
-  const counts = openFindings(run);
+  const group = pipelineHistories(runs ?? [run])[0];
+  const counts = group?.revisions ? { blocking: 0, important: 0, minor: 0 } : openFindings(run);
+  if (group?.revisions && counts)
+    for (const { finding } of group.outstanding) counts[finding.severity]++;
   return (
     <CollapsibleSection title="Pipeline">
       <div className="flex flex-wrap items-center gap-1.5 text-sm">
-        <span>{run.pipelineId}</span>
+        <span>
+          {group?.revisions ? `${group.title} · Correction ${group.revisions}` : run.pipelineId}
+        </span>
         <Chip tone={shown.tone}>{shown.text}</Chip>
         <Chip mono>
           stage{" "}

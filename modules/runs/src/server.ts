@@ -351,12 +351,13 @@ const failedMessage = (
   reviewLines: readonly string[] = [],
 ) =>
   [
-    `Lane "${lane.name}" (${lane.id}) failed its pipeline.${diffPath ? ` Its diff is the artifact ${diffPath}.` : ""}`,
+    `Lane "${lane.name}" (${lane.id}) ${lane.state === "changes_requested" ? "needs your decision: Changes requested" : "failed its pipeline"}.${diffPath ? ` Its diff is the artifact ${diffPath}.` : ""}`,
+    ...(lane.pipeline_run_id ? [`Pipeline pass ${lane.pipeline_run_id}.`] : []),
     ...(lane.message ? [lane.message] : []),
     ...(reviewLines.length > 0 ? ["Reviews:", ...reviewLines] : []),
     conflict
       ? freshConflict
-      : "Call revise_lane to fix findings, or call merge_lane with an attributable explanation (and diagnosticNotes for failed nonmandatory local diagnostics) if you disagree with revise findings.",
+      : "Call revise_lane to fix findings or decline_lane to stop work on this lane. To dispute findings, call merge_lane with an attributable explanation. Failed nonmandatory local diagnostics require diagnosticNotes. Mandatory checks must pass.",
   ].join("\n");
 
 const workerGoneMessage = (lane: LaneRow) =>
@@ -365,8 +366,10 @@ const workerGoneMessage = (lane: LaneRow) =>
 const modelMovedMessage = (lane: LaneRow, model: string) =>
   `Lane "${lane.name}" (${lane.id}): the revise moves it to model ${model}, so it runs the full pipeline "${lane.pipeline}" with a new worker.`;
 
-/** The built-in pipeline that gives a revise brief to the lane's own worker chat. */
-const REVISE_PIPELINE = "revise";
+const hasReview = (pipeline: PipelineRun) =>
+  pipeline.stages.some(
+    (stage) => stage.role === "reviewer" || stage.role === "adversarial-reviewer",
+  );
 
 const conflictMessage = (lane: LaneRow, line: string, files: readonly string[]) =>
   [
@@ -407,10 +410,10 @@ const laneDiffPath = (runId: string, laneId: string) => `runs/${runId}/lanes/${l
 const HAS_LANE_DIFF: readonly LaneState[] = ["passed", "merging", "merged"];
 
 /** The states a lane can be declined from. The others are asked about, at work, merging, or over. */
-const DECLINABLE: readonly LaneState[] = ["waiting", "passed", "failed"];
+const DECLINABLE: readonly LaneState[] = ["waiting", "passed", "failed", "changes_requested"];
 
 /** The states a lane can be revised from: a revise sends a lane that finished its run back for one more turn. */
-const REVISABLE: readonly LaneState[] = ["passed", "failed"];
+const REVISABLE: readonly LaneState[] = ["passed", "failed", "changes_requested"];
 
 const handoverMessage = (
   run: RunRow,
@@ -895,7 +898,7 @@ export const runsModule: ServerModule = {
       new ApiError(
         409,
         "lane_not_revisable",
-        `Lane ${lane.id} is ${lane.state}; only a passed or failed lane can be revised`,
+        `Lane ${lane.id} is ${lane.state}; only a passed, failed or changes requested lane can be revised`,
       );
 
     const reviseLane = async (caller: BridgeCaller, request: ReviseLaneRequest): Promise<Lane> => {
@@ -916,7 +919,8 @@ export const runsModule: ServerModule = {
         // The brief and the model are checked outside the transaction, so the lane may have been declined or
         // cancelled meanwhile, and a revise must not bring it back.
         const now = loadLane(lane.id) as LaneRow;
-        if (!REVISABLE.includes(now.state)) throw notRevisable(now);
+        if (!REVISABLE.includes(now.state) || now.pipeline_run_id !== lane.pipeline_run_id)
+          throw notRevisable(now);
         const approval = fileLaneModel(run, lane.id, lane.name, request.model, higher);
         host.store.run(
           "UPDATE runs_lanes SET brief = ?, new_model = ?, state = ?, approval_id = ?, message = NULL WHERE id = ?",
@@ -950,7 +954,7 @@ export const runsModule: ServerModule = {
         throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
       }
       const acceptance = acceptanceOf(request);
-      if (lane.state === "failed") {
+      if (lane.state === "failed" || lane.state === "changes_requested") {
         if (run.state !== "running" || !lane.pipeline_run_id) {
           throw new ApiError(
             409,
@@ -965,12 +969,21 @@ export const runsModule: ServerModule = {
           "lane_not_mergeable",
           `Lane ${lane.id} is ${lane.state}; only a finished lane with verified review and mandatory checks can be merged`,
         );
-      } else if (acceptance && lane.pipeline_run_id) {
+      } else if (
+        lane.pipeline_run_id &&
+        (acceptance ||
+          (!pipelines.conflictOf(lane.pipeline_run_id) &&
+            hasReview(pipelines.get(lane.pipeline_run_id))))
+      ) {
         await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
       }
       host.store.transaction(() => {
         const current = loadLane(lane.id);
-        if (current?.state !== "passed" && current?.state !== "failed") {
+        if (
+          !current ||
+          !REVISABLE.includes(current.state) ||
+          current.pipeline_run_id !== lane.pipeline_run_id
+        ) {
           throw new ApiError(
             409,
             "lane_not_mergeable",
@@ -992,7 +1005,7 @@ export const runsModule: ServerModule = {
       new ApiError(
         409,
         "lane_not_declinable",
-        `Lane ${lane.id} is ${lane.state}; only a waiting, passed, or failed lane can be declined`,
+        `Lane ${lane.id} is ${lane.state}; only a waiting, passed, failed or changes requested lane can be declined`,
       );
 
     /**
@@ -1115,6 +1128,7 @@ export const runsModule: ServerModule = {
       );
       const paths = files.map((file) => file.path).sort();
       if (paths.length === 0) return;
+      pipelines.invalidateReview(run.workspace_id);
       const listed =
         paths.length > LISTED_FILES
           ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
@@ -1171,9 +1185,10 @@ export const runsModule: ServerModule = {
             caller,
             { line: run.line, base: run.base, headId },
             acceptance,
+            request.reviewRunId ? { reviewRunId: request.reviewRunId } : undefined,
           )
         : undefined;
-      const propose = await preparePr?.(caller, acceptance);
+      const propose = await preparePr?.(caller, acceptance, evidence?.runId);
       const approval = host.store.transaction(() => {
         // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
         // fresh row, so one request files and a cancelled run files nothing.
@@ -1393,10 +1408,8 @@ export const runsModule: ServerModule = {
       const brief = await readBrief(run, lane.brief);
       // A lane that ran before is a revise. It needs its last run's worker chat, so a deleted or closed one is gone.
       // A new model never reuses it: a reused chat keeps its model.
-      const worker =
-        lane.pipeline_run_id && !lane.new_model
-          ? pipelines.get(lane.pipeline_run_id).workerAgentId
-          : undefined;
+      const previous = lane.pipeline_run_id ? pipelines.get(lane.pipeline_run_id) : undefined;
+      const worker = !lane.new_model ? previous?.workerAgentId : undefined;
       const reuse = worker !== undefined && workerPresent(worker);
       const workerModel = lane.new_model ?? lane.model;
       let pipelineRunId: string | undefined;
@@ -1405,13 +1418,10 @@ export const runsModule: ServerModule = {
           brief,
           name: lane.name,
           askingAgentId: run.coordinator_agent_id,
-          // A revise of a bug-fix lane is still a bug fix, so both branches carry the flag, and it keeps
-          // the earlier run's test manifest, so a revise that adds no test still has the lane's regression proof.
+          pipeline: lane.pipeline,
           bugFix: lane.bug_fix === 1,
-          ...(lane.pipeline_run_id ? { testsFrom: lane.pipeline_run_id } : {}),
-          ...(reuse
-            ? { pipeline: REVISE_PIPELINE, previousRunId: lane.pipeline_run_id as string }
-            : { pipeline: lane.pipeline, ...(workerModel ? { workerModel } : {}) }),
+          ...(previous ? { previousRunId: previous.id, freshWorker: !reuse } : {}),
+          ...(workerModel ? { workerModel } : {}),
         });
         pipelineRunId = started.id;
       } catch (error) {
@@ -1455,14 +1465,14 @@ export const runsModule: ServerModule = {
 
     const report = async ({ subject }: { subject: LaneSubject }): Promise<StepOutcome<never>> => {
       const lane = loadLane(subject.laneId);
-      if (lane?.state !== "passed" && lane?.state !== "failed") return { next: null };
+      if (!lane || !REVISABLE.includes(lane.state)) return { next: null };
       const run = requireRun(lane.run_id);
       const pipelineId = lane.pipeline_run_id as string;
       const conflict = !!pipelines.conflictOf(pipelineId);
       const { integrate } = await integrateOf(run.project_id);
       const runWorkspace = workspaces.get(run.workspace_id);
       const laneWorkspace = lane.workspace_id ? workspaces.get(lane.workspace_id) : undefined;
-      if (lane.state === "failed") {
+      if (lane.state !== "passed") {
         let diffPath: string | undefined;
         if (laneWorkspace?.line) {
           try {
@@ -1525,7 +1535,7 @@ export const runsModule: ServerModule = {
       if (ended.cuts && lane.pipeline_run_id !== ended.id) return;
       host.store.run(
         "UPDATE runs_lanes SET state = ?, message = ?, pipeline_run_id = ? WHERE id = ?",
-        ended.state === "passed" ? "passed" : "failed",
+        ended.state === "passed" || ended.state === "changes_requested" ? ended.state : "failed",
         [ended.message, retrySummary].filter(Boolean).join("\n") || null,
         ended.id,
         lane.id,
@@ -1542,9 +1552,17 @@ export const runsModule: ServerModule = {
       const owner = workspaces.get(run.workspace_id);
       const worker = workspaces.get(lane.workspace_id as string);
       const site = { project, integrate, owner, location: { path: owner.path, line: run.line } };
-      if (!conflict) return { ...site, laneLine: worker.line as string, resolution: undefined };
-      const { target, revision } = conflict;
       const pipeline = pipelines.get(pipelineId);
+      if (!conflict) {
+        const reviewed = hasReview(pipeline);
+        if (reviewed && !pipeline.headId) throw new Error("Missing reviewed lane revision");
+        return {
+          ...site,
+          laneLine: (reviewed ? pipeline.headId : worker.line) as string,
+          resolution: undefined,
+        };
+      }
+      const { target, revision } = conflict;
       if (
         !revision ||
         pipeline.state !== "passed" ||
@@ -1619,9 +1637,7 @@ export const runsModule: ServerModule = {
       // A restart may have left an earlier try of this merge in progress.
       await integrate.abort(location);
       const revertState = (lane: LaneRow) =>
-        lane.pipeline_run_id && pipelines.get(lane.pipeline_run_id).state === "passed"
-          ? "passed"
-          : "failed";
+        lane.pipeline_run_id ? pipelines.get(lane.pipeline_run_id).state : "failed";
       // A lane without commits would "merge" as a no-op. Say so instead of showing it as merged.
       if ((await integrate.diff(location, laneLine)) === "") {
         return {
@@ -1754,10 +1770,9 @@ export const runsModule: ServerModule = {
           await integrate.diff(location, laneLine),
         );
         await integrate.abort(location);
-        const backState =
-          lane.pipeline_run_id && pipelines.get(lane.pipeline_run_id).state === "passed"
-            ? "passed"
-            : "failed";
+        const backState = lane.pipeline_run_id
+          ? pipelines.get(lane.pipeline_run_id).state
+          : "failed";
         return {
           next: null,
           commit: () => {
@@ -2058,6 +2073,8 @@ export const runsModule: ServerModule = {
         laneId: lane.id,
         lane: lane.name,
         coordinatorAgentId: run.coordinator_agent_id,
+        ...(lane.state === "starting" &&
+          run.state !== "cancelled" && { launchFrom: lane.pipeline_run_id }),
         runningPipelineId:
           run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
         runWorkspaceId: run.workspace_id,

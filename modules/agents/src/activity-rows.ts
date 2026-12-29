@@ -59,6 +59,7 @@ function attentionMarker(name: string, details: Block | undefined) {
     if (lane.blocked) return "lane blocked";
     if (lane.state === "approval") return "awaiting approval";
     if (lane.state === "failed") return "lane failed";
+    if (lane.state === "changes_requested") return "changes requested";
   }
 }
 
@@ -70,6 +71,7 @@ function resultState(name: string, result: Block, finishing: boolean) {
   if (action && (status === "failed" || status === "cancelled" || status === "interrupted"))
     return status;
   if (finishing) return "finishing";
+  if (details?.reused === true) return "done";
   if (name === "start_helper" || name === "start_pipeline" || name === "review_task_pr")
     return details?.runId ? "launched" : "unknown";
   if (!action) return "done";

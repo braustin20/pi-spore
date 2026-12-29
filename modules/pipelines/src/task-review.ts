@@ -39,7 +39,7 @@ function matchesBrief(plan: TaskPlan, path: string, brief: string) {
   return index >= 0 && plan.hashes[index] === hash(brief);
 }
 
-export function taskPlanId(
+function taskPlanId(
   plans: TaskPlan[],
   kind: "work" | "review" | "update",
   request: StartRunRequest,
@@ -70,6 +70,7 @@ export interface TaskReview extends TaskPrContext {
   advancedTo?: string;
   replacementFor?: TaskBaseAdvance;
   material?: Material;
+  contributors?: string[];
   reviewers: Record<string, string>;
   versions: Record<string, { revision: string; hash: string }>;
   digest?: string;
@@ -224,8 +225,17 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const authors = new Map<string, boolean>([[caller.agentId, true]]);
     const manifests: Material["manifests"] = [];
     const proofs: Material["proofs"] = [];
-    const work = history(caller.workspaceId).filter(
-      ({ run }) => run.workerAgentId || run.id === finalId,
+    const passes = history(caller.workspaceId);
+    const byId = new Map(passes.map((entry) => [entry.run.id, entry]));
+    // Revalidate the original contributor set, not later work on the same clean head.
+    const selected =
+      direct && !integration
+        ? (task.contributors ?? task.material?.manifests.map(({ runId }) => runId))
+        : undefined;
+    if (selected?.some((id) => !byId.has(id))) throw unavailable();
+    const work = passes.filter(
+      ({ run }) =>
+        run.id === finalId || (selected ? selected.includes(run.id) : !!run.workerAgentId),
     );
     const named = plans.flatMap(({ task }) => task.runs);
     if (integration) {
@@ -255,7 +265,11 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         const latest = runs.at(-1)?.run;
         if (
           latest?.id !== lane.pipelineRunId ||
-          (latest.state !== "passed" && !(latest.state === "failed" && latest.decision))
+          (latest.state !== "passed" &&
+            !(
+              (latest.state === "failed" || latest.state === "changes_requested") &&
+              latest.decision
+            ))
         )
           throw unavailable();
         if (!direct) {
@@ -287,27 +301,39 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         if (prior && !isDeepStrictEqual(prior, item)) throw unavailable();
         scheduled.set(item.name, item);
       }
-      const started = work.filter(({ run }) => run.workerAgentId && !run.cuts);
-      if (
-        !scheduled.size ||
-        started.length !== scheduled.size ||
-        new Set(started.map(({ run }) => run.name)).size !== started.length
-      )
-        throw unavailable();
+      const started = new Set<string>();
       for (const { run, planId } of work) {
         if (!run.workerAgentId || run.cuts) continue;
         const plan = plans.find((item) => item.id === planId);
+        const launch = run.name && scheduled.get(run.name);
         if (
-          !plan?.task.runs.some(
-            (r) =>
-              r.kind === "work" &&
-              r.name === run.name &&
-              r.pipeline === run.pipelineId &&
-              matchesBrief(plan, r.brief, run.brief),
-          )
+          !launch ||
+          !plan?.task.runs.some((item) => isDeepStrictEqual(item, launch)) ||
+          launch.pipeline !== run.pipelineId ||
+          !matchesBrief(plan, launch.brief, run.brief)
         )
           throw unavailable();
+        if (run.previousRunId) {
+          const prior = byId.get(run.previousRunId);
+          if (
+            !prior ||
+            prior.run.id !== run.previousRunId ||
+            prior.run.endedAt === undefined ||
+            !prior.run.workerAgentId ||
+            prior.run.cuts ||
+            !run.rootId ||
+            prior.run.rootId !== run.rootId ||
+            prior.planId !== planId ||
+            prior.run.name !== run.name
+          )
+            throw unavailable();
+        } else {
+          if ((run.rootId && run.rootId !== run.id) || started.has(launch.name))
+            throw unavailable();
+          started.add(launch.name);
+        }
       }
+      if (!scheduled.size || started.size !== scheduled.size) throw unavailable();
     }
     const seenProofs = new Set<string>();
     for (const { run, planId } of work) {
@@ -329,7 +355,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (
         run.bugFix &&
         (!supportsReview(stages, true) ||
-          !(run.id === finalId
+          !(run.id === finalId && !run.workerAgentId
             ? work.some((entry) => entry.run.tests.some((test) => test.regression))
             : tests.some((test) => test.regression)))
       )
@@ -356,6 +382,16 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     return { manifests, proofs, sessions };
   };
 
+  const matchesGrant = (plans: TaskPlan[], grant: TaskPrContext["grant"]) =>
+    plans.length > 0 &&
+    plans.every(
+      ({ task, decision, cardId }) =>
+        task.approvalId === grant.snapshot.approvalId &&
+        task.runId === grant.runId &&
+        cardId === grant.snapshot.card.id &&
+        (!("plannerId" in decision) || decision.plannerId === grant.snapshot.plannerId),
+    );
+
   const prepare = async (
     caller: BridgeCaller,
     request: StartRunRequest,
@@ -367,22 +403,12 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const { snapshot } = grant;
     const direct = grant.directStart === true;
     const plans = direct ? [] : questions.taskPlans(caller);
-    if (
-      !direct &&
-      (!plans.length ||
-        plans.some(
-          ({ task, decision, cardId }) =>
-            task.approvalId !== snapshot.approvalId ||
-            task.runId !== grant.runId ||
-            cardId !== snapshot.card.id ||
-            ("plannerId" in decision && decision.plannerId !== snapshot.plannerId),
-        ))
-    )
-      throw unavailable();
+    if (!direct && !matchesGrant(plans, grant)) throw unavailable();
     const { workspaceId } = caller;
     const prior = history(workspaceId).findLast(
       ({ run, review }) =>
-        (run.state === "passed" || (run.state === "failed" && run.decision)) &&
+        (run.state === "passed" ||
+          ((run.state === "failed" || run.state === "changes_requested") && run.decision)) &&
         review?.task?.digest,
     )?.review;
     const baseAncestor = prior?.task?.remote.baseOid ?? snapshot.destination.initialOid;
@@ -417,6 +443,9 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       plans,
       remote,
       initialHead: prior?.headId ?? snapshot.destination.initialOid,
+      ...(direct &&
+        !integration &&
+        request.contributingRunIds?.length && { contributors: request.contributingRunIds }),
       reviewers: {},
       versions: {},
     };
@@ -450,6 +479,17 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     },
     current,
     verify,
+    workPlan(caller: BridgeCaller, request: StartRunRequest) {
+      const plans = questions.taskPlans(caller);
+      const planId = taskPlanId(plans, "work", request);
+      if (!planId) return;
+      const grant = reader?.context(caller)?.grant;
+      if (grant?.directStart) return;
+      return {
+        planId,
+        planGrant: grant && matchesGrant(plans, grant) ? hash(JSON.stringify(grant)) : undefined,
+      };
+    },
     advanced: (advance: TaskBaseAdvance) => reader?.advanced(advance),
     recovering: (workspaceId: string) => reader?.recovering(workspaceId),
     replacementRequest(task: TaskReview, run: PipelineRun): StartRunRequest {

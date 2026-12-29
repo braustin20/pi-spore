@@ -9,6 +9,7 @@ import {
   createRun,
   deliveredWith,
   gateConfig,
+  git,
   laneOf,
   launchOf,
   newWorkerChat,
@@ -16,11 +17,13 @@ import {
   project,
   projects,
   runs,
+  scratch,
   setUp,
   start,
   startLane,
   stopped,
   tearDown,
+  workspaceOf,
 } from "./runs-testing.js";
 import { asAgent, chat, json, until } from "./testing.js";
 
@@ -43,15 +46,18 @@ describe("revising a lane", () => {
   /** Implement, then one review round, so the lane's first run leaves a review for the revise to show. */
   const REVIEWED = `id = "rv"\n\n[[stage]]\nname = "implement"\nrole = "worker"\n\n[[stage]]\nname = "review"\nrole = "reviewer"\nrounds = 1\npolish = false\n`;
 
+  const GATED = `${REVIEWED}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nfail_first = "artifact"\n`;
+
   /** A lane whose first run passed, and a way to revise it that returns the revise's pipeline run. */
   async function passedLane(
     name: string,
     script: Record<string, unknown[]>,
     gates: Record<string, string> = GREEN,
     laneRequest: Partial<StartLaneRequest> = {},
+    pipeline = REVIEWED,
   ) {
     const server = await start({ script });
-    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), REVIEWED);
+    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), pipeline);
     const { projectId } = await project(server, name, gates);
     const { run, coordinator } = await createRun(server, projectId, name);
     const started = await startLane(run, coordinator, "feature", {
@@ -132,12 +138,108 @@ describe("revising a lane", () => {
     const revised = await revise();
     await untilLane("passed");
 
-    expect(revised.pipelineId).toBe("revise");
+    expect(revised.pipelineId).toBe(first.pipelineId);
     expect(revised.workerAgentId).toBe(first.workerAgentId);
     expect(revised.turns[0]).toMatchObject({ kind: "task", agentId: first.workerAgentId });
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("adversarial-reviewer")).toEqual([]);
+  });
+
+  it("merges a custom review lane after a reused worker and then a closed worker", {
+    timeout: 15_000,
+  }, async () => {
+    const { server, run, coordinator, lane, first, revise, untilLane, pipelineRuns } =
+      await passedLane("repeated", {
+        worker: [DONE, FIX, FIX],
+        reviewer: [APPROVE, REVISE, APPROVE],
+      });
+    const { path } = await workspaceOf(server, lane.workspaceId as string);
+    writeFileSync(join(path, "a.txt"), "second pass\n");
+    git(path, "commit", "-qam", "second pass");
+    const second = await revise();
+    await untilLane("changes_requested");
+    expect(second.workerAgentId).toBe(first.workerAgentId);
+    await until(
+      async () =>
+        (await server.request("POST", `/api/agents/${second.workerAgentId}/close`)).status === 200,
+    );
+    writeFileSync(join(path, "a.txt"), "final pass\n");
+    git(path, "commit", "-qam", "final pass");
+    await runs.reviseLane(coordinator, { laneId: lane.id, brief: "briefs/fix.md" });
+    await until(async () => {
+      const current = await laneOf(server, run.id, lane.id);
+      return !!current.blocked || current.state === "passed";
+    });
+    expect((await laneOf(server, run.id, lane.id)).blocked).toBeUndefined();
+    const passes = await pipelineRuns();
+    expect(passes.map((p) => p.pipelineId)).toEqual(["rv", "rv", "rv"]);
+    expect(passes[0]).toMatchObject({ rootId: first.id, previousRunId: second.id });
+    expect(passes[0]?.workerAgentId).not.toBe(first.workerAgentId);
+    expect(new Set(passes.map((p) => p.turns[1]?.agentId)).size).toBe(3);
+    expect(counterLines()).toEqual([]);
+    await json(
+      await asAgent(server, coordinator.agentId, run.workspaceId)("POST", "lanes/merge", {
+        laneId: lane.id,
+      }),
+    );
+    await untilLane("merged");
+    expect(git(path, "show", `${run.line}:a.txt`)).toBe("final pass");
+    expect(counterLines()).toEqual(["check", "test"]);
+  });
+
+  it("requires intact lane review and declared checks but runs integration gates at merge", {
+    timeout: 15_000,
+  }, async () => {
+    const lint = '[[stage]]\nname = "lint"\ngates = ["lint"]\n\n';
+    const { server, run, coordinator, lane, revise, untilLane } = await passedLane(
+      "reviewed",
+      { worker: [DONE, FIX, FIX], reviewer: [APPROVE, APPROVE, APPROVE] },
+      { ...GREEN, lint: "pass" },
+      {},
+      REVIEWED.replace('[[stage]]\nname = "review"', `${lint}[[stage]]\nname = "review"`),
+    );
+    const { id } = lane;
+    const { path } = await workspaceOf(server, lane.workspaceId as string);
+    writeFileSync(join(path, "a.txt"), "feature\n");
+    git(path, "commit", "-qam", "feature");
+    await revise();
+    await untilLane("passed");
+    const bridge = asAgent(server, coordinator.agentId, run.workspaceId);
+    const merge = () => bridge("POST", "lanes/merge", { laneId: id });
+    await json(
+      await bridge("POST", "lanes/merge", { laneId: id, explanation: "Not a waiver" }),
+      409,
+    );
+    writeFileSync(join(path, "a.txt"), "later\n");
+    await json(await merge(), 409);
+    git(path, "commit", "-qam", "later");
+    await json(await merge(), 409);
+    await runs.reviseLane(coordinator, { laneId: id, brief: lane.brief });
+    await untilLane("passed");
+    expect(counterLines()).toEqual(["lint", "lint", "lint"]);
+    await json(await merge());
+    await untilLane("merged");
+    expect(git(path, "show", `${run.line}:a.txt`)).toBe("later");
+    expect(counterLines()).toEqual(["lint", "lint", "lint", "check", "test"]);
+  });
+
+  it("keeps an ungated lane's extra reviewer when reusing its worker", async () => {
+    const { first, revise, untilLane, ofRole } = await passedLane(
+      "extra-review",
+      {
+        worker: [DONE, FIX],
+        reviewer: [APPROVE, APPROVE],
+        "adversarial-reviewer": [APPROVE, APPROVE],
+      },
+      GREEN,
+      {},
+      `${REVIEWED}\n[[stage]]\nname = "audit"\nrole = "adversarial-reviewer"\n`,
+    );
+    const next = await revise();
+    await untilLane("passed");
+    expect(next.workerAgentId).toBe(first.workerAgentId);
+    expect(await ofRole("adversarial-reviewer")).toHaveLength(2);
   });
 
   // A revise keeps the lane's flag, so the new run is a bug fix too.
@@ -154,11 +256,12 @@ describe("revising a lane", () => {
       "FAIL: the day cycle stalls\n",
     );
     expect(first.bugFix).toBe(true);
+    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), GATED);
 
     const revised = await revise();
     await untilLane("passed");
 
-    expect(revised.pipelineId).toBe("revise");
+    expect(revised.pipelineId).toBe(first.pipelineId);
     expect(revised.bugFix).toBe(true);
     expect((await laneOf(server, run.id, lane.id)).bugFix).toBe(true);
   });
@@ -166,7 +269,7 @@ describe("revising a lane", () => {
   // A revise starts with the earlier run's manifest, so a fix that only cleans up keeps the lane's
   // regression test and its proof, and the revise's gate still passes.
   it("keeps the first run's regression tests for a revise that reports none", async () => {
-    const { lane, first, revise, untilLane, pipelineRuns } = await passedLane(
+    const { server, lane, first, revise, untilLane, pipelineRuns } = await passedLane(
       "keeptests",
       { worker: [FIX_PROVED, FIX], reviewer: [LOOKS_FINE, APPROVE] },
       GREEN,
@@ -179,6 +282,7 @@ describe("revising a lane", () => {
     );
     expect(first.tests).toEqual([{ name: "day cycle", regression: true, proof: "proofs/day.md" }]);
 
+    writeFileSync(join(server.paths.root, "pipelines", "rv.toml"), GATED);
     const revised = await revise();
     expect(revised.tests).toEqual(first.tests);
 
@@ -203,10 +307,14 @@ describe("revising a lane", () => {
   });
 
   it("passes the lane after an approve and green gates, and tells the coordinator", async () => {
-    const { run, revise, untilLane, coordinatorSaid } = await passedLane("approve", {
-      worker: [DONE, FIX],
-      reviewer: [LOOKS_FINE, APPROVE],
-    });
+    const { run, revise, untilLane, coordinatorSaid } = await passedLane(
+      "approve",
+      { worker: [DONE, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+      GREEN,
+      {},
+      GATED,
+    );
+    writeFileSync(join(scratch, "counter.txt"), "");
     const project = await projects.get(run.projectId);
     writeFileSync(
       join(project.path, ".pi-spore", "config.local.toml"),
@@ -227,11 +335,12 @@ describe("revising a lane", () => {
     async (when) => {
       const { server, run, revise, untilLane, coordinatorSaid, pipelineRuns } = await passedLane(
         "handover",
-        {
-          worker: [DONE, FIX],
-          reviewer: [LOOKS_FINE, APPROVE],
-        },
+        { worker: [DONE, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+        GREEN,
+        {},
+        GATED,
       );
+      writeFileSync(join(scratch, "counter.txt"), "");
       const project = await projects.get(run.projectId);
       writeFileSync(
         join(project.path, ".pi-spore", "config.local.toml"),
@@ -268,15 +377,25 @@ describe("revising a lane", () => {
     },
   );
 
-  it("fails the lane after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
-    const { server, first, revise, untilLane, ofRole } = await passedLane("lastfix", {
-      worker: [DONE, FIX],
-      reviewer: [LOOKS_FINE, REVISE],
-    });
+  it("returns the lane for a decision after a REVISE on a single-pass revise run without opening a round-limit approval", async () => {
+    const { server, run, first, revise, untilLane, ofRole, coordinatorSaid } = await passedLane(
+      "lastfix",
+      {
+        worker: [DONE, FIX],
+        reviewer: [LOOKS_FINE, REVISE],
+      },
+    );
     const reviewers = await ofRole("reviewer");
 
-    await revise();
-    await untilLane("failed");
+    const pass = await revise();
+    await untilLane("changes_requested");
+
+    const message = await deliveredWith(server, run.coordinatorAgentId, "Changes requested");
+    expect(message).toContain(pass.id);
+    expect(message).toContain("revise_lane");
+    expect(message).toContain("decline_lane");
+    expect(await coordinatorSaid("start_pipeline")).toEqual([]);
+    expect(await coordinatorSaid("stop_pipeline")).toEqual([]);
 
     expect((await ofRole("reviewer")).length).toBe(reviewers.length + 1);
     expect(await ofRole("worker")).toEqual([first.workerAgentId]);
@@ -286,9 +405,10 @@ describe("revising a lane", () => {
   it("fails the lane on a red gate and tells the coordinator", async () => {
     const { revise, untilLane, coordinatorSaid } = await passedLane(
       "redgate",
-      // The red gate gets one fix; the final gate run is still red.
-      { worker: [DONE, FIX, FIX], reviewer: [LOOKS_FINE, APPROVE] },
-      { check: "pass", test: "fail" },
+      { worker: [DONE, FIX], reviewer: [LOOKS_FINE, APPROVE] },
+      { check: "pass", test: "pass-first" },
+      {},
+      GATED,
     );
 
     await revise();
@@ -312,6 +432,7 @@ describe("revising a lane", () => {
     await untilLane("passed");
 
     expect(revised.pipelineId).toBe("rv");
+    expect(revised).toMatchObject({ previousRunId: first.id, rootId: first.id });
     expect(revised.workerAgentId).toBeDefined();
     expect(revised.workerAgentId).not.toBe(first.workerAgentId);
     const gone = await deliveredWith(server, run.coordinatorAgentId, "worker chat is gone");

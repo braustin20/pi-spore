@@ -155,8 +155,8 @@ not built in v1.
 
 ## R6. Review pipelines
 
-- R6.1 A pipeline is a declared file of stages. Each stage has a role, a model or tier, a thinking level, a round
-  limit, and gates. No fixed state machine.
+- R6.1 A pipeline is a declared file of stages. Agent stages have a role, a model or tier and a thinking level.
+  Gate stages list checks. No fixed state machine.
 - R6.2 Pipeline files live in `~/.pi-spore/pipelines/` and `<project>/.pi-spore/pipelines/`. A project file with
   the same id wins.
 - R6.3 The default pipeline:
@@ -166,8 +166,8 @@ not built in v1.
   4. `gates`: the project's checks, plus a recorded fail-first proof for each regression test of a bug fix.
 
   Stages 2 to 4 run together as one parallel group (ADR 0178, ADR 0265). Reviewers and gates run at the same time in
-  one pass. There are no automatic fix loops, polish turns, or round-limit approvals; any `revise` verdict or red gate
-  ends the run `failed` and returns findings to the owning chat. A stage joins the group of the stage before it with
+  one pass. There are no automatic fix loops, polish turns, or round-limit approvals. A red gate fails the pass.
+  Otherwise `revise` means Changes requested, awaiting the owning chat's decision (ADR 0271). A stage joins the group of the stage before it with
   `with_previous = true`; the worker stage never joins a group.
 - R6.4 Every review stage runs a single pass (ADR 0265). Legacy TOML keys (`rounds`, `fix_passes`, `early_stop`,
   `polish`) remain accepted on parse and are ignored at runtime. The responsible orchestrator or coordinator decides
@@ -181,9 +181,13 @@ not built in v1.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.
-- R6.9 After a declined workspace PR, unchanged code with revised title or body reuses valid review evidence.
-  Changed commits require fresh independent review and mandatory gates on the final commit before resubmission.
-  Findings return to the chat. Bug-fix proof rules still apply.
+- R6.9 Reuse independent approval of the accumulated diff and recorded mandatory gate passes on the same clean
+  head, base and reviewed scope, even after corrections or PR text edits. Changed or dirty work, a moved base,
+  changed scope or incomplete evidence requires fresh full review and mandatory gates on the final revision.
+  Bug-fix proof rules and separate publication approvals still apply.
+- R6.10 Explicit corrections form one logical run. Work and Pipeline show the original task, elapsed time,
+  current pass, outcome, revisions and linked review history. Keep all findings, reports, commits, checks and
+  chats. Show outstanding findings and team progress on Work. Never infer links for unrelated or legacy runs.
 
 ## R7. Coordinator runs and lanes
 

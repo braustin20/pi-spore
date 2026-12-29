@@ -174,6 +174,49 @@ const fill = (element: HTMLElement, value: string) =>
   });
 
 describe("Pipeline tab", () => {
+  it("groups five linked passes without folding legacy or unrelated results into the task", async () => {
+    const earlier = [4, 3, 2, 1].map((i) =>
+      run({
+        id: `r${i}`,
+        name: `Change ${i}`,
+        rootId: "r1",
+        ...(i > 1 && { previousRunId: `r${i - 1}` }),
+        state: "changes_requested",
+        turns: [
+          TASK,
+          {
+            ...REVIEW,
+            report: {
+              turn: REVIEW.id,
+              summary: "Needs review",
+              verdict: "revise",
+              findings: [{ severity: "blocking", title: "Missing guard" }],
+            },
+          },
+        ],
+      }),
+    );
+    const current = run({
+      id: "r5",
+      rootId: "r1",
+      previousRunId: "r4",
+      name: "Fix guard",
+      turns: [turn({})],
+    });
+    const legacy = run({ id: "old", state: "failed", name: "Change 1" });
+    const { root, send } = await mount([current, ...earlier, legacy]);
+    const group = () => root.querySelector('section[aria-label="Change 1"]');
+    expect(group()?.querySelectorAll("section")).toHaveLength(5);
+    expect(group()?.textContent).toContain("Correction 4 · Fix guard");
+    expect(group()?.textContent).toContain("Task, round 5");
+    expect(group()?.textContent).toContain("1 outstanding finding");
+    expect(root.textContent).toContain("Earlier runs");
+    await send([{ ...current, state: "failed" }, ...earlier, legacy]);
+    expect(group()?.textContent).toContain("Failed");
+    await send([{ ...current, state: "stopped" }, ...earlier, legacy]);
+    expect(group()?.textContent).toContain("Stopped");
+  });
+
   it("leads with the active run, then its result before Start and earlier runs", async () => {
     const { root, send } = await mount([]);
     expect(root.querySelector("form")).not.toBeNull();

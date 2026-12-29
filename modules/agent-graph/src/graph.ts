@@ -84,7 +84,8 @@ export function stepsOf(
   node: (agentId: string) => GraphAgent | undefined,
 ): GraphStep[] {
   const passed = run.state === "passed";
-  const ended = run.state === "failed" || run.state === "stopped";
+  const ended =
+    run.state === "failed" || run.state === "stopped" || run.state === "changes_requested";
   // A group runs as one stage and `run.stageIndex` is its first member, so compare groups.
   const groups = stageGroups(run.stages);
   const current = groups.findIndex((group) => group.includes(run.stageIndex));

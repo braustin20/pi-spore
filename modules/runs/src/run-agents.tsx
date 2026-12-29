@@ -30,6 +30,8 @@ const tones: Record<string, Tone> = {
   "Waiting for you": "warn",
   "Waiting for answer": "warn",
   "Changes requested": "warn",
+  "Disagreement recorded": "warn",
+  Revising: "run",
   Failed: "fail",
   "Gate failed": "fail",
   Running: "run",

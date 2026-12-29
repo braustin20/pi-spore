@@ -8,8 +8,21 @@ import Type from "typebox";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
 import { TestProof } from "./report.js";
 
+const contributingRunIds = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), {
+    uniqueItems: true,
+    description:
+      "Exact completed passes contributing to this comparison, separate from correction links. Include every contributing slice, not unrelated work.",
+  }),
+);
+
 const PipelineRunAnswer = Type.Object({
-  run: Type.Object({ id: Type.String(), pipelineId: Type.String(), state: Type.String() }),
+  run: Type.Object({
+    id: Type.String(),
+    pipelineId: Type.String(),
+    state: Type.String(),
+    rootId: Type.Optional(Type.String()),
+  }),
 });
 
 export function registerPipelineTools(
@@ -101,7 +114,7 @@ export function registerPipelineTools(
     name: "review_task_pr",
     label: "Review task PR",
     description:
-      "For a task PR grant: run single-pass independent cumulative review and all gates on the clean final branch or integration. No worker, fixes, or publication. Supply name only when a legacy pre-upgrade plan requires it.",
+      "For a task PR grant: reuse exact complete approval or run one independent cumulative review and all gates on the clean final branch or integration. No worker, fixes, or publication. Supply name only when a legacy pre-upgrade plan requires it.",
     executionMode: "sequential",
     parameters: Type.Object({
       name: Type.Optional(
@@ -112,6 +125,10 @@ export function registerPipelineTools(
         }),
       ),
       pipeline: Type.String({ minLength: 1 }),
+      previousRunId: Type.Optional(
+        Type.String({ minLength: 1, description: "Exact tip of the logical task to review again" }),
+      ),
+      contributingRunIds,
       brief: Type.String({
         minLength: 1,
         description: "Workspace artifact for the complete PR brief",
@@ -131,30 +148,72 @@ export function registerPipelineTools(
         ...(signal ? { signal } : {}),
       });
       return {
-        content: [{ type: "text", text: `Review ${run.id} started. Wait for its result.` }],
-        details: { runId: run.id },
-        terminate: true,
+        content: [
+          {
+            type: "text",
+            text:
+              run.state === "passed"
+                ? `Reused full review and gates ${run.id}. No new work started. Publication still requires approval.`
+                : `Review ${run.id} started. Wait for its result.`,
+          },
+        ],
+        details: { runId: run.id, ...(run.state === "passed" && { reused: true }) },
+        terminate: run.state !== "passed",
       };
     },
   });
   if (env.runRole) return;
 
   pi.registerTool({
+    name: "stop_pipeline",
+    label: "Stop pending correction",
+    description:
+      "End an unresolved Changes requested result without fixing or accepting it. This does not cancel an active worker or authorize publication.",
+    executionMode: "sequential",
+    parameters: Type.Object({
+      run: Type.String({ minLength: 1, description: "The latest pass ID awaiting your decision" }),
+    }),
+    async execute(toolCallId, { run }, signal) {
+      await client.call(PipelineRunAnswer, `pipelines/${encodeURIComponent(run)}/stop`, {
+        body: {},
+        receipt: toolCallId,
+        ...(signal ? { signal } : {}),
+      });
+      return {
+        content: [{ type: "text", text: `Stopped ${run}. Review evidence preserved.` }],
+        details: { runId: run },
+      };
+    },
+  });
+  pi.registerTool({
     name: "start_pipeline",
     label: "Start pipeline",
     description:
       "Send one slice through this workspace's pipeline. Its worker stage writes the code; reviewers and gates " +
-      "check it in one pass. With review, runs independent reviewers and gates only on the clean branch. " +
+      "check it in one pass. With review, reuse exact full approval or run independent review and gates only. " +
       "The brief is an artifact you wrote in this workspace. One run per workspace at a time. The end " +
       "comes back to this chat as a message.",
     promptSnippet: "Start a pipeline run for one slice from a brief artifact",
     // Pi then runs this message's tool calls one by one, so an artifacts_write before it is done first.
     executionMode: "sequential",
     promptGuidelines: [
-      "Work within the approved card or request scope. Write the slice's brief with artifacts_write first, then call start_pipeline with its path in the same turn, then stop and wait for the end message; do not poll.",
+      "Work within the approved scope. Write the brief with artifacts_write and call start_pipeline in the same turn. Wait for a new pass to report; do not poll. Reused approval returns immediately.",
     ],
     parameters: Type.Object({
       brief: Type.String({ minLength: 1, description: "Artifact path of the brief" }),
+      contributingRunIds,
+      previousRunId: Type.Optional(
+        Type.String({
+          minLength: 1,
+          description:
+            "For an intentional correction only: exact latest pass ID from the result. Keep the same pipeline to reuse its worker when available.",
+        }),
+      ),
+      freshWorker: Type.Optional(
+        Type.Boolean({
+          description: "Use a fresh implementation worker for this correction, retaining history.",
+        }),
+      ),
       pipeline: Type.Optional(
         Type.String({
           minLength: 1,
@@ -200,11 +259,18 @@ export function registerPipelineTools(
         content: [
           {
             type: "text" as const,
-            text: `Pipeline run ${run.id} (${run.pipelineId}) started; it is ${run.state}. Stop now. Its end arrives as a new message; do not poll.`,
+            text:
+              run.state === "passed"
+                ? `Reused full review and gates ${run.id}. No new work started. Publication still requires approval.`
+                : `Pipeline run ${run.id} (${run.pipelineId}) started; it is ${run.state}. Stop now. Its end arrives as a new message; do not poll.`,
           },
         ],
-        details: { runId: run.id },
-        terminate: true,
+        details: {
+          runId: run.id,
+          ...(run.rootId && { rootId: run.rootId }),
+          ...(run.state === "passed" && { reused: true }),
+        },
+        terminate: run.state !== "passed",
       };
     },
   });

@@ -738,7 +738,7 @@ describe("the steps of a parallel group", () => {
     );
     const { workspaceId } = await workspace(server, "single-pass", gateConfig());
     const run = await startRun(server, workspaceId);
-    await until(async () => (await getPipelineRun(server, run.id)).state === "failed");
+    await until(async () => (await getPipelineRun(server, run.id)).state === "changes_requested");
 
     expect(await rows(server)).toEqual([
       { stage: "implement", kind: "task", round: 1, state: "done" },

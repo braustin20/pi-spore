@@ -33,6 +33,7 @@ export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
   headId?: string;
   mergeBase?: string;
   digest?: string;
+  coverage?: string;
   omissions?: string;
   stages: string[];
 }
@@ -40,7 +41,7 @@ export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
 export function supportsReview(stages: PipelineStage[], bugFix: boolean) {
   const gates = stages.flatMap((stage) => stage.gates ?? []);
   return (
-    !stages[0]?.worker &&
+    stages[0]?.role === "worker" &&
     stages.some((stage) => stage.role === "reviewer") &&
     gates.includes("check") &&
     gates.includes("test") &&
@@ -56,15 +57,48 @@ export function sameRevision(a: PrReview | PrRevision, b: PrRevision) {
   return sameTarget(a, b) && a.headId === b.headId;
 }
 
+// Only Task PRs independently pinned the head, base and review inputs before linked passes.
+export function legacyTaskRevise(run: PipelineRun, review: PrReview) {
+  return (
+    !!review.task &&
+    !review.conflict &&
+    run.rootId === undefined &&
+    run.headId === undefined &&
+    run.endedAt !== undefined &&
+    review.task.initialHead === review.headId &&
+    run.state === "failed" &&
+    run.message ===
+      (review.only
+        ? "Review requested changes on the accumulated diff."
+        : "Review requested changes.") &&
+    run.turns.every((turn) => turn.round === 1) &&
+    run.turns.some(
+      (turn) => turn.kind === "review" && !turn.error && turn.report?.verdict === "revise",
+    ) &&
+    run.gateRuns.every((gate) => gate.round === 1 && gate.state === "passed")
+  );
+}
+
 // The same base name can resolve to a different fork after a fetch.
-export function reviewEvidence(diff: DiffRender, review: PrReview) {
+export function reviewEvidence(diff: DiffRender, review: PrReview, legacy = false) {
   if (!diff.inventory)
     throw new Error("PR review needs a complete, non-empty committed comparison");
   if (diff.inventory.to !== review.headId) throw new Error("The PR head changed during review");
-  const digest = createHash("sha256")
-    .update(JSON.stringify(diff.inventory))
-    .update(diff.text)
-    .digest("hex");
+  const inventoryText = JSON.stringify(
+    diff.inventory,
+    legacy ? (key, value) => (key === "baseTips" ? undefined : value) : undefined,
+  );
+  if (legacy) {
+    const remote = review.task?.remote;
+    const posted = remote?.kind === "update" ? remote.postedHead : undefined;
+    if (
+      !remote ||
+      !isDeepStrictEqual(diff.inventory.baseTips, [remote.baseOid]) ||
+      !isDeepStrictEqual(diff.inventory.original?.baseTips, posted ? [posted] : undefined)
+    )
+      throw new Error("The pinned Task PR comparison changed");
+  }
+  const digest = createHash("sha256").update(inventoryText).update(diff.text).digest("hex");
   if (review.digest && review.digest !== digest)
     throw new Error("The PR diff changed during review");
   const inventory =
@@ -113,7 +147,7 @@ export function evaluateReview(
   },
 ): EvaluatedReview {
   const { headId, base, mergeBase, review, actor, acceptance, strict } = options;
-  if (run.state !== "passed" && run.state !== "failed")
+  if (run.state !== "passed" && run.state !== "failed" && run.state !== "changes_requested")
     throw new Error(`Pipeline run ${run.id} has not finished`);
   const reviews: PrReviewEvidence["reviews"] = [];
   const gates: PrReviewEvidence["gates"] = [];
@@ -136,24 +170,13 @@ export function evaluateReview(
       const gateRun = run.gateRuns.findLast((gate) => gate.stage === stage.name);
       if (!gateRun || gateRun.state === "running")
         throw new Error(`Stage ${stage.name} did not finish`);
-      const maxRecorded = Math.max(-1, ...(gateRun.attempts ?? []).map((item) => item.gate));
+      let failedDiagnostic = false;
       for (const [index, action] of stage.gates.entries()) {
         const attempt = gateRun.attempts?.findLast(
           (item) => item.gate === index && item.action === action,
         );
         const localOnly = snapshot?.actions[action]?.localOnly === true;
         if (!attempt) {
-          // Gates run sequentially and record first-try passes only when needed, so any gate before the highest recorded index succeeded.
-          if (gateRun.state === "passed" || index < maxRecorded) {
-            gates.push({
-              stage: stage.name,
-              action,
-              status: "succeeded",
-              exitCode: 0,
-              ...(localOnly && { localOnly: true }),
-            });
-            continue;
-          }
           throw new Error(`Gate "${action}" in stage "${stage.name}" has no recorded result`);
         }
         gates.push({
@@ -175,7 +198,10 @@ export function evaluateReview(
             `Local diagnostic "${action}" did not complete with a nonzero exit code and cannot be waived`,
           );
         failedLocal.add(action);
+        failedDiagnostic = true;
       }
+      if ((gateRun.state === "failed") !== failedDiagnostic)
+        throw new Error(`Inconsistent gate results for ${stage.name}`);
       continue;
     }
     const turn = run.turns.findLast(
@@ -185,8 +211,14 @@ export function evaluateReview(
     const report = turn?.report;
     if (!turn || !report?.verdict)
       throw new Error(`Stage ${stage.name} did not complete independent review`);
-    if (actor && turn.agentId === actor.agentId)
-      throw new Error(`Stage ${stage.name} cannot be self-reviewed by ${actor.agentId}`);
+    if (
+      turn.role !== stage.role ||
+      turn.agentId === actor?.agentId ||
+      turn.agentId === run.askingAgentId ||
+      turn.agentId === run.workerAgentId ||
+      reviews.some((item) => item.agentId === turn.agentId)
+    )
+      throw new Error(`Stage ${stage.name} needs a separate independent reviewer`);
     if (review?.omissions && report.inspectedOmissions !== review.digest)
       throw new Error(
         `Stage ${stage.name} did not confirm inspection of every omitted PR change and applicable visual checks`,
@@ -210,6 +242,14 @@ export function evaluateReview(
   }
 
   if (reviews.length === 0) throw new Error("Independent review is required");
+  if (
+    run.state === "failed" &&
+    !failedLocal.size &&
+    !(review && legacyTaskRevise(run, review) && reviews.some((r) => r.verdict === "revise"))
+  )
+    throw new Error("A failed pipeline cannot authorize publication");
+  if (run.state === "changes_requested" && !needsExplanation)
+    throw new Error("Missing requested changes");
 
   for (const action of failedLocal) {
     const note = effectiveNotes.find((item) => item.action === action);
@@ -260,6 +300,7 @@ export function evaluateReview(
   return {
     evidence: {
       runId: run.id,
+      ...(run.contributingRunIds && { contributingRunIds: run.contributingRunIds }),
       pipelineId: run.pipelineId,
       state: run.state,
       headId,

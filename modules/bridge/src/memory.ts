@@ -65,7 +65,7 @@ export function registerMemory(
     if (
       workspaces.get(run.workspaceId).projectId !== projectId ||
       run.endedAt === undefined ||
-      !["passed", "failed", "stopped"].includes(run.state)
+      !["passed", "failed", "changes_requested", "stopped"].includes(run.state)
     ) {
       throw new ApiError(404, "run_not_found", "No completed run in this project");
     }

@@ -311,7 +311,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   missing results visible.
   For `check`, `run_action` and `stop_action`, only `details.status: "succeeded"` counts as success. The page
   counts a launch for `run_action` results of `queued` or `running`, and for `start_helper`, `start_pipeline`
-  or `cut_run` results with a run id.
+  or `review_task_pr` results with a run id. Reused approval counts as done, not a launch.
   A launch says nothing about completion or current progress.
   Consecutive `read_task_pr` calls for one approval ID and version form a separate inspection disclosure.
   It spans `toolUse` messages and paired results within one user turn. Other tools (even hidden checklist
@@ -497,11 +497,12 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
     reverse, surprising without context, and a real trade-off; other decisions go in the card, the brief, the PR,
     or the architecture doc; a project with no ADR folder gets none. The orchestrator, coordinator, planner, stage
     worker, and reviewer rules each point at those tests.
-  - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review? }`, only in the orchestrator chat (`worker` kind,
+  - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review?, previousRunId?, contributingRunIds?, freshWorker? }`, only in the orchestrator chat (`worker` kind,
     no run role; ADR 0162, ADR 0265). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206).
     `review: { tests: TestProof[] }` requests single-pass independent review and gates without a worker (section 8).
-    The tool posts `POST /api/bridge/pipelines` with the tool call id as receipt and ends the turn with
-    `terminate: true`. The run's end arrives later as a message (section 8). `start_pipeline`, `start_lane`, and
+    The tool posts `POST /api/bridge/pipelines` with the tool call id as receipt. A new pass ends the turn
+    (`terminate: true`) and reports back later. Reused approval returns immediately. `stop_pipeline { run }` ends
+    a pending Changes requested result without accepting it (section 8). `start_pipeline`, `start_lane`, and
     `revise_lane` read a brief artifact, so they are registered with `executionMode: "sequential"`. Pi then runs every
     tool call of that assistant message one by one, in order, so an `artifacts_write` of the brief earlier in the same
     message is done first. The rules also say to call them in the next step after the write's result, in the same
@@ -743,8 +744,8 @@ export interface ServerHost {
 | Run | A coordinator conversation that owns lanes | id, project, run workspace, run line (`run/<slug>-<id>`), base, gates, coordinator agent |
 | Lane | A workspace inside a run | id, run, name, wave, depends on, brief artifact, pipeline, model, state, workspace, approval, message |
 | Pipeline | A declared stage list (file) | id, source (user, project, or built-in), stages |
-| PipelineRun | One pipeline execution on a workspace | id, workspace, pipeline id + content hash, stages, brief, asking chat, worker agent, state, current stage, message, test manifest, approval |
-| Turn | One prompt to a stage agent and its report | id, run, stage, round, kind (task, fix, review), role, agent, report (verdict, findings, tests, Jev answer), error (the agent failed and Retry replaced it), model note (a reviewer default on a full plan was swapped) |
+| PipelineRun | One pass of a logical pipeline run on a workspace | id, root and previous pass ids, workspace, pipeline id + content hash, stages, brief, asking chat, worker agent, state, current stage, message, test manifest, checked head, gates, decision |
+| Turn | One prompt to a stage agent and its report | id, run, stage, round, kind (task or review; legacy fix or polish), role, agent, report (verdict, findings, tests), error (the agent failed and Retry replaced it), model note (a reviewer default on a full plan was swapped) |
 | Question | A question going up the chain | id, from agent, to (coordinator or user), body, answer, state; a lane's question is a `runs_questions` row |
 | Approval | A decision gate on Home (ADR 0100) | id, kind (`card-start`, `lane-model`, `run-pr`, `unity-close-editor`, pipeline gates), asking agent, workspace, title, reason, subject, state (open, approved, declined, superseded), outcome |
 | Card | A kanban card | id, project, column, position, title, body, labels, due, model, blocked by, workspace, archived at, created by and changed by (agent) |
@@ -927,7 +928,8 @@ See [ADR 0006](decisions/0006-declared-pipelines.md), [ADR 0016](decisions/0016-
 [ADR 0241](decisions/0241-existing-regression-tests.md), [ADR 0140](decisions/0140-pipeline-stage-agents.md),
 [ADR 0158](decisions/0158-revise-lane-is-a-fix-pass.md), [ADR 0162](decisions/0162-orchestrator-starts-pipeline-runs.md),
 [ADR 0178](decisions/0178-parallel-reviews-and-early-gates.md), [ADR 0187](decisions/0187-pause-and-resume-a-pipeline-run.md),
-and [ADR 0265](decisions/0265-simplify-delegation-and-review.md). Requirements R6, R4.4, R4.9.
+[ADR 0265](decisions/0265-simplify-delegation-and-review.md) and [ADR 0271](decisions/0271-linked-pipeline-passes.md).
+Requirements R6, R4.4, R4.9.
 
 The `pipelines` module (not core, requires `projects`, `workspaces`, `agents`, `artifacts`, `attention`,
 `actions`) runs declared pipelines on a workspace. A run needs no coordinator run (R6.8).
@@ -974,40 +976,41 @@ gates pass (ADR 0158, ADR 0265).
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.
-  `light`, `pr-conflict` and `revise` group `review` and `gates`. How a group runs is under "Parallel review rounds" and "Gates".
+  `light`, `pr-conflict` and `revise` group `review` and `gates`. Groups run in declaration order, once per pass.
 - `GET /api/pipelines/workspaces/:id` lists the pipelines a workspace can start; a bad file shows its error and
   never falls back to the built-in one.
 - **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }`
   stores the file's SHA-256, its parsed stages (an edit never changes a running run), the brief, and the asking chat
   (the active orchestrator chat). One run per workspace is `running` or `waiting_user` (409 `pipeline_running`).
-  States: `running`, `waiting_user`, `passed`, `failed`, `stopped`. `name` (1 to 80 characters, column `name`) is
+  States: `running`, `waiting_user`, `changes_requested`, `passed`, `failed`, `stopped`.
+  `name` (1 to 80 characters, column `name`) is
   the slice's label only; the run returns it when set. The orchestrator passes the slice's name from its plan; a lane
   run gets the lane's name. `bugFix` (column `bug_fix`, default false) marks a run that fixes an observed bug; the
   view shows `bugFix: true` only then (ADR 0206).
-- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines` `{ brief, pipeline?, name?, bugFix? }` reads
+- **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines`
+  `{ brief, pipeline?, name?, bugFix?, previousRunId?, contributingRunIds?, freshWorker?, review?, taskReview? }` reads
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
   `pipeline` (`pr-conflict` for conflict briefs, otherwise `default`) and the caller as the asking chat.
   Side chats are refused (403 `read_only_chat`), as are planner workspaces (403 `planner_workspace` at the
   bridge and 409 `planner_workspace` in `start`).
   The tool call id is its Idempotency-Key, so a replayed call starts no second run.
-- **End message** (ADR 0162). When a run that is not a lane ends (`passed`, `failed`, or `stopped`), its asking chat
-  gets one message in the transaction that ends it: the run, its workspace, the state, the failure or stop text, and
-  under `Reviews:` each reviewer stage's last review (stage, round, verdict) with its findings. A finding a polish
-  turn or a last fix covered ends with `. Fixed`, `. Declined: <reason>`, or `. No response` (ADR 0209, ADR 0214). A passed run's message
-  says to read the diff. A lane run gets none: the
-  runs module tells its coordinator (section 9).
+- **End message** (ADR 0162). When a pass ends, its asking chat gets the pass ID, workspace, state, any
+  failure or stop text, and each reviewer's verdict and findings. A passed message says to read the diff.
+  For `changes_requested` the workspace chat can correct with `start_pipeline` and `previousRunId` or use
+  `stop_pipeline`. Integration review directs the coordinator to correct through a lane. Lane workspaces skip
+  this delivery: the runs module tells the coordinator (section 9).
 - **PR conflict repair** ([ADR 0258](decisions/0258-pinned-pr-conflict-repair.md)). A first brief line of
   `PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}` with full commit IDs requests a
   verified merge. The orchestrator and coordinator choose `pr-conflict` for new repairs. If they omit the
   pipeline, the bridge and lane creation select it for marked briefs and `default` otherwise. Explicit choices
   still apply. The built-in `pr-conflict` uses a fresh routed worker, one independent reviewer and
-  a parallel gate stage that runs check then test. Four review rounds allow up to three corrections, with
-  no early stop or adversarial stage. It does not inherit overrides of `default` or `light`.
+  a parallel gate stage that runs check then test. It gets one pass, with no linked corrections, and
+  does not inherit overrides of `default` or `light`.
   Only fresh implementation with independent review, check and test qualifies. Pipelines stores
   the checked PR and workspace identities in `pipelines_runs.pr_review` instead of a decline. It rechecks before
-  task and fix dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
+  task dispatch, including replacements. Only the confirmed task may merge the base by ID, after the
   worker's own immediate recheck of the checkout, PR, live GitHub base branch and both Git remote tips.
-  A cut, revise, review-only run or brief alone cannot grant this permission.
+  A correction, review-only run or brief alone cannot grant this permission.
   After a failed or stopped pinned repair, an unmarked run requires a clean checkout at the original
   head. A legacy recovery attempt never falls through to an unverified run.
   - [ADR 0260](decisions/0260-verified-legacy-conflict-recovery.md) permits one narrow exception for an
@@ -1024,16 +1027,15 @@ gates pass (ADR 0158, ADR 0265).
   - The nearest first-parent merge must have exactly the original head then the pinned base as parents. Linear
     fixes must descend from the checked result. Pin the clean head and gate definitions even for nonrepeatable
     tests. Review the result against both pinned commits, with one digest covering both omission inventories.
-    Every reviewer and gate must cover that revision. Allow a fix only when all reviewers can return within
-    their rounds and no earlier group would be skipped. No unreviewed last fix, polish or round-limit bypass.
-    Check the evidence, PR and worktrees again before passing. A failure cannot fall back to ordinary review.
+    Every reviewer must approve and every gate must pass on that revision. A request for changes fails the
+    repair. Check the evidence, PR and worktrees again before passing. A failure cannot fall back to ordinary review.
 - **Review of a declined PR** ([ADR 0244](decisions/0244-declined-workspace-pr.md)). Only the requesting
   ordinary orchestrator, with no replacement approval pending, may pass `review` through the bridge. The server
   checks the actual decline. No skip option on user runs. The selected declared
   pipeline must have a fresh-worker definition, reviewer, check and test gates, and artifact proofs for bug fixes.
-  Use a cumulative brief and seed the test manifest with all added tests and regression proofs. Start at stage 1,
-  not the worker at 0. Run the declared read-only groups once. A revision request or red gate fails the run and
-  returns findings to the chat. No task, fix, polish, cut, round-limit acceptance or worker calibration. Resolve
+  Use a cumulative brief and seed the test manifest with all added tests and regression proofs. Reuse complete
+  approval when eligible. Otherwise start at stage 1, not the worker at 0. Run the declared read-only groups once.
+  A revision request returns findings to the chat for a decision. A red gate fails the pass. No task, fix, polish, cut, round-limit acceptance or worker calibration. Resolve
   findings within the agreement and review the final commit again.
   - A qualifying normal pipeline can supply the same evidence without changing its own pass rules. `pr_review`
     binds the decline ID and author to the clean branch, base, head and stages checked. Every PR reviewer needs a
@@ -1049,32 +1051,14 @@ gates pass (ADR 0158, ADR 0265).
     Reviewers cannot run Git to retrieve old or deleted content. If their permitted reads cannot establish
     both sides of a change or complete a visual check, they must explain the gap and withhold the digest.
     The PR then lacks coverage. The digest attests inspection; it cannot prove that the reviewer looked.
-  - `PipelinesKey.reviewedPr` requires the newest workspace run to have started strictly after this decline and
-    passed with every declared review approving and every gate green on that result. It rechecks the comparison,
-    inventory and clean revision. Empty or incomplete comparisons, changed inventories, later fixes, polish, cuts,
-    running or failed runs cannot supply evidence. The server does not infer bug labels, task scope, the right
-    pipeline or consent from Git; those remain planning obligations.
-- **Reuse** (ADR 0158). `PipelinesKey.start` takes `previousRunId`, a run of the same workspace with a worker. A
-  pipeline whose worker stage has `worker = "reuse"` needs it (400 otherwise), refuses `workerModel`, and any other
-  pipeline refuses `previousRunId`. The run stores it and the workspace head at start (`fix_base`). Its worker stage
-  makes no agent: the previous run's worker gets the brief as its task turn. Its reviewers also get a fix diff
-  `pipelines/<run>/<stage>-<r>-fix.diff` (commits since `fix_base`, then uncommitted and untracked files) and the
-  previous run's last review, and are told to check that the brief's asks are met and nothing broke, with the same
-  REVISE rule as round 2. Runs never stop their agents, and a delivery starts a stopped one. `PipelinesKey.get`
-  returns a run's view, with `workerAgentId`.
-- **Cut run.** `PipelinesKey.cut(runId, cuts, askingAgentId)` sends leftover cuts of a passed run to that run's
-  worker agent. The passed run never changes. It refuses, in this order: 404 `run_not_found`; 409 `run_not_passed`;
-  409 `cut_limit` when the run is itself the second cut run in a row (counted along `previous_run_id` while each run
-  has cuts). Each message says to start a new pipeline run with a brief instead. Then it calls `start` with the
-  built-in `cut` pipeline, never a user or project file with that id, with `previousRunId` and `testsFrom` the passed
-  run, its `bugFix`, the name `Cuts: <name>` (or `Cuts`), the numbered cuts as the brief, and `cuts` (column `cuts`,
-  JSON; view `cuts`, set only on a cut run). `start`'s own refusals still apply, and they include 409
-  `run_not_newest` when a later run of the workspace started (by insertion order) and 409 `worker_gone` when the
-  worker agent was closed or deleted by retention. Both are checked in the insert's transaction.
-  The task turn of a run with cuts gets the cut prompt instead of the brief: the numbered cuts, "Make only these cuts.
-  No new code.", and the gates that follow. Its report answers each cut number in `responses` (`fixed` or `declined`
-  with a reason), checked as a polish turn's, with the same one 409 `missing_responses`. A red gate fails the cut run.
-  Its end message adds `Cuts:`, one line per cut ending `. Done`, `. Declined: <reason>`, or `. No response`.
+  - For changed work `PipelinesKey.reviewedPr` requires the selected pass to have started after the decline.
+    It rechecks the comparison, inventory and clean revision. Incomplete coverage or unresolved findings cannot
+    authorize publication. Recorded exceptions remain subject to the responsible-agent rules below.
+- **Reuse** (ADR 0158, ADR 0271). `PipelinesKey.start` accepts `previousRunId` for corrections. A stage with
+  `worker = "reuse"` requires it and refuses `workerModel` and `freshWorker`. Other implementation pipelines can
+  request a fresh worker or reuse the previous worker on matching definitions. Store the workspace head at start
+  (`fix_base`). Alongside the complete diff, reviewers get `pipelines/<run>/<stage>-<r>-fix.diff` (changes since
+  `fix_base`), the original brief and the previous pass's review summaries and findings.
 - **Stage jobs.** Each group is a `pipelines.stage` job keyed by the workspace; a stage alone is a group of one. The
   job's `stageIndex`, and the run's `stage_index` while it runs, is the group's first stage. Steps: `advance` (start
   the next turns), `await` (wait for every open turn of the group and run its gates), `decide` (apply the
@@ -1160,28 +1144,44 @@ gates pass (ADR 0158, ADR 0265).
   Fresh agent (`POST /api/pipelines/runs/:id/fresh`) writes the error on the turn, and `await` then replaces it in
   one commit: the old agent is renamed `<title> (failed)`, keeps its tab, and loses its
   pending deliveries, and a fresh
-  agent takes the turn. A task or review turn goes back to `advance` in the same round. A fix turn goes to a
-  fresh worker with the same findings, and the run's worker becomes it. The fresh
+  agent takes the turn. A task or review turn goes back to `advance` in the same pass. The fresh
   agent has the stage's or run's model, else the role default read when it starts, so a settings fix works. A fresh
-  worker (task or fix turn) also gets a handoff note before its normal prompt, built by code from `agents.handoff`:
+  worker also gets a handoff note before its normal prompt, built by code from `agents.handoff`:
   `This is attempt <N> of this turn.`, the failed agent's title and failure (the block message without its choices
   sentence), its session file, its last message, its last tool calls (name and the start of the arguments, never
   results), and the worktree now from the provider's `changes` (uncommitted files, then files committed since the
   base, 30 each). The new turn row has `attempts` one more than the failed one, so the row and the note say the same
   N. A failed task of a `worker = "reuse"` stage also goes to a fresh worker, whose prompt is the normal "Implement
-  the brief" one (the cut prompt on a cut run); the local-implementer question is not asked again. Reviewers get no
+  the brief" one; the local-implementer question is not asked again. Reviewers get no
   note. A restart or another wake does not mark the turn, so it only blocks again. Retry also works while such a wake
   runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
-  Failed turns do not count as rounds.
-- **Single-pass review and responsible-agent decisions** (R6.3, R6.4, ADR 0265). Every review/gate group runs a
+  Retrying a failed turn does not start a correction.
+- **Logical runs** ([ADR 0271](decisions/0271-linked-pipeline-passes.md)). Each new task stores its own ID as
+  `root_id`. An intentional correction stores that root and its own latest pass as `previous_run_id`. A unique index
+  prevents forks. Before dispatch and again at insert, verify every link back to a self-rooted pass in the same
+  workspace. Check the owning chat or lane coordinator and the authorized lane launch.
+  Reuse a compatible open worker unless `freshWorker` requests a new chat. Keep tests, proofs and review context
+  across the link, not reviewer sessions. Before dispatch compare the new definition with the saved stages, even
+  for the same pipeline ID, a fresh worker or a correction of review-only work. Keep every named reviewer, role
+  and model pin, mandatory gate, fail-first stage and PR review scope. Keep each proof check on its original
+  actions. A failed proof blocks that stage and later groups, not parallel siblings. Do not move protected
+  actions before or alongside the check. A switch to a user pipeline cannot make a mandatory gate waivable.
+  Conflict repairs have separate authorization and cannot be linked.
+  `pipelineHistories` follows these links for Work and Pipeline, retaining each pass's own activity, chats,
+  evidence and links. The root supplies the title and start, the latest pass the outcome. Time includes waiting
+  for a decision. The latest completed report from each reviewer stage determines its outstanding findings.
+  Approval clears that stage even if a gate fails. Earlier reports stay visible. Legacy and unrelated passes
+  stand alone.
+- **Single-pass review and responsible-agent decisions** (R6.3, R6.4, ADR 0265, ADR 0271). Every review/gate group runs a
   single pass. Each reviewer runs in a fresh read-only chat with the brief (plus original root brief on follow-up
   passes), the complete diff artifact, test manifest and proof paths, added-line summary, and worker report summary.
   Reviewers check why every changed file belongs, accept necessary supporting changes even if not predicted, and push
   back on unrelated refactors, speculative abstractions, incidental formatting, unnecessary dependencies, and
-  unrequested behavior. `approve` with green gates passes the run; any `revise` verdict or red gate ends the run
-  `failed` and delivers findings to the owning chat with no automatic fix turn, polish turn, Jev check, or round-limit
-  approval. (A minimal legacy handler resolves any pre-upgrade open `pipeline-round-limit` approval cleanly.)
-  - When a run ends `failed` on `revise` or on a completed nonzero nonmandatory local-only diagnostic (defined solely
+  unrequested behavior. A red gate fails the pass. Otherwise `approve` passes and `revise` (or a blocking finding)
+  returns `changes_requested` to the owning chat for correction, disagreement, escalation or stop. Conflict repair
+  still requires approval. There is no automatic fix, polish, early stop or round-limit approval. A legacy
+  handler resolves any pre-upgrade open `pipeline-round-limit` approval.
+  - For a disputed `revise` or a completed nonzero nonmandatory local-only diagnostic (defined solely
     in `.pi-spore/config.local.toml` on a user pipeline; mandatory checks `check`, `test`, tracked `config.toml`
     actions, built-in/project gates, and coordinator `run.gates` are never `localOnly`), the orchestrator or
     coordinator may accept it at PR filing or lane merge with a short `explanation` and/or `diagnosticNotes`. The
@@ -1190,12 +1190,23 @@ gates pass (ADR 0158, ADR 0265).
     worker summaries, and failed check/pipeline statuses untouched.
   - Ordinary review runs on clean Git branches also capture comparison evidence so unchanged commits reuse valid
     review and gate evidence without repeat review (including after a PR decline with title or body edits only).
-    Follow-up `revise` and cumulative review runs automatically retain earlier contributing tests and regression proof
-    links across single workspaces and integrated run lanes.
+    Linked passes, including review-only corrections, carry prior tests and proofs. Use `contributingRunIds` to
+    include separate completed passes in the comparison without joining their histories. Distinct regression
+    proofs survive even when test names match. Planned work and integrated lanes keep their required evidence.
+    `open_pr` and `open_run_pr` accept `reviewRunId` to identify the exact review. Recheck that pass at approval,
+    not an unrelated later pass. Selection never extends a grant. A matching review-only request returns the passed
+    ID without dispatch. Verify the clean head, resolved base tips and merge base, full diff and omissions,
+    brief, tests and proof contents, independent reports and actual attempts for all required gates. Neither a
+    passing badge nor a lane approval alone covers an integration. Missing evidence, changed scope, a different
+    revision or a dirty checkout at filing requires fresh independent review and checks.
+  - Before linked passes, `revise` ended a single pass as `failed`. Only Task PRs independently pinned the
+    revisions and review inputs needed to verify that outcome. An attributed disagreement still requires all
+    the evidence above, including an explicit success for each gate. Old first-try passes without recorded
+    results require fresh review and checks.
 - **Working label.** While a run is `running`, the pipelines module marks its chat with `Agents.setWorkingFor`, and
   its workspace with `Agents.setWorkspaceWorkingFor`, so Home and the workspace list do not show them as done:
-  `Pipeline: <stages of the group, joined with ", ">`, with `, round <n>` from round 2 of a review stage, or
-  `Pipeline: <n> runs` for a coordinator with lanes, or `Pipeline paused` for one paused run. The chat is the lane's
+  `Pipeline: <stages of the group, joined with ", ">`, `Pipeline: <n> runs` for multiple runs,
+  `Pipeline paused` or `Pipeline needs a recheck`. The chat is the lane's
   coordinator, else the asking chat. A `waiting_user` or ended run gives no label. The module syncs it at every `publish`, at boot, and when the runs
   module calls `Pipelines.refreshWorking` after a new coordinator took over. A target that retention deleted (the
   chat, or the run workspace of a lane) is skipped.
@@ -1221,35 +1232,36 @@ gates pass (ADR 0158, ADR 0265).
 - **Route** (R4.7). A worker report stores the newest `routing.jsonl` record for the worker agent on its turn
   (`routing`: route, model, reasons). A stage on a fixed model has none.
 - **Turn model.** Every turn has `model` (`provider/id`): the physical model its agent answered on. The report
-  stores it in `pipelines_turns.model`, so a reused worker that fixes on another model does not change an older
+  stores it in `pipelines_turns.model`, so reusing the worker for a correction does not change an older
   turn. A turn of a running run with no report and no error reads it live from `AgentsKey.liveState`: the model of
   the newest answer, else the model the stage started the agent on. A stage agent's `activity` change (each
   `message_end`) publishes the runs event, so the tab follows it without polling.
 - **Gates** (R6.5, ADR 0016, ADR 0178, ADR 0199). A gate stage is a group member like a reviewer; a gate stage alone is a
-  group of one. `advance` opens the group's gate round with the review round: the job checkpoint holds `round` and
-  each gate member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"` on a bug-fix
+  group of one. `advance` records the gate stage names for the comparison even when the gates run after the
+  reviewers in a separate group. The job checkpoint holds `round` (1 within each new pass) and each gate
+  member's place (`places`: gate and attempt, by stage name). With `fail_first = "artifact"` on a bug-fix
   run (ADR 0206), the manifest needs at least one regression test, else the member is red with
   `bug fix run lists no regression test`, and each regression test needs a non-empty proof artifact, else
-  `missing fail-first proof for <test> (<proof>)`. Reviewers judge the proof's contents, not the gate. The gate
-  checks the manifest every gate round because fixes can add tests. A red
-  check runs none of the member's actions. On a run that is not a bug fix, `fail_first` checks nothing. `await`
+  `missing fail-first proof for <test> (<proof>)`. Reviewers judge the proof's contents, not the gate. Each
+  pass checks the manifest before starting that member's actions. Missing proof skips those actions. On a
+  run that is not a bug fix, `fail_first` checks nothing. `await`
   drives the gates without blocking, next to the open review turns: each gate runs through
   `ActionsKey.start(..., "pipeline", { key })` with the key `<run>:<stage>:<round>:<action>:<attempt>`, so a step that
-  runs again gets the same action run back, and a re-run after a fix starts a new one. A queued or running action
-  wakes the job when it ends. A run a restart cut off starts once more under the next attempt. Two gate members run
-  at the same time; exclusive actions such as the Unity test gates queue per folder in the actions module (R12.2),
-  so they take the editor lease in turn. No gate runs while a fix turn is open. A red member is stored on the run
-  (`gate_reds`: round, stage, message, log path), because the round-limit answer and Retry build a fix outside the
-  job. The message is `gate <action> failed`, the action error, the failed vitest tests (up to 10), and the last 4 KiB
-  of the log, with no color codes.
-  `gate_runs` (the run view's `gateRuns`) holds each member's state per gate round: `running` from when the round
-  opens until its gates end, then `passed` or `failed`.
+  runs again gets the same action run back. A linked correction has a new run ID and new action keys. A queued
+  or running action wakes the job when it ends. A restart can interrupt an action (see rechecks below). Gate
+  members in one group run concurrently; exclusive actions such as the Unity test gates queue per folder in
+  the actions module (R12.2), so they take the editor lease in turn.
+  `gate_reds` stores failures for `decide` and rechecks: round, stage, message and log path when available.
+  An action failure message includes `gate <action> failed`, the action error, failed Vitest tests (up to 10)
+  and the last 4 KiB of the log, with no color codes. `gate_runs` (the run view's `gateRuns`) holds each
+  member's state (`running`, `passed` or `failed`). For PR evidence it records attempts for successful actions
+  too. A stage name or a passed state without the matching action results cannot certify the change.
   - **Repeatable tests** ([ADR 0242](decisions/0242-repeatable-test-gates.md)). For an opted-in test,
     `decide` after a worker turn pins the clean head and hashes of all effective gate actions in `gate_snapshot`.
     Consecutive review and gate groups share this snapshot. No head or incomplete definitions means no automatic
     retry. A mismatch in the saved head, clean tree, pipeline source or hash, or effective actions blocks reuse.
-    Restore the original inputs and Retry, or start a new run. Only a worker task, fix or polish can set a new
-    snapshot. Each keyed action checks the definition and snapshot before launch or reuse, including restart
+    Restore the original inputs and Retry, or start a new pass. A review-only pass pins the snapshot when
+    opening the group. Each keyed action checks the definition and snapshot before launch or reuse, including restart
     recovery. After an exclusive queue wait the runner checks again. A rejected launch is interrupted, not a
     failed test. The stage blocks until it can verify the original inputs and recover the unstarted action.
   - A normal nonzero exit of a repeatable test spends one automatic retry per gate position per round. `await`
@@ -1260,8 +1272,8 @@ gates pass (ADR 0158, ADR 0265).
     next gate. The asking chat or lane coordinator gets the retry outcome without the historical log.
   - **Deliberate recheck** ([ADR 0243](decisions/0243-approved-gate-recheck.md)). After two normal failing
     exits, `decide` waits red if every declared reviewer approved since the last worker turn, with no blocking
-    findings, and every red in the round qualifies. A separate review group counts. No reviews, an unreviewed
-    fix or polish, a REVISE or another blocker takes the ordinary path. The run stays `running` and `blocked`.
+    findings, and every red in the group qualifies. A separate review group counts. Missing approval or
+    another blocker takes the ordinary failure path. During the wait the run stays `running` and `blocked`.
     Setting `gate_recheck` and notifying the asking chat or current lane coordinator commit together. The view
     has `recheck` with the stage, round, action and `failureId` (the second action run ID).
   - The user and the owner share one request per occurrence per round. The request names that exact failure.
@@ -1271,15 +1283,14 @@ gates pass (ADR 0158, ADR 0265).
     Restart and ordinary job wakes cannot authorize a recheck. Both routes check the current run,
     active workspace, applicable owner, approvals, proofs and snapshot. Dispatch and acceptance check again,
     including the current lane binding.
-    A pass keeps both failures and continues to later gates, other qualifying waits and normal decisions,
-    including polish. A third normal nonzero exit ends the run `failed`. Launch errors, timeouts, signals,
-    cancellations and interrupted tests take the ordinary red-gate path. The history and end message
-    distinguish the deliberate recheck from the automatic retry.
-  - Otherwise, in a group with a reviewer, a red gate does not stop the reviews. When the round ends, every REVISE and every
-    red gate go into one fix turn: each red gate gives its headline and `Log: <path>`. After every fix the gates run
-    again, with the next review round, or alone when no reviewer is open (the final gate run). A red final gate run
-    ends the run `failed`, with no fix.
-  - A group with no reviewer (a gate stage alone) gets no fix: a red gate ends the run `failed` with its message.
+    A successful recheck keeps both failures and continues to later gates and other qualifying waits. A third
+    normal nonzero exit ends the pass `failed`. Launch errors, timeouts, signals, cancellations and interrupted
+    rechecks take the ordinary red-gate path. The history and end message distinguish the deliberate recheck
+    from the automatic retry.
+  - A red gate does not interrupt parallel reviews. Once the group finishes, an unresolved red fails the pass
+    and prevents later groups from starting. This also applies to a standalone gate group. A reviewer asking
+    for changes does not skip later checks. After the last group, green gates with a `revise` or blocking
+    finding mean `changes_requested` (except for conflict repair). Neither outcome starts another worker turn.
   - The gates run only the final suite. The failing test runs of the proofs are never run again.
   - A gate action that config.toml does not declare blocks the run with the stage, the action, and the config.toml
     path to fix. A job stored on the old `gate` step goes back to `advance`.
@@ -1300,27 +1311,31 @@ gates pass (ADR 0158, ADR 0265).
 | `POST /api/pipelines/runs/:id/fresh` | The same, but a turn whose agent failed gets a fresh agent (409 `run_not_waiting`). |
 | `POST /api/pipelines/runs/:id/pause` | Pauses a `running` run (409 `run_not_running`). A repeat does nothing. |
 | `POST /api/pipelines/runs/:id/resume` | Clears the pause and wakes the stage job (409 `run_not_paused`). |
-| `POST /api/pipelines/runs/:id/cancel` | Stops a run. |
+| `POST /api/pipelines/runs/:id/cancel` | Stops an active pass or closes a pending workspace revision as stopped. |
 
 - Topic `pipelines:<workspace id>` sends `{ type: "runs", runs }` on subscribe and after every change.
 - Web: the Pipeline tab shows the start form (pipeline, optional name, brief) when there are no runs. A `running`
-  or `waiting_user` run comes first and hides the form. Otherwise the latest result comes first, followed by the
-  folded start form. Earlier runs follow in feed order. Only the first timeline opens by default. Live updates
-  preserve explicit row choices and the workspace's unsent form draft, even when folded. If the selected
-  pipeline is missing or invalid after a refresh, the user must choose a replacement before starting.
-  Each header shows the name and pipeline id (or just the id), state, source, elapsed time, Pause or Resume on a
-  `running` run and Cancel on an active run. A paused run's chip says `Paused`. The step bar shows each stage's
+  or `waiting_user` pass comes first and hides the form. Otherwise the latest result comes first, followed by
+  the folded start form and earlier runs. Linked passes appear together, newest first, under the original title
+  with total elapsed time, revision count and outstanding finding count. The current timeline opens by default
+  unless a link targets another pass. Live updates preserve explicit row choices and the workspace's unsent form
+  draft, even when folded. A missing or invalid selection requires choosing a replacement before starting.
+  Each pass shows its name, pipeline, state, source, duration and recorded head when available. Running
+  corrections show `Revising`. `Changes requested` waits for the owner, not a Home approval. A recorded
+  disagreement shows `Disagreement recorded` and the explanation without changing the verdict. Stopping a
+  pending revision records `stoppedAt` and shows `Stopped`. Active passes offer Cancel, and running passes
+  offer Pause or Resume except during a recheck. A paused run's chip says `Paused`. The step bar shows each stage's
   state and counts (a click opens the timeline and scrolls to the stage; a parallel group is one box with its
   members side by side). Folding the timeline keeps the header, steps, Home decision, action errors, failure
   headline and failed tests (message up to `GATE_LOG_HEADING`), and `blocked` with Retry and, for an open turn,
   Fresh agent. A red recheck wait shows Recheck test and Cancel instead, even when folded. Each test attempt
   keeps its own folded log tail. The numbered timeline shows every turn by `createdAt`, plus a Gates row that holds a failed
-  gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block. A fix or polish row belongs to the worker stage and names the stages it answers; a polish row or a last fix row lists each
-  response (`<n>. Fixed` or `<n>. Declined: <reason>`), and the worker step counts it as `polishing` or `polished`. Each row is one line (kind and
-  round, verdict, finding counts, `model`, duration, `attempt N` from 2) and opens to the summary, findings by severity (minor closed),
-  tests with proofs, the route, Jev's answer, and a link to the agent's chat. Only the newest or running row is open
-  at first; the user's open and close choices stay when new data comes. A Details panel shows the latest run and its
-  open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, at the end of a
+  gate's log in a closed block, ANSI codes removed. Older logs without a heading also stay in this block.
+  Turn and gate attempt labels count rounds across linked passes. The stored round in a destination link stays
+  local to the pass. Only legacy history can have automatic fix or polish rows and their worker responses.
+  Each turn opens to the summary, findings by severity, tests with proofs, route and agent chat link.
+  Only the newest or running row is open at first. The user's choices stay when new data comes.
+  A Details panel shows the latest run and its open findings. The current stage of a paused run shows a pause icon, not a spinner. A chat panel shows, at the end of a
   stage chat while its turn is open on a running run that is not paused: "The pipeline goes on after this
   turn. To stop it, use Pause on the Pipeline tab."
 - Destination links: `workspaceDestinationHref` in the workspaces web contract builds a link to an existing
@@ -1343,8 +1358,8 @@ gates pass (ADR 0158, ADR 0265).
   uses it to record outcomes (section 11a). `onChange(listener)` runs with the workspace id whenever its runs
   change, as the topic does; the runs module uses it to show a lane's `blocked`. `runsOf(workspaceId)` returns the
   workspace's runs, newest first, as `GET /api/pipelines/workspaces/:id/runs` does.
-- Not built yet: tiers other than `route`, a thinking level per stage, a brief preset from the card, moving the
-  card when a run passes, and parallel groups (ADR 0178).
+- Not built yet: tiers other than `route`, a thinking level per stage, a brief preset from the card and moving
+  the card when a run passes.
 
 ## 9. Runs and lanes
 
@@ -1385,10 +1400,9 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   refusal rolls the lane back. Without a linker a `cardId` answers 422 `cards_not_supported`. A card another lane of
   the run names answers 409 `card_in_lane`. The linker returns the card's labels: with no `bugFix` in the request,
   a card labeled `bug` makes the lane a bug fix (ADR 0206). The lane stores `bug_fix` and passes it to each
-  pipeline run it starts. A re-launch also passes `testsFrom` (`PipelinesKey.start`, module callers only): the new
-  run starts with the test manifest of the lane's last run, so a revise that adds no test keeps the lane's proven
-  regression tests. Kanban's checks and the move are in section 12. `revise_lane` keeps the
-  card; a cancelled, failed, or declined lane leaves it where it is.
+  pipeline run it starts. On revision, `previousRunId` carries the lane's last test manifest forward, including
+  regression proofs, even if the worker reports no new tests. Kanban's checks and the move are in section 12.
+  `revise_lane` keeps the card; a cancelled, failed, or declined lane leaves it where it is.
 - **Lanes.** `start_lane` takes a brief that is an artifact of the run workspace (404 `brief_not_found`), a wave
   (1 or more), lane ids it depends on (400 `bad_depends_on`), a pipeline (`pr-conflict` for conflict briefs,
   otherwise `default`), and a model.
@@ -1400,22 +1414,13 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     `launch` starts the pipeline with `PipelinesKey.start` (the coordinator is the asking chat, the lane model the
     worker model); `await` waits; `report` writes the lane diff to `runs/<run>/lanes/<lane>.diff` in the run
     workspace and delivers it to the coordinator, or delivers the failure.
-  - `afterRunEnded` moves the lane to `passed` or `failed` in the pipeline's own transaction.
-  - `revise_lane` sends a `passed` or `failed` lane back with a new brief (409 `lane_not_revisable` otherwise). It
-    is for a red gate, new work, or missing tests, not permission to merge. A verified PR conflict lane refuses
-    cuts and revisions. `launch` starts the built-in `revise` pipeline with the
-    lane's last pipeline run as `previousRunId` (ADR 0158): the lane's worker chat gets the brief, then one
-    reviewer and the gates check it. When that worker chat is gone (deleted or closed) or the lane has no earlier
-    run, the lane's own pipeline runs from the first stage, and the coordinator is told why.
-  - `cut_lane { laneId, cuts }` (bridge `POST /api/bridge/lanes/cut`) sends the leftover cuts of a `passed` lane to
-    that lane's worker, with no review, then the gates. It calls `PipelinesKey.cut` on the lane's last pipeline run
-    (section 8), so the lane gets a linked cut run and goes back to `running` with `pipeline_run_id` set to it; the
-    passed run never changes. The state change is a compare-and-set from `passed`: 409 `lane_not_passed` naming the
-    state for any other lane, and for one that merged, was declined, or was revised while the cut started (the cut run is then
-    stopped, and its end leaves the lane alone). The cut run's own refusals (`worker_gone`, `cut_limit`, `run_not_newest`) go up as they are, with no
-    fallback to `revise_lane`. The lane job runs again: `ready` lets a `running` lane with a workspace go on, and
-    `await` and `report` are as for any run. The cut run passes or fails like any lane run, and a red gate fails it.
-    The passed message then lists each cut as `Done`, `Declined: <reason>`, or `No response`.
+  - `afterRunEnded` moves the lane to `passed`, `changes_requested` or `failed` in the pipeline's own transaction.
+  - `revise_lane` sends a `passed`, `failed` or `changes_requested` lane back with a new brief (409
+    `lane_not_revisable` otherwise). A verified PR conflict lane refuses revisions. `launch` links the lane's
+    last pass as `previousRunId` and starts the lane's original pipeline. Worker reuse does not select a
+    different pipeline. Matching definitions can reuse an open worker. A deleted or closed worker means a
+    fresh worker. Reviewers are always fresh. The lane job tells the coordinator to use
+    `revise_lane` or `decline_lane` for requested changes, not the workspace pipeline tools.
   - `revise_lane` with a `model` moves the lane to that model (ADR 0182). The model gets the same checks as a new
     lane's: 400 `unknown_model` when Pi cannot run it, and a `lane-model` approval for a higher tier, with the lane
     in `approval` (approve makes it `starting`; decline makes it `failed`, keeps its model, and tells the
@@ -1424,22 +1429,24 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
     The commit that marks the lane `running` moves `new_model` into `model`. The coordinator is told.
   - `decline_lane { laneId, reason }` (bridge `POST /api/bridge/lanes/decline`) and the user's
     `POST /api/runs/:id/lanes/:laneId/decline` `{ reason }` (the Runs page's Decline button) drop a lane that will not
-    merge (ADR 0183). Only a `waiting`, `passed`, or `failed` lane (409 `lane_not_declinable` naming the state). The
+    merge (ADR 0183). Only a `waiting`, `passed`, `changes_requested` or `failed` lane (409 `lane_not_declinable` naming the state). The
     lane becomes `declined` with the reason as its message, its waiting `runs.lane` job is cancelled, and waiting
     lanes wake. Nothing is merged or deleted. A user decline tells the coordinator. A decline that leaves a `running`
     run with every lane `merged` or `declined`, one merged, tells the coordinator to call `open_run_pr`.
-  - States: `approval`, `waiting`, `starting`, `running`, `passed`, `failed`, `declined`, `merging`, `merged`,
-    `cancelled`.
-- **Merge** (ADR 0150, ADR 0265). `merge_lane` takes a `passed` lane, or a `failed` lane whose single-pass review
+  - States: `approval`, `waiting`, `starting`, `running`, `passed`, `changes_requested`, `failed`, `declined`,
+    `merging`, `merged`, `cancelled`.
+- **Merge** (ADR 0150, ADR 0265). `merge_lane` takes a `passed` lane, or a `changes_requested` or `failed` lane whose review
   disagreement or completed nonzero local-only diagnostic is validly accepted with `explanation` / `diagnosticNotes`
-  via `PipelinesKey.acceptLaneReview` (409 `lane_not_mergeable` otherwise). It makes the lane `merging` and
-  starts job `runs.merge`, keyed by the run, so merges go one at a time. `merge` aborts any merge a restart left,
-  then merges the lane line into the run worktree without a commit. A lane line that adds nothing to the run line
-  (an empty `integrate.diff`) is not merged: the lane goes back to its prior `passed` or `failed` state with the message
+  via `PipelinesKey.acceptLaneReview` (409 `lane_not_mergeable` otherwise). For a passed lane with reviewers,
+  verify independent approval of the clean final comparison, proofs and all declared checks. Merge the reviewed
+  commit by ID. A custom lane need not duplicate `check` and `test` locally: the run gates still apply on the
+  merged tree. Accepting a dispute or diagnostic and certifying a PR still require full review and gate coverage.
+  The lane becomes `merging` and starts job `runs.merge`, keyed by the run, so merges go one at a time.
+  `merge` aborts any merge a restart left, then merges into the run worktree without a commit. A lane that adds
+  nothing (an empty `integrate.diff`) is not merged: the lane goes back to its prior state with the message
   `empty lane: its branch adds no commits`, and the coordinator is told that its worker may have left work
   uncommitted (ADR 0195). `finish` still skips the commit when the diff is empty, because then a restart already made
-  it. A conflict aborts, puts the lane back to
-  `passed`, and sends the files to the coordinator. When the merge changes a file named `package.json` or
+  it. A conflict aborts, restores the prior lane state, and sends the files to the coordinator. When the merge changes a file named `package.json` or
   `package-lock.json` (any folder, also a rename's old name, or a staged list over 500 files) and the project has a
   `setup` action, `setup` runs first on the merged tree: the run worktree installed its dependencies once, when it
   was made, so a lane that adds a package would fail `check`. The checkpoint keeps a `setup` flag, so a restart
@@ -1448,7 +1455,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   `gate` runs each run gate on the merged tree through
   `ActionsKey.start` with a key per merge job and attempt. `finish` commits when all passed (`merged`, wakes waiting
   lanes); on a red gate it writes the diff to `runs/<run>/lanes/<lane>-gates.diff`, aborts, puts the lane back to
-  `passed`, and sends the diff path and the last 4 KiB of the log. The run line only holds merges whose gates passed.
+  its prior state, and sends the diff path and the last 4 KiB of the log. The run line only holds merges whose gates passed.
   When every lane is `merged` or `declined`, the coordinator of a `running` run is told to call `open_run_pr`. In a
   `finished` run with a delegated PR the merge stays local until review and user confirmation (section 11e).
   Otherwise `finish` pushes the run line after the commit with the VCS `publish` push, never forced, so the
@@ -1520,7 +1527,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   message, and the diff path once it has one. Only an agent in the run workspace or in one of its lanes' may call
   it (403 `not_in_run`), read-only chats too. The coordinator and lane agents have the tool. The coordinator's rules
   say to check it before calling a lane lost, and after a user message that names a lane.
-- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/cut`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
+- Bridge routes: `POST /api/bridge/lanes`, `/lanes/revise`, `/lanes/decline`, `/lanes/merge`, `/coordinator/answers`, `/coordinator/pr` (not for
   read-only callers), `/coordinator/questions` (lane reviewers too), and `GET /run-status/:id`. The runs module
   checks who may call each.
 - Routes: `GET /api/runs?projectId=`, `GET /api/runs/:id` (with lanes and open questions), `POST /api/runs`,
@@ -1536,9 +1543,13 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   body. The body shows as rendered Markdown, with Preview and Edit buttons.
 - **Work tab.** The runs module registers the default workspace view with `addTab`. It shares the Run tab's
   feeds and timed activity. A coordinator shows lanes by wave and counts merged lanes. The pipeline beside
-  each lane and the progress inside a lane workspace come only from that lane's `pipelineRunId`. An ordinary
-  workspace shows the active or latest pipeline, with one step per parallel group. No execution means no
-  predicted stages. The Run and Pipeline tabs still offer the full context picker, logs and controls.
+  each lane and the progress inside a lane workspace start from that lane's `pipelineRunId`. An ordinary
+  workspace shows the active or latest pipeline. Work and Pipeline use the original name or, if unnamed, the
+  original pipeline ID. Even when a lane points to an earlier linked pass, Work shows the latest pass in that
+  history (section 8). It shows total elapsed time, revisions, the current correction, outstanding findings
+  by severity, team status and progress by stage group. Review history folds away and links to the individual
+  passes and verdicts.
+  No execution means no predicted stages. The Run and Pipeline tabs offer the context picker, logs and controls.
   Work opens stage transcripts with `pane=inspect:<agent>` on the source path. On a phone this replaces the
   Work sheet. The chat pane reads the stage directly from `GET /api/agents/:id`, even for an archived lane,
   and uses the stage's workspace for file links. Inspection does not start a source chat or mount a composer,
@@ -1638,7 +1649,7 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
      that answered last, at its level. A new worker brief on a local pin is classified again without authorization.
      Local rung 2 stores the authorized turn id. A different launch grant, a new user message without a brief
-     (including a fix, polish or cut), or an image the pinned model cannot inspect escalates to cloud rung 3.
+     or an image the pinned model cannot inspect escalates to cloud rung 3.
 - On any rung below 3, a context overflow or the second failed request in a row moves
   the session up one rung, on the first plan with room. A `queue_wait_timeout` error (Strata busy, spike Q3) does not
   count as a failure. Rung 3 does not escalate.
@@ -2209,17 +2220,19 @@ See [ADR 0008](decisions/0008-questions-up-the-chain.md). Requirements R3.5, R5.
     `approval_kind_unknown`.
   - `POST /api/attention/approvals/:id/decline` `{ note? }` stores the decline and delivers it with the note.
   - A kind's optional `decided(subject, approval, approved)` runs inside the transaction that stores either
-    decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-round-limit` and
-    `pipeline-local-implementer`; runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`.
-  - Kinds now: `card-start` (kanban), `lane-model` and `run-pr` (runs, section 9), `workspace-pr` (github-pr,
-    section 11e), `pipeline-round-limit` and `pipeline-local-implementer` (pipelines). A `pipeline-round-limit` subject is `{ runId, stage, action }` with
-    `action` `fix` or `accept` (section 8). A `run-pr` subject is `{ runId, title, body, base, head }`; approve
-    may change the title and body, and opens the run's PR through the opener the github-pr module sets (section 11e).
-    A `workspace-pr` subject is `{ workspaceId, title, body, base }`; approve may change the title and body.
+    decision; a throw rolls it back and leaves the approval open. Pipelines use it for `pipeline-local-implementer`;
+    runs for `lane-model` and `run-pr`; github-pr for `workspace-pr`. Only pre-upgrade approvals use
+    `pipeline-round-limit`. Approving a legacy `accept` resumes the run; any other decision stops it (section 8).
+  - The kanban module files `card-start` (section 12). The runs module files `lane-model` and `run-pr` (section 9).
+    A `run-pr` subject includes `{ runId, title, body, base, head }`; approve may change the title and body
+    and opens the run's PR through the opener the github-pr module sets (section 11e).
+    A `workspace-pr` subject includes `{ workspaceId, title, body, base }`; approve may change the title and body.
   - These routes take only the user's token, and no bridge route decides an approval, so an agent cannot approve
     its own request.
   - Home shows an approval with the view its kind's web module adds through `AttentionWebKey.addApprovalView`, or a
-    plain one (title, reason, approve, decline with a note). Reasons render as Markdown.
+    plain one (title, reason, approve, decline with a note). Reasons render as Markdown. PR review evidence
+    shows `Changes requested` or `Disagreement recorded` as a warning, distinct from `Failed`. The original
+    verdict, findings, check results and any attributed explanation stay visible separately from editable PR text.
 - The CLI reads the same route: `pi-spore inbox list` prints each item and each running workspace row with an id,
   its kind (`question`, `approval`, `dialog`, `failed`, `finished`, `running`, `notice`), age,
   `project / workspace`, and the chat link. `pi-spore inbox show <id>` prints one in full: a question's text and choices (a question with steps: each
@@ -2513,8 +2526,9 @@ Requirements R9.
   commit, branch and base, never a guess from missing history. Always file a fresh approval.
   - For a recovered decline without a recorded branch, target a full review on the registered workspace branch
     against the original base. The missing head stays unknown, so even a text-only refile needs that review.
-  - For ordinary resubmissions, even from another chat, `github-pr` checks changed commits with `reviewedPr`
-    (section 8) before filing and again before pushing. The ask's `refines` links the decision; approval checks
+  - For ordinary resubmissions `github-pr` checks the requesting chat's evidence before filing and again before
+    pushing. Initial workspace proposals with pipeline history also revalidate the filed evidence (section 8).
+    The ask's `refines` links the decision; approval checks
     the filed branch, base and commit again and pins the push. A mismatch or missing evidence refuses publication
     (409 `stale_proposal` or `pr_review_required`). Decline a stale request and submit a fresh one. Initial,
     run and manual publications do not use the refinement check.
@@ -2681,20 +2695,18 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
 - A group (`GraphGroup`) has the pipeline run id, workspace, lane id for a lane, a name (slice name, lane name, or
   pipeline id), the run state, the current stage and round, `live` (state `running`), `merging` while the run
   merges that lane (the lane's `mergeStep`, such as `gate test`, else `merging`; ADR 0150), and its steps in pipeline
-  order. A started agent stage gives one step per turn (`task`, `review`, or `fix`, with its round and agent). A
-  gate stage gives one `gates` step with the gate names per gate run (`PipelineRun.gateRuns`), with id
-  `<pipeline run id>:<stage index>:<round>`; its state comes from the gate run, and a gate round that waits for an
-  open fix turn is `waiting`. A stage not started gives one `waiting` step. A group of 2+ stages (ADR 0178) gives one
-  row per round: each member's review turns or gate step of the round, every step after the first with
-  `beside: true`, then the round's fix turns. After a fix of a live run, its gate members get `waiting` steps of the
-  next round until that round starts. A step whose agent retention deleted has no agent. A step can carry an
-  `outcome` (ADR 0188, `outcomeOf`): a done review is `approved` or `revise` (with `findings`, the count, when there
+  order. A started agent stage gives one step per turn with its round and agent. A gate stage gives one `gates`
+  step with the gate names per gate run (`PipelineRun.gateRuns`), with id `<pipeline run id>:<stage index>:<round>`.
+  Its state comes from the gate run. A stage not started gives one `waiting` step. A parallel group (ADR 0178)
+  gives one row of review and gate steps, every step after the first with `beside: true`. Legacy records can
+  also have fix and polish turns and multiple rounds. A step whose agent retention deleted has no agent.
+  A step can carry an `outcome` (ADR 0188, `outcomeOf`): a done review is `approved` or `revise` (with `findings`, the count, when there
   are any), another done turn `reported`, a done gate step `passed`; a running step of a run with `blocked` is
   `blocked` (with `note`, the message), else a running turn with an open question is `asking`.
 - An agent node (`GraphAgent`) has its id, workspace, kind, role, title, status, `workingFor`, model, routed model,
   `since` (from `AgentsKey.attention`, else its creation time), and `helpers`: one per `running` step of a
   `running` child run, with id `<child run id>:<step index>`, agent name, model, current tool, and start time. One
-  stage agent can back several steps (a task turn and its fix turns); its helpers show on its last node only.
+  stage agent can back several steps; its helpers show on its last node only.
 - `GET /api/agent-graph` answers `{ trees }`. Topic `agent-graph:trees` sends `{ type: "graph", trees }` on
   subscribe and again after a change, at most once per tick (`setImmediate`). Changes come from `AgentsKey.onChange`
   and `afterWorkerChange` (a workspace's first chat), `PipelinesKey.onChange`, `RunsKey.onChange`, and the
@@ -2733,13 +2745,13 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
     shows its error over the canvas until the next one works. Fit fits the graph; zoom, pan, and pinch are React
     Flow's.
   - Look (the approved mockup): roots `--accent` (coordinator) or `--accent-strong` (chat); a step pod takes its
-    look from the step's own `state`, never its agent's status, since a task step and its fix steps share one
-    worker: working `--run` and breathing, done idle gray, waiting an outline, failed `--fail` with an X. A root, or
+    look from the step's own `state`, never its agent's status: working `--run` and breathing, done idle gray,
+    waiting an outline, failed `--fail` with an X. A root, or
     a running step, whose chat waits for the user (`waitShows`, read through `AgentsWebKey.useUserWaits`) is
     `--warn` with a steady glow and reads "waiting for your answer". A step with an `outcome` shows it in place of
     its state text (`approved · sonnet 5.5`, `revise · 2 findings · sonnet 5.5`), and its ring takes a tone:
     `--ok` (approved, passed), `--warn` (revise, asking), `--fail` (blocked). A blocked step's hover adds the
-    blocked message. A fix step reads `fix r<round>`. In a live
+    blocked message. A legacy fix step reads `fix r<round>`. In a live
     group, the threads from the root to the running step take the root's color and carry SVG drops. A group with
     `merging` is live too: a `merging: <step>` line in `--run` under its name (its steps move down one line for it),
     and a live thread from the root to its first step; its steps keep their own looks. Reduced motion:
@@ -2755,7 +2767,7 @@ See [ADR 0176](decisions/0176-live-agent-graph.md). Requirements R3.3, R6, R7, R
   `dependsOn` with lower-wave barriers, excluding declined lanes. It removes transitive shortcuts before
   checking for a fork or join. Ownership alone never qualifies. Lanes without a current execution open their
   section in Agents. For a pipeline, only a multi-member `stageGroups` group qualifies. The graph uses the
-  same steps and rounds as the directory graph, including fixes, polish and gates alongside reviews. Only the
+  same steps and rounds as the directory graph, including gates alongside reviews. Only the
   latest gate round can target gate details; other rounds open the containing execution.
 
 ## 11h. Local Hermes history and providers
@@ -3133,7 +3145,11 @@ R11.
     directly without mandatory pre-work `TaskPlan`/`taskRuns` confirmation. Orchestrators and coordinators may adapt
     slice structure, lanes, and corrective work within the approved task scope. Pre-upgrade grants without
     `directStart` preserve their original plan-confirmation, amendment, and replacement-prefix rules (ADR 0254,
-    ADR 0264).
+    ADR 0264). A scheduled implementation counts once across explicitly linked corrections. Every pass must
+    match the same confirmed plan, work name, pipeline and brief. Keep the plan ID and grant fingerprint even
+    if review evidence becomes invalid. A missing or changed grant blocks correction of planned work.
+    Each pass keeps its own manifest and contributes
+    authors, tests and proofs to the cumulative review. An unlinked duplicate does not qualify.
   - `TaskPrReviewsKey.taskPrEvidence(workspaceId, expectedDigest?, acceptance?, issue?)` reports a verified base
     advance separately from usable evidence. It certifies either a clean passing
     cumulative review or a single-pass review where a `revise` verdict or completed nonzero nonmandatory local-only
@@ -3992,7 +4008,7 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
   requires `question` (600 characters at most). Replies use `POST /api/bridge/assigned-replies` with `{ requestId,
   answer, source }` (800 characters for the answer and 300 for the source). Same receipts and statuses as project
   questions. Inquiries and their replies require the sending chat's `X-Spore-Evidence`.
-- The extension does not register `start_pipeline` or `cut_run` for helpers. This restricts tool availability, not
+- The extension does not register `start_pipeline` or `stop_pipeline` for helpers. This restricts tool availability, not
   HTTP access: direct requests with the inherited bridge token authenticate as the parent chat.
 - Planner orientation, knowledge, memory and report routes under `/api/bridge/memory` are in section 14.
 - CLI for approvals: `pi-spore approvals list [--all]`, `pi-spore approvals approve <id>`, `pi-spore approvals
@@ -4001,15 +4017,8 @@ row and is tried again on the next sweep. Each kind of data deleted gets one log
 - `POST /api/bridge/pipelines/:id/recheck` `{ failureId }` requests a single recheck (section 8) and returns
   `{ run }`. Only the active asking chat in its workspace or the current coordinator of that running lane
   may call it. Read-only and planner callers are refused. The tool call ID is the receipt.
-- `POST /api/bridge/pipelines/:id/cut` `{ cuts }` (1 to 20 cuts, each 1 to 500 characters) sends leftover cuts of a
-  passed run to its worker through `PipelinesKey.cut` (section 8, "Cut run") and answers 201 `{ run }`. It refuses a
-  read-only chat (403 `read_only_chat`), a planner chat (403 `planner_workspace`), a run of another workspace (404
-  `run_not_found`), and a run another chat started (403 `not_your_run`). The orchestrator chat's tool `cut_run`
-  `{ run, cuts }` posts it with the tool call id as receipt, `executionMode: "sequential"`, and ends the turn with
-  `terminate: true`; the cut run's end arrives as a message.
-- `POST /api/bridge/lanes/cut` `{ laneId, cuts }` is the coordinator's `cut_lane`: the same cuts, sent to a passed
-  lane's worker (section 9, "cut_lane"). It refuses a read-only chat (403 `read_only_chat`) and a planner chat (403
-  `planner_workspace`), and answers `{ lane }`. The other `/api/bridge/lanes*`, `/api/bridge/coordinator/*`, and
+- `POST /api/bridge/pipelines/:id/stop` `{}` ends a pending changes request for the owning workspace chat.
+  Coordinators use `decline_lane` instead. The `/api/bridge/lanes*`, `/api/bridge/coordinator/*`, and
   `/api/bridge/stage-answers` routes refuse planner chats with 403 `planner_workspace` as well.
 - `POST /api/bridge/workspace/pr` `{ title, body }` files a `workspace-pr` approval through the requester github-pr
   sets (section 11e), refusing read-only (403 `read_only_chat`) and planner (403 `planner_workspace`) callers;

@@ -816,6 +816,7 @@ describe("spore-bridge", () => {
       "open_pr",
       "push_line",
       "start_pipeline",
+      "stop_pipeline",
       "cut_run",
       "recheck_gate",
       "answer_stage",

@@ -22,6 +22,7 @@ type StepState =
   | "blocked"
   | "waiting"
   | "waiting for the fix"
+  | "changes requested"
   | "failed"
   | "stopped"
   | "not started";
@@ -35,6 +36,7 @@ const STEP_ICONS: Record<StepState, ReactNode> = {
   waiting: <Hourglass aria-hidden="true" className="size-3.5 text-warn" />,
   // Muted, not warn: the user has nothing to do while the worker fixes.
   "waiting for the fix": <Hourglass aria-hidden="true" className="size-3.5 text-muted" />,
+  "changes requested": <TriangleAlert aria-hidden="true" className="size-3.5 text-warn" />,
   failed: <X aria-hidden="true" className="size-3.5 text-fail" />,
   stopped: <Square aria-hidden="true" className="size-3.5 text-muted" />,
   "not started": <Circle aria-hidden="true" className="size-3.5 text-muted" />,
@@ -70,6 +72,17 @@ function stepState(run: PipelineRun, index: number): StepState {
   const fix = runningFix(run);
   if (fix && index === stageOf(run, fix)) return run.paused ? "paused" : "running";
   if (fix && own === current) return "waiting for the fix";
+  if (
+    run.state === "changes_requested" &&
+    run.turns.some(
+      (turn) =>
+        turn.stageIndex === index &&
+        !turn.error &&
+        (turn.report?.verdict === "revise" ||
+          turn.report?.findings?.some((f) => f.severity === "blocking")),
+    )
+  )
+    return "changes requested";
   if (own < current) return "done";
   if (own > current) return "not started";
   // A member that reported while the rest of its group still works is done. A stage alone keeps today's state.
@@ -77,7 +90,19 @@ function stepState(run: PipelineRun, index: number): StepState {
     (turn) => turn.stageIndex === index && turn.kind === "review" && !turn.error,
   );
   const reported = live.length > 0 && live.every((turn) => turn.reportedAt !== undefined);
-  if ((groups[own]?.length ?? 0) > 1 && isActive(run) && reported) return "done";
+  if ((groups[own]?.length ?? 0) > 1 && reported) {
+    if (isActive(run)) return "done";
+    if (run.state === "failed" && run.gateRuns.some((gate) => gate.state === "failed")) {
+      const latest = live.at(-1)?.report;
+      if (latest?.verdict === "approve" && !latest.findings?.some((f) => f.severity === "blocking"))
+        return "done";
+    }
+  }
+  if (run.state === "changes_requested")
+    return reported ||
+      run.gateRuns.some((g) => g.stage === run.stages[index]?.name && g.state === "passed")
+      ? "done"
+      : "waiting";
   if (run.state === "failed" || run.recheck?.stage === run.stages[index]?.name) return "failed";
   if (run.state === "stopped") return "stopped";
   if (run.blocked) return "blocked";
@@ -261,7 +286,9 @@ const isRunning = (run: PipelineRun, turn: PipelineTurn) =>
 
 const kindLabel = (turn: PipelineTurn) =>
   turn.kind === "task"
-    ? "Task"
+    ? turn.round > 1
+      ? `Task, round ${turn.round}`
+      : "Task"
     : turn.kind === "review"
       ? `Review, round ${turn.round}`
       : `${turn.kind === "polish" ? "Polish" : "Fix"} for ${(turn.fixFor ?? [turn.stage]).join(", ")} round ${turn.round}`;
@@ -392,7 +419,17 @@ function TurnBody({
   );
 }
 
-function GatesBody({ run, stage, state }: { run: PipelineRun; stage: string; state: StepState }) {
+function GatesBody({
+  run,
+  stage,
+  state,
+  revision,
+}: {
+  run: PipelineRun;
+  stage: string;
+  state: StepState;
+  revision: number;
+}) {
   const rounds = run.gateRuns.filter((item) => item.stage === stage);
   const log = state === "failed" ? runMessage(run).log : undefined;
   return (
@@ -402,7 +439,7 @@ function GatesBody({ run, stage, state }: { run: PipelineRun; stage: string; sta
       {rounds.map(({ round, attempts }) =>
         attempts?.map((attempt) => (
           <div key={attempt.runId}>
-            Round {round}, gate {attempt.gate + 1}: {attempt.action} ·{" "}
+            Round {round + revision}, gate {attempt.gate + 1}: {attempt.action} ·{" "}
             {attempt.recheck
               ? "Deliberate recheck"
               : attempt.retry
@@ -428,6 +465,7 @@ export function Timeline({
   workspaceId,
   now,
   visible = true,
+  revision = 0,
   target,
   chatId,
 }: {
@@ -435,6 +473,7 @@ export function Timeline({
   workspaceId: string;
   now: number;
   visible?: boolean;
+  revision?: number;
   target?: WorkspaceTarget | undefined;
   chatId?: string | undefined;
 }) {
@@ -506,7 +545,11 @@ export function Timeline({
               {"turn" in entry ? (
                 <>
                   <span className="text-sm font-medium">{stageName ?? entry.turn.stage}</span>
-                  <TurnHead turn={entry.turn} running={isLive(entry)} now={now} />
+                  <TurnHead
+                    turn={{ ...entry.turn, round: entry.turn.round + revision }}
+                    running={isLive(entry)}
+                    now={now}
+                  />
                 </>
               ) : (
                 <>
@@ -530,7 +573,9 @@ export function Timeline({
                 />
               ) : (
                 gatesState &&
-                stageName && <GatesBody run={run} stage={stageName} state={gatesState} />
+                stageName && (
+                  <GatesBody run={run} stage={stageName} state={gatesState} revision={revision} />
+                )
               ))}
           </li>
         );

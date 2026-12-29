@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
@@ -621,7 +622,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     );
   });
 
-  it("records honestly attributed disagreement for an ordinary workspace PR without hiding revise or failed state", async () => {
+  it("records honestly attributed disagreement for an ordinary workspace PR without hiding requested changes", async () => {
     const revise = { summary: "Needs refactor", verdict: "revise", findings: [FINDING] };
     const ordinary = await start({
       env: scriptEnv({ worker: [DONE], reviewer: [revise], "adversarial-reviewer": [revise] }),
@@ -644,7 +645,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       201,
     );
     const ordDone = await untilEnded(ordinary, ordRun.id);
-    expect(ordDone.state).toBe("failed");
+    expect(ordDone.state).toBe("changes_requested");
 
     const ordCall = asAgent(ordinary, ws.agentId, ws.workspaceId);
     // Unexplained REVISE cannot file PR.
@@ -658,7 +659,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     );
     const disputedEvidence = (disputedPr.subject as WorkspacePrSubject).evidence;
     expect(disputedEvidence).toMatchObject({
-      state: "failed",
+      state: "changes_requested",
       decision: {
         authorAgentId: ws.agentId,
         authorRole: "orchestrator",
@@ -666,9 +667,121 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       },
       implementerResponses: [{ agentId: ordDone.workerAgentId, summary: "Done" }],
     });
-    // Original revise verdicts remain intact and pipeline state stays failed.
     expect(disputedEvidence?.reviews.every((r) => r.verdict === "revise")).toBe(true);
-    expect((await getRun(ordinary, ordRun.id)).state).toBe("failed");
+    expect((await getRun(ordinary, ordRun.id)).state).toBe("changes_requested");
+  });
+
+  it("revalidates only the selected task's contributors after a separate pass", async () => {
+    const approve = { summary: "Reviewed", verdict: "approve" };
+    const { server, origin, workspaceId, path, host } = await taskPrSetup({
+      name: "separate-tasks",
+      script: { worker: [DONE, DONE], reviewer: [approve, approve] },
+    });
+    writeFileSync(join(path, "a.txt"), "change\n");
+    git(path, "commit", "-qam", "change");
+    const call = asAgent(server, origin.agentId, workspaceId);
+    const launch = async (brief: string) => {
+      await json(
+        await call("POST", "artifacts", { scope: "workspace", path: brief, content: brief }),
+      );
+      const { run } = await json<{ run: PipelineRun }>(
+        await post(server, origin, { pipeline: "light", brief }, brief, "pipelines"),
+        201,
+      );
+      return untilEnded(server, run.id);
+    };
+    const first = await launch("first.md");
+    const reviews = host.use(TaskPrReviewsKey);
+    const evidence = await reviews.taskPrEvidence(workspaceId);
+    expect(evidence?.pipeline.id).toBe(first.id);
+    const second = await launch("second.md");
+    expect(second.state).toBe("passed");
+    expect(await reviews.taskPrEvidence(workspaceId, evidence?.digest)).toEqual(evidence);
+  }, 20000);
+
+  it("accepts an attributed legacy Task PR revise only with complete pinned evidence", async () => {
+    // Old runs recorded explicit successes only on retries, not on first-try passes.
+    const repeat = "repeatable_test = true\n";
+    const fx = await taskPrSetup({
+      name: "legacy-dispute",
+      script: { reviewer: [REVISE], "adversarial-reviewer": [REVISE] },
+      configToml:
+        config({ check: "fail-first" }) + repeat + config({ test: "fail-first" }) + repeat,
+    });
+    const { server, origin, workspaceId, path } = fx;
+    const call = asAgent(server, origin.agentId, workspaceId);
+    writeFileSync(join(path, "a.txt"), "direct edit\n");
+    git(path, "commit", "-qam", "direct edit");
+    await json(
+      await call("POST", "artifacts", { scope: "workspace", path: "brief.md", content: "Build" }),
+    );
+    const { run } = await json<{ run: PipelineRun }>(
+      await post(
+        server,
+        origin,
+        { pipeline: "default", brief: "brief.md", taskReview: { tests: [] } },
+        "review",
+        "pipelines",
+      ),
+      201,
+    );
+    const done = await untilEnded(server, run.id);
+    expect(done.state).toBe("changes_requested");
+    expect(
+      done.gateRuns[0]?.attempts?.filter((a) => a.retry && a.status === "succeeded"),
+    ).toHaveLength(2);
+    const explanation = "The caller already validates the input.";
+    const file = (key: string, reason?: string) =>
+      post(
+        server,
+        origin,
+        { title: "Review", body: "Summary", explanation: reason },
+        key,
+        "workspace/pr",
+      );
+    server.store.run("UPDATE pipelines_runs SET state = 'failed' WHERE id = ?", run.id);
+    await json(await file("modern-failure", explanation), 409);
+    const { content } = await json<{ content: string }>(
+      await call("GET", `artifacts/file?scope=workspace&path=pipelines/${run.id}/review-1.diff`),
+    );
+    const digest = createHash("sha256")
+      .update(
+        JSON.stringify({
+          from: git(path, "rev-parse", "main"),
+          to: done.headId,
+          omitted: [],
+        }),
+      )
+      .update(content)
+      .digest("hex");
+    server.store.run(
+      `UPDATE pipelines_runs SET root_id = NULL, head_id = NULL,
+      pr_review = json_set(pr_review, '$.digest', ?), gate_runs = json_remove(gate_runs, '$[0].attempts[3]') WHERE id = ?`,
+      digest,
+      run.id,
+    );
+    await json(await file("missing-result", explanation), 409);
+    server.store.run(
+      "UPDATE pipelines_runs SET gate_runs = ? WHERE id = ?",
+      JSON.stringify(done.gateRuns),
+      run.id,
+    );
+    await json(await file("unexplained"), 409);
+    await fx.holdPlanner();
+    try {
+      const { approval } = await json<{ approval: Approval }>(
+        await file("explained", explanation),
+        201,
+      );
+      expect(approval.taskPr?.state).toBe("pending");
+      expect((approval.subject as WorkspacePrSubject).evidence).toMatchObject({
+        state: "failed",
+        decision: { authorAgentId: origin.agentId, explanation },
+        reviews: [{ verdict: "revise" }, { verdict: "revise" }],
+      });
+    } finally {
+      await fx.releasePlanner();
+    }
   });
 
   it("lets Project Agent exercise delegated publication authority on a direct-start Task PR with documented disagreement", async () => {
@@ -701,7 +814,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       201,
     );
     const revDone = await untilEnded(fx.server, revRun.id);
-    expect(revDone.state).toBe("failed");
+    expect(revDone.state).toBe("changes_requested");
 
     await fx.holdPlanner();
     try {
@@ -745,7 +858,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     }
   }, 30000);
 
-  it("supports direct-start coordinated run with corrective lane, failed-lane merge, and separated declined lanes", async () => {
+  it("supports direct-start coordinated run with corrective lane, disputed merge, and separated declined lanes", async () => {
     const approve = { summary: "Looks good", verdict: "approve" };
     const fx = await taskPrSetup({
       name: "direct-run",
@@ -805,10 +918,10 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     writeFileSync(join(lane1Path, "a.txt"), "wave1 fix\n");
     git(lane1Path, "commit", "-qam", "wave1 fix");
     await until(
-      async () => fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.state === "failed",
+      async () =>
+        fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.state === "changes_requested",
     );
 
-    // Unexplained merge of a failed lane is rejected; with coordinator explanation it merges cleanly.
     await json(await coord("POST", "lanes/merge", { laneId: lane1.id }), 409);
     await json(
       await coord("POST", "lanes/merge", {
@@ -1060,11 +1173,16 @@ gates = ${JSON.stringify(gates)}
     }
   }, 30000);
 
-  it("preserves pre-upgrade Task PR grants without directStart on their original plan-confirmation terms", async () => {
+  it("certifies linked corrections once under the original pre-upgrade Task PR plan", async () => {
     const approve = { summary: "Looks good", verdict: "approve" };
+    const fix = { summary: "Fixed", tests: [{ name: "handles null" }] };
     const fx = await taskPrSetup({
       name: "legacy-grant",
-      script: { worker: [DONE], reviewer: [approve], "adversarial-reviewer": [approve] },
+      script: {
+        worker: [REGRESSION, fix, DONE],
+        reviewer: [REVISE, approve, approve],
+        "adversarial-reviewer": [approve, approve, approve],
+      },
       legacyGrant: true,
     });
     writeFileSync(join(fx.path, "a.txt"), "legacy work\n");
@@ -1089,8 +1207,16 @@ gates = ${JSON.stringify(gates)}
       409,
     );
 
-    // After confirming the pre-upgrade plan, the exact named work run certifies cleanly.
-    const planReceipt = await json<{ homeQuestionId: string }>(
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: "proofs/adds.md",
+        content: "Failed before, passed after",
+      }),
+    );
+    const work = { name: "Work", pipeline: "default", brief: "brief.md" };
+    const final = { ...work, name: "Final" };
+    const planReceipt = await json<{ homeQuestionId: string; requestId: string }>(
       await post(
         fx.server,
         fx.origin,
@@ -1104,7 +1230,10 @@ gates = ${JSON.stringify(gates)}
               { scope: "workspace", path: "plan.md" },
               { scope: "workspace", path: "brief.md" },
             ],
-            taskRuns: [{ name: "Work", kind: "work", pipeline: "default", brief: "brief.md" }],
+            taskRuns: [
+              { ...work, kind: "work" },
+              { ...final, kind: "review" },
+            ],
           },
         },
         "legacy-plan",
@@ -1119,17 +1248,37 @@ gates = ${JSON.stringify(gates)}
         { answers: [{ type: "confirm", yes: true }] },
       ),
     );
-    const { run } = await json<{ run: PipelineRun }>(
-      await post(
-        fx.server,
-        fx.origin,
-        { name: "Work", pipeline: "default", brief: "brief.md" },
-        "planned",
-        "pipelines",
-      ),
-      201,
+    const launch = (body: object, key: string) =>
+      post(fx.server, fx.origin, body, key, "pipelines");
+    const run = async (body: object, key: string) => {
+      const { run } = await json<{ run: PipelineRun }>(await launch(body, key), 201);
+      return untilEnded(fx.server, run.id);
+    };
+    const first = await run({ ...work, bugFix: true }, "planned");
+    expect(first.state).toBe("changes_requested");
+    const correction = { ...work, previousRunId: first.id, freshWorker: true };
+    await json(await launch({ ...correction, brief: "plan.md" }, "wrong-brief"), 409);
+    writeFileSync(join(fx.path, "a.txt"), "corrected work\n");
+    git(fx.path, "commit", "-qam", "correct work");
+    const last = await run(correction, "correct");
+    expect(last.state, last.message).toBe("passed");
+    const reviews = fx.host.use(TaskPrReviewsKey);
+    const evidence = await reviews.taskPrEvidence(fx.workspaceId);
+    const planId = planReceipt.requestId;
+    expect(evidence?.manifests).toMatchObject([
+      { runId: first.id, planId, tests: REGRESSION.tests },
+      { runId: last.id, planId, tests: [...REGRESSION.tests, ...fix.tests] },
+    ]);
+    expect(evidence?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);
+    expect(evidence?.sessions.map((s) => s.agentId)).toEqual(
+      expect.arrayContaining([first.workerAgentId, last.workerAgentId]),
     );
-    expect((await untilEnded(fx.server, run.id)).state).toBe("passed");
-    expect(await fx.host.use(TaskPrReviewsKey).taskPrEvidence(fx.workspaceId)).toBeDefined();
+    const review = { ...final, taskReview: { tests: [] } };
+    expect((await run(review, "reuse")).id).toBe(last.id);
+    expect(await reviews.taskPrEvidence(fx.workspaceId, evidence?.digest)).toEqual(evidence);
+
+    await run(work, "unlinked-duplicate");
+    expect(await reviews.taskPrEvidence(fx.workspaceId)).toBeUndefined();
+    await json(await launch(review, "duplicate-review"), 409);
   }, 30000);
 });

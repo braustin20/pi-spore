@@ -62,6 +62,18 @@ const summary = (files: ChangedFile[]) =>
   );
 
 describe("git changes", () => {
+  it("returns an empty comparison with resolved base tips on an unborn branch", async () => {
+    const base = git(repo, "rev-parse", "main").trim();
+    git(repo, "switch", "-q", "--orphan", "unborn");
+    expect(await changes.head(here())).toBeUndefined();
+    expect(await changes.comparison?.(here(), "main")).toEqual({
+      from: base,
+      to: base,
+      baseTips: [base],
+      files: [],
+    });
+  });
+
   it("lists uncommitted changes with counts: modified, renamed, deleted, new, and binary files", async () => {
     writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\nfour\n");
     git(repo, "mv", "old.txt", "new.txt");

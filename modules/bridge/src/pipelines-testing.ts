@@ -345,7 +345,9 @@ export const untilState = (server: TestServer, runId: string, state: PipelineRun
 
 /** Waits until the run passes or fails, and returns it, so a wrong end shows its state and message. */
 export async function untilEnded(server: TestServer, runId: string) {
-  await until(async () => ["passed", "failed"].includes((await getRun(server, runId)).state));
+  await until(async () =>
+    ["passed", "failed", "changes_requested"].includes((await getRun(server, runId)).state),
+  );
   return getRun(server, runId);
 }
 

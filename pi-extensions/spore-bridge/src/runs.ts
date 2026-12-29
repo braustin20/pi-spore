@@ -187,10 +187,10 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     name: "revise_lane",
     label: "Revise lane",
     description:
-      "Send a passed or failed lane back with a new brief (an artifact path). The lane's worker gets the brief as a " +
-      "fix turn, then one fresh reviewer and the gates check it. If the worker chat is gone, the lane's full pipeline " +
-      "runs again. With a model (provider/id), the lane moves to it: a fresh worker on that model runs the lane's full " +
-      "pipeline in the same workspace. The model gets the same checks as a lane's model: Pi must run it, and a model " +
+      "Send a passed, failed or changes-requested lane back with a new brief (an artifact path). Run the same pipeline " +
+      "in the same workspace with fresh reviewers and all declared gates. Reuse a compatible open worker. " +
+      "With a model (provider/id), the lane moves to a fresh worker on that model. " +
+      "The model gets the same checks as a lane's model: Pi must run it, and a model " +
       "above the worker default needs the user's approval.",
     promptSnippet: "Send a lane back with a new brief",
     executionMode: "sequential",
@@ -224,7 +224,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     name: "merge_lane",
     label: "Merge lane",
     description:
-      "Merge a passed lane into the run's line, or a failed lane when you supply a concise explanation for disputed revise findings and/or concrete evidence for completed nonmandatory local-only diagnostics. pi-spore commits the merge only if the run's mandatory gates pass on the merged tree. The result arrives later as a message.",
+      "Merge a passed lane into the run's line, or one with changes requested or failed diagnostics when you supply a concise explanation for disputed revise findings and/or concrete evidence for completed nonmandatory local-only diagnostics. pi-spore commits the merge only if the run's mandatory gates pass on the merged tree. The result arrives later as a message.",
     promptSnippet: "Merge a reviewed lane into the run line; the result arrives later as a message",
     promptGuidelines: [
       "Read the lane's diff artifact and review findings before calling merge_lane. After it, stop and wait for the result message.",
@@ -252,7 +252,7 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     name: "decline_lane",
     label: "Decline lane",
     description:
-      "Drop a waiting, passed, or failed lane that will not be merged: its work was replaced by another lane or is no " +
+      "Drop a waiting, passed, failed or changes-requested lane that will not be merged: its work was replaced by another lane or is no " +
       "longer needed. Nothing is merged or deleted: the lane's workspace and branch stay. The user reads the lane and " +
       "your reason on the run PR approval, so open_run_pr works afterwards.",
     promptSnippet: "Drop a lane that will not be merged, with the reason",
@@ -317,6 +317,9 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),
       body: Type.String({ maxLength: 65_536, description: "The PR body: what the run built" }),
+      reviewRunId: Type.Optional(
+        Type.String({ minLength: 1, description: "Exact pass covering the full integration" }),
+      ),
       ...ReviewAcceptanceFields,
     }),
     async execute(toolCallId, params, signal) {

@@ -1,8 +1,10 @@
 import { workspaceDestinationHref } from "@pi-spore/mod-workspaces/web";
 import {
   type Lane,
+  type PipelineHistory,
   type PipelineRun,
   type PipelineTurn,
+  pipelineElapsed,
   stageGroups,
   type Workspace,
 } from "@pi-spore/shared";
@@ -20,13 +22,14 @@ import {
   PanelsTopLeft,
   Workflow,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { statusTone } from "./run-agents.js";
 import { active, lanePipeline, type Pipelines } from "./run-data.js";
 import {
   type Context,
   coordinatorStatus,
   type Destinations,
+  groupFor,
   laneStatus,
   latestGates,
   pipelineStatus,
@@ -106,7 +109,12 @@ function turns(run: PipelineRun) {
   return [...new Map(run.turns.map((turn) => [turn.agentId, turn])).values()];
 }
 
-function stages(run: PipelineRun, links: Destinations, inspect: (id: string) => void): Step[] {
+function stages(
+  run: PipelineRun,
+  links: Destinations,
+  inspect: (id: string) => void,
+  revision = 0,
+): Step[] {
   const latest = latestGates(run);
   return stageGroups(run.stages).map((indices) => {
     const current = run.state !== "passed" && indices.includes(run.stageIndex);
@@ -128,7 +136,7 @@ function stages(run: PipelineRun, links: Destinations, inspect: (id: string) => 
           {members.map((turn) => (
             <div key={turn.id}>
               <span>
-                {turn.kind} · Round {turn.round} · {turnStatus(run, turn)}
+                {turn.kind} · Round {revision + turn.round} · {turnStatus(run, turn)}
               </span>
               <div className="line-clamp-3">
                 {turn.question?.question ?? turn.error ?? turn.report?.summary}
@@ -144,7 +152,7 @@ function stages(run: PipelineRun, links: Destinations, inspect: (id: string) => 
               key={gate.stage}
               href={links.pipeline(run, { gate: gate.stage, round: gate.round })}
             >
-              {gate.stage} · Round {gate.round} ·{" "}
+              {gate.stage} · Round {revision + gate.round} ·{" "}
               {gate.state === "running" && !active(run) ? "interrupted" : gate.state}
             </a>
           ))}
@@ -160,14 +168,83 @@ function stages(run: PipelineRun, links: Destinations, inspect: (id: string) => 
   });
 }
 
-function phase(lane: Lane, pipeline: PipelineRun | undefined, links: Destinations): Step {
+function ReviewHistory({ group, links }: { group: PipelineHistory; links: Destinations }) {
+  const [now, setNow] = useState(Date.now);
+  const live = active(group.current) || group.awaiting;
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [live]);
+  return (
+    <div className="mb-3 text-xs text-muted [overflow-wrap:anywhere]">
+      <div>
+        {pipelineElapsed(group, now)} elapsed · {group.revisions}{" "}
+        {group.revisions === 1 ? "revision" : "revisions"}
+      </div>
+      {!!group.revisions && (
+        <div className="mt-2 font-medium text-fg">
+          Correction {group.revisions} · {group.current.name ?? group.current.pipelineId}
+        </div>
+      )}
+      {group.awaiting && <div className="mt-1 text-warn">Awaiting owner decision</div>}
+      {!!group.outstanding.length && (
+        <div className="mt-3 font-medium text-fg">Outstanding findings</div>
+      )}
+      {group.outstanding.map(({ finding, turn, index, run }) => (
+        <a
+          key={`${turn.id}:${index}`}
+          className={detail}
+          href={links.pipeline(run, { turnId: turn.id, finding: index + 1 })}
+        >
+          <span className={finding.severity === "blocking" ? "text-fail" : "text-warn"}>
+            {finding.severity}
+          </span>
+          {finding.title}
+        </a>
+      ))}
+      {(group.revisions > 0 || group.current.turns.some((t) => t.report?.verdict)) && (
+        <details className="group mt-1">
+          <summary className={row}>
+            <History className="size-4" />
+            Review history {chevron}
+          </summary>
+          {group.passes.map((pass, index) => (
+            <div key={pass.id} className="border-l border-line pl-3">
+              <a className={detail} href={links.pipeline(pass)}>
+                Round {index + 1} · {pipelineStatus(pass)} <ArrowUpRight className="size-3" />
+              </a>
+              {pass.turns
+                .filter((turn) => turn.report?.verdict)
+                .map((turn) => (
+                  <a
+                    key={turn.id}
+                    className={detail}
+                    href={links.pipeline(pass, { turnId: turn.id })}
+                  >
+                    {turn.stage} · {turnStatus(pass, turn)} · {turn.report?.findings?.length ?? 0}{" "}
+                    findings
+                  </a>
+                ))}
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function phase(lane: Lane, links: Destinations, group?: PipelineHistory): Step {
+  const pipeline = group?.current;
   const status = laneStatus(lane);
   const stage = pipeline && active(pipeline) && pipeline.stages[pipeline.stageIndex];
   return {
     id: lane.id,
     name: lane.name,
     status,
-    current: ["approval", "running", "starting", "merging", "failed"].includes(lane.state),
+    current: ["approval", "running", "starting", "merging", "failed", "changes_requested"].includes(
+      lane.state,
+    ),
     body: (
       <>
         Wave {lane.wave} · {lane.pipeline}
@@ -178,6 +255,7 @@ function phase(lane: Lane, pipeline: PipelineRun | undefined, links: Destination
             {stage && ` · ${stage.name}`} <ArrowUpRight className="size-3" />
           </a>
         )}
+        {group && <ReviewHistory group={group} links={links} />}
         {lane.workspaceId && (
           <a className={detail} href={`#/workspaces/${encodeURIComponent(lane.workspaceId)}`}>
             View lane <ArrowUpRight className="size-3" />
@@ -220,21 +298,27 @@ export function Work({
   const href = (tab: string) =>
     workspaceDestinationHref({ workspaceId: workspace.id, chatId, tab });
   const run = context && "run" in context ? context.run : undefined;
-  const pipeline = context && !("run" in context) ? context : undefined;
-  const lanes = run?.lanes.toSorted((a, b) => a.wave - b.wave) ?? [];
+  const group = context && !("run" in context) ? groupFor(context, pipelines) : undefined;
+  const pipeline = group?.current;
+  const lanes = (run?.lanes.toSorted((a, b) => a.wave - b.wave) ?? []).map((lane) => {
+    const pass = lanePipeline(lane, pipelines);
+    return { lane, group: pass && groupFor(pass, pipelines) };
+  });
   const status = run
     ? coordinatorStatus(run)
     : pipeline
-      ? pipelineStatus(pipeline)
+      ? group?.revisions && pipelineStatus(pipeline) === "Running"
+        ? "Revising"
+        : pipelineStatus(pipeline)
       : lane
         ? laneStatus(lane)
         : `Workspace ${workspace.state}`;
   const steps = pipeline
-    ? stages(pipeline, links, inspect)
-    : lanes.map((item) => phase(item, lanePipeline(item, pipelines), links));
+    ? stages(pipeline, links, inspect, group?.revisions)
+    : lanes.map((item) => phase(item.lane, links, item.group));
   const current = pipeline && active(pipeline) && steps.find((step) => step.current);
   const count = run
-    ? lanes.filter((item) => item.state === "merged").length
+    ? lanes.filter((item) => item.lane.state === "merged").length
     : steps.filter((step) => step.status === "Complete").length;
   const team = (execution: PipelineRun, item: PipelineTurn, owner?: Lane) => (
     <button
@@ -270,14 +354,16 @@ export function Work({
   return (
     <div className="min-h-0 overflow-y-auto px-[22px] py-5 text-[13px] [scrollbar-width:thin] max-md:px-[18px] max-[22rem]:px-[14px]">
       <h2 className="m-0 line-clamp-3 text-[17px] font-semibold" title={workspace.name}>
-        {workspace.name}
+        {group?.title ?? workspace.name}
       </h2>
       <p className="my-2 text-muted">
         {run
           ? `Coordinator · ${run.line}`
           : lane
             ? `Lane · Wave ${lane.wave} · ${laneStatus(lane)}`
-            : (pipeline?.name ?? workspace.line)}
+            : group
+              ? workspace.name
+              : workspace.line}
       </p>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span className={cn("flex min-w-0 items-center gap-2 font-medium", color(status))}>
@@ -287,13 +373,18 @@ export function Work({
         </span>
         {context && (
           <span>
-            {pipeline?.endedAt !== undefined ? "Finished" : "Started"}{" "}
+            {pipeline?.endedAt !== undefined && !group?.awaiting ? "Finished" : "Started"}{" "}
             {new Date(
-              "run" in context ? context.run.createdAt : (context.endedAt ?? context.createdAt),
+              "run" in context
+                ? context.run.createdAt
+                : (!group?.awaiting && pipeline?.endedAt) ||
+                    group?.root.createdAt ||
+                    context.createdAt,
             ).toLocaleDateString()}
           </span>
         )}
       </div>
+      {group && <ReviewHistory group={group} links={links} />}
       {pipeline?.state === "waiting_user" && (
         <a className={detail} href="#/">
           Review on Home
@@ -369,8 +460,8 @@ export function Work({
           )}
           {pipeline && turns(pipeline).map((turn) => team(pipeline, turn))}
           {lanes.map((item) => {
-            const execution = lanePipeline(item, pipelines);
-            return execution && turns(execution).map((turn) => team(execution, turn, item));
+            const execution = item.group?.current;
+            return execution && turns(execution).map((turn) => team(execution, turn, item.lane));
           })}
         </div>
       )}

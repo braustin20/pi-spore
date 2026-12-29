@@ -373,7 +373,7 @@ it("delivers review findings to the orchestrator without waking the Project Agen
   await deliveredWith(server, adviser.agentId, "reported");
   userPipeline(server.paths.root, "p", withReview());
   const { run } = await json<{ run: PipelineRun }>(await startRun(server, origin.workspaceId), 201);
-  await untilState(server, run.id, "failed");
+  await untilState(server, run.id, "changes_requested");
   await deliveredWith(server, origin.agentId, "Missing null check (a.txt:2)");
   await until(() => servers[0]?.agents.manager().view(origin.agentId).status === "idle");
   const next = await delegate(server, origin, adviser);
@@ -1057,6 +1057,7 @@ it("reuses only the exact delegated cumulative review and compares updates to th
     plans: [{ decision: { plannerId: expect.any(String) } }],
   });
   expect(result?.sessions).toHaveLength(4);
+  expect((await launch(true))?.id).toBe(normal?.id);
   await launch(true, 409, "cache.md");
   advance();
   expect(await evidence()).toBeUndefined();
@@ -1104,6 +1105,7 @@ it("keeps an approved cumulative review's minor findings in the task proposal", 
   });
   edit(path, "cache");
   await launch(false);
+  edit(path, "cache expiry");
   await launch(true);
   const proposal = await propose();
   expect(await proposal.inspect()).toContain("Check cache expiry");
@@ -1114,6 +1116,7 @@ it("refuses cumulative approval with a blocking finding", { timeout: 20000 }, as
   const { server, origin, edit, path, launch, evidence } = fixture;
   edit(path, "cache");
   await launch(false);
+  edit(path, "cache expiry");
   const review = {
     name: "Final",
     pipeline: "default",
@@ -1124,7 +1127,7 @@ it("refuses cumulative approval with a blocking finding", { timeout: 20000 }, as
     await post(server, origin, review, "review", "pipelines"),
     201,
   );
-  expect((await untilEnded(server, run.id)).state).toBe("failed");
+  expect((await untilEnded(server, run.id)).state).toBe("changes_requested");
   expect(await evidence()).toBeUndefined();
 });
 
@@ -1273,10 +1276,41 @@ it("does not certify a substituted work brief under an approved run name", {
   expect((await propose()).state).toBe("manual");
 });
 
+it("keeps the plan binding after review invalidation when grant context changes", async () => {
+  const { server, host, origin, path, launch, edit, work, writeArtifact } =
+    await taskReviewFixture("light");
+  edit(path, "cache");
+  await writeArtifact("proofs/adds.md", "fails before, passes after");
+  const partial = await launch(false);
+  if (!partial) throw new Error("Expected a planned pass");
+  host.use(PipelinesKey).invalidateReview(origin.workspaceId);
+  const correct = (key: string) =>
+    post(
+      server,
+      origin,
+      { ...work, brief: "brief.md", previousRunId: partial.id },
+      key,
+      "pipelines",
+    );
+  server.store.run(
+    "UPDATE kanban_pr_grants SET binding = json_set(binding, '$.level', 'open-and-merge') WHERE workspace_id = ?",
+    origin.workspaceId,
+  );
+  await json(await correct("changed"), 409);
+  server.store.run(
+    "UPDATE kanban_pr_grants SET binding = json_set(binding, '$.directStart', json('true')) WHERE workspace_id = ?",
+    origin.workspaceId,
+  );
+  await json(await correct("direct"), 409);
+  server.store.run("DELETE FROM kanban_pr_grants WHERE workspace_id = ?", origin.workspaceId);
+  await json(await correct("absent"), 409);
+}, 20000);
+
 it("refuses a passed subset of review stages and invalidates a fresh review on proof drift", {
   timeout: 20000,
 }, async () => {
-  const { server, origin, path, launch, edit, evidence } = await taskReviewFixture("light");
+  const { server, origin, path, launch, edit, evidence, work, writeArtifact } =
+    await taskReviewFixture("light");
   const write = (content: string) =>
     asAgent(server, origin.agentId, origin.workspaceId)("POST", "artifacts", {
       scope: "workspace",
@@ -1285,8 +1319,20 @@ it("refuses a passed subset of review stages and invalidates a fresh review on p
     }).then((r) => json(r));
   edit(path, "cache");
   await write("fails before, passes after");
-  await launch(false);
+  const partial = await launch(false);
   expect(await evidence()).toBeUndefined();
+  if (!partial) throw new Error("Expected a planned work pass");
+  await writeArtifact("copy.md", partial.brief);
+  await json(
+    await post(
+      server,
+      origin,
+      { ...work, brief: "copy.md", previousRunId: partial.id },
+      "substitute",
+      "pipelines",
+    ),
+    409,
+  );
   await launch(true);
   const result = await evidence();
   expect(result?.proofs).toMatchObject([{ path: "proofs/adds.md" }]);
@@ -1304,7 +1350,7 @@ it("verifies a revised lane against its approved launch and includes both manife
   expect((await fixture.evidence())?.manifests.map((m) => m.pipelineId)).toEqual([
     "default",
     "default",
-    "revise",
+    "default",
   ]);
 });
 
@@ -1826,7 +1872,8 @@ it.each(["review", "page", "decision"])(
         if (!base && run?.state === "running" && run.turns.some((t) => t.kind === "review"))
           base = fx.advanceClean();
       };
-      await fx.launch(true);
+      await fx.writeArtifact("scope.md", "Review cache and integrated behavior");
+      await fx.launch(true, 201, "scope.md");
       expect(base).not.toBe("");
     } else {
       old = await fx.propose(body);

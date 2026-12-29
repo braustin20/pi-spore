@@ -11,6 +11,7 @@ export const LaneState = Type.Union([
   Type.Literal("running"),
   Type.Literal("passed"),
   Type.Literal("failed"),
+  Type.Literal("changes_requested"),
   Type.Literal("declined"),
   Type.Literal("merging"),
   Type.Literal("merged"),
@@ -220,6 +221,7 @@ export type AnswerLaneRequest = Static<typeof AnswerLaneRequest>;
 
 export const OpenRunPrRequest = Type.Object(
   {
+    reviewRunId: Type.Optional(Type.String({ minLength: 1 })),
     title: Type.String({ minLength: 1, maxLength: 256 }),
     body: Type.String({ maxLength: 65_536 }),
     ...ReviewAcceptance.properties,

@@ -923,6 +923,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (checkout?.current !== line) return null;
           return (await changes.head(workspace)) ?? null;
         }
+        pipelines.invalidateReview(workspace.id);
         const listed =
           paths.length > LISTED_FILES
             ? `${paths.slice(0, LISTED_FILES).join(", ")} and ${paths.length - LISTED_FILES} more`
@@ -945,11 +946,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         line: string,
         base: string,
         headId: string | null,
+        reviewRunId?: string,
       ) => {
         if (!headId || decline.line !== line || decline.base !== base) throw staleProposal();
         if (
           decline.headId !== headId &&
-          !(await pipelines.reviewedPr(decline, { line, base, headId }))
+          !(await pipelines.reviewedPr(decline, { line, base, headId }, reviewRunId))
         )
           throw new ApiError(
             409,
@@ -988,7 +990,35 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
                 request.base !== (await baseOf(workspace))
               )
                 throw staleProposal();
-              pinned = await requireReview(decline, line, request.base, headId);
+              pinned = await requireReview(
+                decline,
+                line,
+                request.base,
+                headId,
+                (approval.subject as WorkspacePrSubject).evidence?.runId,
+              );
+            }
+          }
+          if (approval) {
+            const filed = (approval.subject as WorkspacePrSubject).evidence;
+            if (filed || pipelines.runsOf(workspace.id).length) {
+              const headId = await cleanHead(workspace, line);
+              if (
+                !filed ||
+                headId !== filed.headId ||
+                request.base !== filed.base ||
+                request.base !== (await baseOf(workspace))
+              )
+                throw staleProposal();
+              const verified = await pipelines.reviewEvidence(
+                workspace.id,
+                { workspaceId, agentId: approval.agentId },
+                { line, base: request.base, headId },
+                undefined,
+                { require: true, reviewRunId: filed.runId },
+              );
+              if (!isDeepStrictEqual(verified, filed)) throw staleProposal();
+              pinned = headId;
             }
           }
           const existing = refuseOpenPr(workspace.id);
@@ -1138,7 +1168,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           );
         }
         const decline = reviewTarget(workspace.id);
-        if (decline && (!headId || decline.line !== line || decline.base !== base))
+        if (!headId || (decline && (decline.line !== line || decline.base !== base)))
           throw staleProposal();
         const changedAfterDecline = Boolean(decline && decline.headId !== headId);
         const evidence = headId
@@ -1150,10 +1180,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               {
                 ...(changedAfterDecline && decline && { afterDecline: decline }),
                 require: changedAfterDecline,
+                ...(request.reviewRunId && { reviewRunId: request.reviewRunId }),
               },
             )
           : undefined;
-        const propose = await preparePr(caller, acceptance);
+        const propose = await preparePr(caller, acceptance, evidence?.runId);
         if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);

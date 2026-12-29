@@ -82,10 +82,20 @@ export type PipelineView = Static<typeof PipelineView>;
 export const PipelineList = Type.Object({ pipelines: Type.Array(PipelineView) });
 export type PipelineList = Static<typeof PipelineList>;
 
+const ContributingRunIds = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
+);
+
+const Correction = {
+  previousRunId: Type.Optional(Type.String({ minLength: 1 })),
+  freshWorker: Type.Optional(Type.Boolean()),
+};
+
 const RunName = Type.Optional(Type.String({ minLength: 1, maxLength: 80 }));
 
 export const StartPipelineRequest = Type.Object(
   {
+    ...Correction,
     pipeline: Type.String(),
     brief: Type.String({ minLength: 1 }),
     name: RunName,
@@ -163,6 +173,8 @@ export const defaultPipelineForBrief = (brief: string) =>
 
 export const BridgeStartPipelineRequest = Type.Object(
   {
+    ...Correction,
+    contributingRunIds: ContributingRunIds,
     brief: Type.String({ minLength: 1 }),
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     name: RunName,
@@ -323,6 +335,7 @@ export type PipelineTurn = Static<typeof PipelineTurn>;
 export const PipelineRunState = Type.Union([
   Type.Literal("running"),
   Type.Literal("waiting_user"),
+  Type.Literal("changes_requested"),
   Type.Literal("passed"),
   Type.Literal("failed"),
   Type.Literal("stopped"),
@@ -367,6 +380,11 @@ export type GateRecheck = Static<typeof GateRecheck>;
 /** One execution of a pipeline on a workspace. `stages` and `hash` are those of the file when the run started. */
 export const PipelineRun = Type.Object({
   id: Type.String(),
+  rootId: Type.Optional(Type.String()),
+  stoppedAt: Type.Optional(Type.Integer()),
+  previousRunId: Type.Optional(Type.String()),
+  contributingRunIds: ContributingRunIds,
+  headId: Type.Optional(Type.String()),
   workspaceId: Type.String(),
   pipelineId: Type.String(),
   /** The slice's name, a label only. */
@@ -410,9 +428,14 @@ export type PipelineRun = Static<typeof PipelineRun>;
 /** Trusted server-assembled review evidence shown separately from editable PR text and untrusted lane notes. */
 export const PrReviewEvidence = Type.Object(
   {
+    contributingRunIds: ContributingRunIds,
     runId: Type.String({ minLength: 1 }),
     pipelineId: Type.String({ minLength: 1 }),
-    state: Type.Union([Type.Literal("passed"), Type.Literal("failed")]),
+    state: Type.Union([
+      Type.Literal("passed"),
+      Type.Literal("failed"),
+      Type.Literal("changes_requested"),
+    ]),
     headId: Type.String({ minLength: 1 }),
     base: Type.String({ minLength: 1 }),
     mergeBase: Type.Optional(Type.String({ minLength: 1 })),

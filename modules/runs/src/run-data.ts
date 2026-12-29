@@ -86,9 +86,13 @@ function reconcile(previous: Snapshot | undefined, incoming: PipelineRun[]): Sna
       ),
     });
   }
+  const order = new Map(incoming.map((run, index) => [run.id, index]));
   const current = [...result.values()]
     .filter((run) => !active(run) || incoming.some((item) => item.id === run.id))
-    .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    .sort(
+      (a, b) =>
+        (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || b.createdAt - a.createdAt,
+    );
   return { current, history: result };
 }
 

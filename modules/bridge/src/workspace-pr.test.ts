@@ -57,6 +57,7 @@ import {
   TIERS,
   untilEnded,
   userPipeline,
+  withReview,
   writeTiers,
 } from "./pipelines-testing.js";
 import { deliveredWith } from "./runs-testing.js";
@@ -285,6 +286,239 @@ async function refinement(script: Record<string, unknown[]>, test = "pass", home
 }
 
 describe("reviewing a declined PR", () => {
+  it("corrects a task across an unrelated pass without adopting its tests or allowing forks", async () => {
+    const { run, call, edit } = await refinement({
+      worker: [DONE, { summary: "Other", tests: [{ name: "other" }] }, DONE],
+      reviewer: [REVISE, approve, approve],
+    });
+    edit("change");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await run(work);
+    const correction = { ...work, previousRunId: first.id };
+    const fixed = await run(correction);
+    expect(fixed).toMatchObject({ state: "passed", rootId: first.id, tests: DONE.tests });
+    await json(await call("POST", "pipelines", correction), 409);
+    await json(
+      await call("POST", "workspace/pr", { title: "Old", body: "Text", reviewRunId: first.id }),
+      409,
+    );
+  }, 20000);
+
+  it("pins a selected review through preparation and approval across unrelated runs", async () => {
+    const { run, call, edit, server } = await refinement({
+      worker: [DONE, DONE, DONE],
+      reviewer: [approve, approve, approve],
+    });
+    edit("change");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await run(work);
+    expect((await run({ ...review, previousRunId: first.id })).id).toBe(first.id);
+    expect((await run({ ...review, contributingRunIds: [first.id] })).id).toBe(first.id);
+    const { approval } = await json<{ approval: Approval }>(
+      await call("POST", "workspace/pr", {
+        title: "Selected",
+        body: "Text",
+        reviewRunId: first.id,
+      }),
+      201,
+    );
+    expect((approval.subject as WorkspacePrSubject).evidence?.runId).toBe(first.id);
+    await run(work);
+    await json(await decide(server, approval.id, "approve", {}));
+    expect(prCreates()).toHaveLength(1);
+  }, 20000);
+
+  it("keeps same-name regression proofs distinct and never borrows one for another bug", async () => {
+    const other = { name: "adds", regression: true, proof: "other.md" };
+    const { run, call, edit } = await refinement({
+      worker: [REGRESSION, { summary: "Other", tests: [other] }],
+      reviewer: Array(4).fill(approve),
+    });
+    edit("fix");
+    for (const path of ["proofs/adds.md", other.proof])
+      await json(
+        await call("POST", "artifacts", { scope: "workspace", path, content: "Fail then pass" }),
+      );
+    const work = { brief, pipeline: "light", bugFix: true };
+    const first = await run(work);
+    const second = await run(work);
+    const missing = await run({ ...review, bugFix: true });
+    expect(missing.state).toBe("failed");
+    const both = await run({ ...review, bugFix: true, contributingRunIds: [first.id, second.id] });
+    expect(both).toMatchObject({ state: "passed", tests: [...REGRESSION.tests, other] });
+    expect(
+      (await run({ ...review, bugFix: true, contributingRunIds: [second.id, first.id] })).id,
+    ).toBe(both.id);
+    await json(await ask(call), 201);
+  }, 20000);
+
+  it("links a fresh review of changed scope between implementation and correction", async () => {
+    const { run, call, edit } = await refinement({
+      worker: [DONE, DONE],
+      reviewer: [approve, REVISE, approve],
+    });
+    edit("initial");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: brief,
+        content: "Changed scope",
+      }),
+    );
+    const fresh = await run({ ...review, previousRunId: first.id });
+    expect(fresh).toMatchObject({
+      rootId: first.id,
+      previousRunId: first.id,
+      state: "changes_requested",
+    });
+    expect(fresh.workerAgentId).toBeUndefined();
+    edit("correction");
+    const fixed = await run({ ...work, previousRunId: fresh.id });
+    expect(fixed).toMatchObject({ rootId: first.id, previousRunId: fresh.id, state: "passed" });
+    await json(await ask(call), 201);
+  }, 20000);
+
+  it("reuses a complete implementation review when preparing the same PR", async () => {
+    const { workspace, edit, run, call } = await refinement({
+      worker: [DONE],
+      reviewer: [approve, approve],
+    });
+    edit("refined");
+    const checked = await run({ brief, pipeline: "light" });
+    expect(checked.state).toBe("passed");
+    const prepared = await run(review);
+    expect(prepared.id).toBe(checked.id);
+    expect(pipelines.runsOf(workspace.id)).toHaveLength(1);
+    const dirty = join(workspace.path, "dirty");
+    writeFileSync(dirty, "edit");
+    await json(await ask(call), 409);
+    rmSync(dirty);
+    await json(await ask(call), 409);
+    expect((await run(review)).id).not.toBe(checked.id);
+    await json(await ask(call), 201);
+  });
+
+  it("reuses PR evidence when check and test run in a separate group after review", async () => {
+    const { server, run, edit, call } = await refinement({ worker: [DONE], reviewer: [approve] });
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview()}\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\n`,
+    );
+    edit("refined");
+    const checked = await run({ brief, pipeline: "p" });
+    expect(checked.state, checked.message).toBe("passed");
+    expect((await run({ ...review, pipeline: "p" })).id).toBe(checked.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    expect((approval.subject as WorkspacePrSubject).evidence).toMatchObject({
+      runId: checked.id,
+      reviews: [{ stage: "review", verdict: "approve" }],
+      gates: [
+        { stage: "gates", action: "check", status: "succeeded" },
+        { stage: "gates", action: "test", status: "succeeded" },
+      ],
+    });
+  });
+
+  it("keeps adversarial review when a fresh worker corrects a review-only pass", async () => {
+    const { workspace, call, run, edit, covered } = await refinement({
+      worker: [DONE],
+      reviewer: [approve, approve],
+      "adversarial-reviewer": [REVISE, approve],
+    });
+    edit("scope");
+    const first = await run({ ...review, pipeline: "default" });
+    expect(first.state).toBe("changes_requested");
+    expect(first.workerAgentId).toBeUndefined();
+    const correction = { brief, previousRunId: first.id, freshWorker: true };
+    const refused = await call("POST", "pipelines", { ...correction, pipeline: "light" });
+    expect(refused.status).toBe(409);
+    expect(pipelines.runsOf(workspace.id)).toHaveLength(1);
+    expect(await covered()).toBe(false);
+
+    edit("correction");
+    const next = await run({ ...correction, pipeline: "default" });
+    expect(next.state, next.message).toBe("passed");
+    expect(kinds(next)).toEqual(["task1", "review1", "review1"]);
+    expect(await covered()).toBe(true);
+  });
+
+  it("keeps four requested corrections through restart and reuses the fifth full review", {
+    timeout: 25_000,
+  }, async () => {
+    const home = join(scratch, "history");
+    const script = {
+      worker: Array(5).fill(DONE),
+      reviewer: [REVISE, REVISE, REVISE, REVISE, approve],
+    };
+    const { workspace, call, run, edit, server } = await refinement(script, "pass", home);
+    const passes: PipelineRun[] = [];
+    for (let round = 1; round <= 5; round++) {
+      edit(`edit-${round}`);
+      const pass = await run({
+        brief,
+        pipeline: "light",
+        name: `Change ${round}`,
+        previousRunId: passes.at(-1)?.id,
+        freshWorker: round === 4,
+      });
+      expect(pass.state, pass.message).toBe(round === 5 ? "passed" : "changes_requested");
+      passes.push(pass);
+    }
+    const first = passes[0] as PipelineRun;
+    const last = passes[4] as PipelineRun;
+    expect(passes[1]?.workerAgentId).toBe(first.workerAgentId);
+    expect(last.workerAgentId).not.toBe(first.workerAgentId);
+    expect(new Set(passes.map((pass) => pass.turns[1]?.agentId)).size).toBe(5);
+    await json(
+      await call("POST", "pipelines", { brief, pipeline: "light", previousRunId: first.id }),
+      409,
+    );
+    expect((await run(review)).id).toBe(last.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    await json(await decide(server, approval.id, "decline", {}));
+    const again = await json<{ approval: Approval }>(await ask(call, "Reworded"), 201);
+    expect((again.approval.subject as WorkspacePrSubject).evidence?.runId).toBe(last.id);
+    await stop();
+    await start({ home, script, firstId: 1000 });
+    expect(pipelines.runsOf(workspace.id).reverse()).toEqual(passes);
+    expect(last).toMatchObject({ rootId: first.id, previousRunId: passes[3]?.id });
+  });
+
+  it("rejects incomplete gate coverage and a moved base even when the merge base stays put", async () => {
+    const { server, workspace, call, run, edit } = await refinement({
+      reviewer: [approve, approve],
+    });
+    edit("scope");
+    const first = await run(review);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: brief,
+        content: "Review changed scope",
+      }),
+    );
+    const next = await run(review);
+    expect(next.id).not.toBe(first.id);
+    const { approval } = await json<{ approval: Approval }>(await ask(call), 201);
+    const path = workspace.path;
+    const base = git(path, "rev-parse", "main");
+    const moved = git(path, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "advance");
+    git(path, "update-ref", "refs/heads/main", moved);
+    await json(await decide(server, approval.id, "approve", {}), 409);
+    git(path, "update-ref", "refs/heads/main", base);
+    server.store.run(
+      "UPDATE pipelines_runs SET gate_runs = json_remove(gate_runs, '$[0].attempts[0]') WHERE id = ?",
+      next.id,
+    );
+    await json(await decide(server, approval.id, "approve", {}), 409);
+    expect(prCreates()).toEqual([]);
+  });
+
   it("blocks stale reviews at filing and changed proposals at approval", {
     timeout: 15_000,
   }, async () => {
@@ -525,6 +759,7 @@ describe("reviewing a declined PR", () => {
     const checked = await run(review);
     expect(kinds(checked)).toEqual(["review1"]);
     expect(checked.gateRuns[0]?.attempts).toMatchObject([
+      { action: "check", status: "succeeded" },
       { action: "test", status: "failed" },
       { action: "test", status: "succeeded", retry: true },
     ]);
@@ -538,7 +773,7 @@ describe("reviewing a declined PR", () => {
     );
     edit("refined");
     const revised = await run(review);
-    expect(revised.state).toBe("failed");
+    expect(revised.state).toBe("changes_requested");
     expect(kinds(revised)).toEqual(["review1"]);
     await deliveredWith(server, decline.agentId, FINDING.title);
     const failed = await run(review);
@@ -588,7 +823,7 @@ describe("reviewing a declined PR", () => {
     expect((await run(review)).state).toBe("passed");
     expect(await covered()).toBe(true);
     const revised = await run({ brief });
-    expect(revised.state).toBe("failed");
+    expect(revised.state).toBe("changes_requested");
     expect(kinds(revised)).toEqual(["task1", "review1", "review1"]);
     expect(await covered()).toBe(false);
   });

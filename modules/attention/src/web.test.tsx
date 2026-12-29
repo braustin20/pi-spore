@@ -2,12 +2,19 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { type WorkspaceStatus, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
-import { type Inbox, type Question, type RunningItem, TASK_PR_PRIVACY } from "@pi-spore/shared";
+import {
+  type Inbox,
+  type PrReviewEvidence,
+  type Question,
+  type RunningItem,
+  TASK_PR_PRIVACY,
+} from "@pi-spore/shared";
 import { Toaster, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setArtifactLink } from "./question-card.js";
+import { ReviewEvidence } from "./review-evidence.js";
 import { ago, attentionWeb } from "./web.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -552,6 +559,51 @@ it("requires an explicit approval and keeps a failed decision available for retr
   expect(send).toHaveBeenCalledExactlyOnceWith("POST", "attention/approvals/gate/approve", {});
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Offline");
   expect(choice("Approve").disabled).toBe(false);
+});
+
+it("distinguishes requested changes and recorded disagreement from failed PR checks", async () => {
+  const evidence: PrReviewEvidence = {
+    runId: "run",
+    pipelineId: "light",
+    headId: "abc123",
+    base: "main",
+    state: "changes_requested",
+    reviews: [
+      {
+        stage: "review",
+        role: "reviewer",
+        agentId: "reviewer",
+        verdict: "revise",
+        summary: "Add a guard",
+        findings: [],
+      },
+    ],
+    gates: [{ stage: "gates", action: "check", status: "succeeded" }],
+  };
+  container = document.body.appendChild(document.createElement("div"));
+  const panel = container;
+  root = createRoot(panel);
+  const show = async (data: PrReviewEvidence, status: string) => {
+    await act(async () => root?.render(<ReviewEvidence evidence={data} />));
+    expect.soft(panel.textContent).not.toContain("Failed");
+    const warnings = [...panel.querySelectorAll(".text-warn")].map((el) => el.textContent);
+    expect.soft(warnings).toContain(status);
+  };
+  await show(evidence, "Changes requested");
+  await show(
+    {
+      ...evidence,
+      decision: {
+        authorAgentId: "owner",
+        authorRole: "orchestrator",
+        explanation: "The caller already checks the input.",
+        at: 2,
+      },
+    },
+    "Disagreement recorded",
+  );
+  expect(container.textContent).toContain("Revise");
+  expect(container.textContent).toContain("The caller already checks the input.");
 });
 
 it("waits for takeover of the displayed task proposal before enabling manual approval", async () => {

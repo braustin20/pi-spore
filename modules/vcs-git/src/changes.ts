@@ -275,7 +275,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
     cwd: string,
     scope: ChangeScope,
     uniqueFork = false,
-  ): Promise<{ old: string | undefined; new?: string }> => {
+  ): Promise<{ old: string | undefined; new?: string; baseTips?: string[] }> => {
     switch (scope.kind) {
       case "uncommitted":
       case "staged":
@@ -286,11 +286,12 @@ export function createGitChanges(exec: Exec): ChangeOps & {
           uniqueFork && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(scope.base)
             ? ([await baseCommit(cwd, scope.base)] as const)
             : await baseCommits(cwd, scope.base);
+        const baseTips = [base, ...otherBases];
         const tip = await head(cwd);
-        if (!tip) return { old: base, new: base };
+        if (!tip) return { old: base, new: base, baseTips };
         // Given more than two commits, git returns the merge base of the first and a hypothetical merge of
         // the rest, so a newer upstream base beats the stale local one.
-        const args = ["merge-base", ...(uniqueFork ? ["--all"] : []), tip, base, ...otherBases];
+        const args = ["merge-base", ...(uniqueFork ? ["--all"] : []), tip, ...baseTips];
         const fork = (await run(cwd, args, [0, 1])).trim();
         if (fork.includes("\n")) throw new Error("Ambiguous PR comparison: multiple merge bases");
         if (!fork) {
@@ -300,7 +301,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
             `The branch shares no history with "${scope.base}"`,
           );
         }
-        return { old: fork, new: tip };
+        return { old: fork, new: tip, baseTips };
       }
       case "record": {
         const commit = await recordCommit(cwd, scope.id);
@@ -419,7 +420,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
     },
 
     async comparison({ path }, base) {
-      const { old: from, new: to } = await scopeRevs(path, { kind: "line", base }, true);
+      const { old: from, new: to, baseTips } = await scopeRevs(path, { kind: "line", base }, true);
       if (!from || !to) throw new Error("Missing PR comparison revision");
       const args = ["diff", from, to, ...DIFF_FLAGS, "--ignore-submodules=none", "-z"];
       const [raw, numbers] = await Promise.all([
@@ -428,7 +429,7 @@ export function createGitChanges(exec: Exec): ChangeOps & {
       ]);
       return parse(
         ChangeComparison,
-        { from, to, files: comparisonFiles(raw, numbers) },
+        { from, to, baseTips, files: comparisonFiles(raw, numbers) },
         "git diff",
       );
     },

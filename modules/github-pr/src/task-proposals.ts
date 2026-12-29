@@ -142,19 +142,12 @@ function inspectionMetadata(
       stage,
       state,
       round,
-      attempts:
-        attempts?.map(({ action, status, runId, exitCode }) => ({
-          action,
-          status,
-          runId,
-          exitCode,
-        })) ??
-        (state === "passed"
-          ? (pipeline.stages.find((s) => s.name === stage)?.gates ?? []).map((action) => ({
-              action,
-              status: "succeeded",
-            }))
-          : undefined),
+      attempts: attempts?.map(({ action, status, runId, exitCode }) => ({
+        action,
+        status,
+        runId,
+        exitCode,
+      })),
     })),
   };
   return JSON.stringify(packet, null, 2);
@@ -680,7 +673,11 @@ export function registerTaskProposals(
     },
   });
 
-  const prepare = async (caller: BridgeCaller, acceptance?: ReviewAcceptance) => {
+  const prepare = async (
+    caller: BridgeCaller,
+    acceptance?: ReviewAcceptance,
+    reviewRunId?: string,
+  ) => {
     const { workspaceId, agentId } = caller;
     const binding = grants.status(workspaceId);
     if (recovery.filing(workspaceId) ? !binding : recovery.recovering(workspaceId))
@@ -700,6 +697,7 @@ export function registerTaskProposals(
             (value) => {
               issue = value;
             },
+            reviewRunId,
           )
         : undefined;
     const advance = issue?.advance;

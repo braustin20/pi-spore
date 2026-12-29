@@ -1295,7 +1295,7 @@ describe("a reviewer default on a full plan", () => {
 });
 
 describe("an adversarial stage", () => {
-  it("ends failed in one pass on REVISE, with no automatic worker fix", async () => {
+  it("requests changes in one pass on REVISE, with no automatic worker fix", async () => {
     const server = await start({
       env: scriptEnv({
         worker: [DONE],
@@ -1307,7 +1307,7 @@ describe("an adversarial stage", () => {
       server,
       "adversarial",
       withAdversarial("rounds = 1", "fix_passes = 1"),
-      "failed",
+      "changes_requested",
     );
 
     expect(kinds(run)).toEqual(["task1", "review1"]);
