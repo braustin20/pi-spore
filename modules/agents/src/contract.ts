@@ -185,7 +185,7 @@ export interface PeerDeliveryHooks {
 export interface Workbench {
   (message: string): Promise<string | undefined>;
   /** Native review holds one report until the session finishes normally. */
-  review?: { turn: string; requireCurrent(): void; commit(): Promise<void> };
+  review?: { turn: string; requireCurrent(): void; prepare(): Promise<() => void> };
 }
 
 export type OpenWorkbench = (

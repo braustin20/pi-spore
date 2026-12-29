@@ -6,6 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { reviewLibraries } from "./review-libraries.js";
 
 export interface ReviewCommand {
   command: string;
@@ -21,7 +22,12 @@ const flags = [
 ];
 
 // No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
-async function sandbox(root: string, socket: string, cwd: string): Promise<ReviewCommand> {
+async function sandbox(
+  root: string,
+  socket: string,
+  cwd: string,
+  signal: AbortSignal,
+): Promise<ReviewCommand> {
   const dir = join(root, "antigravity-review");
   const home = join(dir, "home");
   const binary = join(dir, "agy");
@@ -57,15 +63,12 @@ async function sandbox(root: string, socket: string, cwd: string): Promise<Revie
       "/dev",
       "--tmpfs",
       "/tmp",
+      ...(await reviewLibraries(binary, signal)),
       ...[
-        "/lib",
-        "/lib64",
-        "/usr/lib",
-        "/etc/ssl/certs",
+        "/etc/ssl/certs/ca-certificates.crt",
         "/etc/resolv.conf",
         "/etc/hosts",
         "/etc/nsswitch.conf",
-        "/etc/ld.so.cache",
       ].flatMap((path) => ["--ro-bind-try", path, path]),
       "--ro-bind",
       binary,
@@ -147,7 +150,7 @@ export async function reviewProcess(
   };
   try {
     signal.throwIfAborted();
-    const launch = command ?? (await sandbox(root, path, cwd));
+    const launch = command ?? (await sandbox(root, path, cwd, signal));
     signal.throwIfAborted();
     await mkdir(cwd);
     signal.throwIfAborted();

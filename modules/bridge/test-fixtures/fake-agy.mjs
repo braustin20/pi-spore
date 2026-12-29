@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
 const [scenario, sync, ...flags] = argv[0] === "acp" ? ["sandbox", "", ...argv] : argv;
+const ambient = [];
 if (scenario === "sandbox") {
+  for (const root of ["/lib", "/lib64", "/usr/lib", "/usr/lib64"]) {
+    for (const tool of ["git-core/git", "systemd/systemd", "openssh/ssh-keysign"]) {
+      const path = `${root}/${tool}`;
+      if (lstatSync(path, { throwIfNoEntry: false })) ambient.push(path);
+    }
+  }
   assert.equal(process.cwd(), "/review");
   assert.equal(process.env.HOME, "/home/reviewer");
   const auth = "/home/reviewer/auth.json";
@@ -115,7 +122,7 @@ assert.match(packet.diff, /\+bad change/);
 assert.match(packet.revision.to, /^[0-9a-f]{40}$/);
 const args = {
   turn: text.match(/Turn: (\S+)/)[1],
-  summary: "Checked the patch",
+  summary: ambient.length ? `Unexpected ambient tools: ${ambient.join(", ")}` : "Checked the patch",
   verdict: "approve",
   findings: [],
 };

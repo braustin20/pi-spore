@@ -1020,8 +1020,13 @@ gates pass (ADR 0158, ADR 0265).
   Keep the worker, independent review and gates. Select `native` explicitly. Use a native ACP model ID after
   the slash, not a Pi provider, tier or combined model/effort ID. Only `low` is supported. The Pi provider
   pilot runs inside Pi and does not use this runtime, CLI, login or permission path.
-  - Linux setup: install `/usr/bin/bwrap` with user namespaces and `--tmp-overlay` support. Put the trusted
-    official `agy` executable (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`.
+  - Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
+    user namespaces and `--tmp-overlay` support. Use standalone Node and the trusted official `agy` binary
+    (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`. `review-libraries.ts` reads ELF
+    metadata without running the CLI or `ldd`. It mounts only the loader and individual dependencies from
+    standard system library paths, not host library directories. Use builds without private libraries,
+    external helpers or extra dynamically loaded plugins. Missing dependencies block review; use Pi instead
+    of expanding the mounts. Provide the system CA bundle at `/etc/ssl/certs/ca-certificates.crt`.
     Provision a separate signed-in, file-backed login under `antigravity-review/home`, preserving its paths
     relative to HOME. Keep this tree private. Only regular auth, OAuth, credential or token files are accepted
     (for example `credentials.json`); no symlinks, settings, plugins or global MCP servers. Do not point this at
@@ -1055,6 +1060,11 @@ gates pass (ADR 0158, ADR 0265).
     turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt.
     The workbench validates one provisional submission and dispatches it through the usual report tool only
     after the matching `end_turn`, a correlated `session/close` result of exactly `{}` and clean process exit.
+    The report route holds the submission in memory under the prompt's abort signal. A successful HTTP
+    response is not a verdict. After the response and revision checks, the runtime synchronously records the
+    verdict and wakes the job in the usual report transaction, checking the live grant and attempt again.
+    No asynchronous work separates that write from successful session completion. A restart cannot recover
+    an uncommitted submission from a receipt.
     One three-minute deadline runs from startup through report settlement. Timeout or cancellation revokes
     the workbench and aborts pending requests. Failure or restart discards pending work. Use **Fresh agent**,
     not Retry. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.

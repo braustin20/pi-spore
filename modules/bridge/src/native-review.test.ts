@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PipelineRun } from "@pi-spore/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   config,
   DONE,
@@ -149,6 +149,41 @@ it("holds a native MCP receipt until correlated completion on the pinned Git hea
   });
 });
 
+it("keeps the native verdict inert when cancelled during the report response", async () => {
+  const received = Promise.withResolvers<Response>();
+  const resume = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<void>();
+  const request = globalThis.fetch;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await request(input, init);
+    if (String(input).endsWith("/api/bridge/reports")) {
+      const buffered = new Response(await response.text(), { status: response.status });
+      received.resolve(buffered);
+      await resume.promise;
+      delivered.resolve();
+      return buffered;
+    }
+    return response;
+  });
+  try {
+    const { server, state, release } = await review("response");
+    release();
+    expect((await received.promise).ok).toBe(true);
+    const held = await state();
+    const cancellation = await server.request("POST", `/api/pipelines/runs/${held.id}/cancel`);
+    resume.resolve();
+    await delivered.promise;
+    expect(held.turns[1]?.report).toBeUndefined();
+    expect(cancellation.status).toBe(200);
+    const cancelled = await state();
+    expect(cancelled.state).toBe("stopped");
+    expect(cancelled.turns[1]?.report).toBeUndefined();
+  } finally {
+    resume.resolve();
+    fetchSpy.mockRestore();
+  }
+});
+
 it("carries all applicable committed instructions and declared reading for a nested change", async () => {
   const { sync, state } = await review("context");
   expect((await state()).blocked).toBeUndefined();
@@ -183,7 +218,12 @@ it("rejects an ambiguous native close result even after a valid report and end t
   expect(run.blocked).toContain("session/close");
 });
 
-it.runIf(process.platform === "linux" && existsSync("/usr/bin/bwrap"))(
+it.runIf(
+  process.platform === "linux" &&
+    ["x64", "arm64"].includes(process.arch) &&
+    existsSync("/usr/bin/bwrap") &&
+    existsSync("/usr/bin/readelf"),
+)(
   "runs the authenticated relay in the production read-only namespace and disposable login overlay",
   async (context) => {
     const probe = spawnSync("/usr/bin/bwrap", [

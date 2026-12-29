@@ -21,10 +21,11 @@ it.each(["startup", "commit"])(
   async (phase) => {
     vi.useFakeTimers();
     const start = Promise.withResolvers<void>();
-    const commit = Promise.withResolvers<void>();
+    const prepared = Promise.withResolvers<() => void>();
+    const commit = vi.fn();
     const dispose = vi.fn(async () => {});
     const events: SessionEvent[] = [];
-    const review = { turn, requireCurrent: vi.fn(), commit: vi.fn(() => commit.promise) };
+    const review = { turn, requireCurrent: vi.fn(), prepare: vi.fn(() => prepared.promise) };
     const wire = Object.assign(async () => json({ id: 1, result: {} }), { review });
     vi.spyOn(transport, "reviewProcess").mockImplementation(async (_root, _command, callbacks) => {
       await start.promise;
@@ -93,7 +94,7 @@ it.each(["startup", "commit"])(
       await ready;
       await session.prompt({ text: `Turn: ${turn}\n`, images: [], whileBusy: "steer" });
       await vi.advanceTimersByTimeAsync(0);
-      expect(review.commit).toHaveBeenCalledOnce();
+      expect(review.prepare).toHaveBeenCalledOnce();
     }
     await vi.advanceTimersByTimeAsync(phase === "commit" ? 60_000 : 180_000);
     const atDeadline = {
@@ -101,7 +102,7 @@ it.each(["startup", "commit"])(
       exit: events.find((event) => event.kind === "exit")?.reason,
     };
     start.resolve();
-    commit.resolve();
+    prepared.resolve(commit);
     await ready;
     await vi.advanceTimersByTimeAsync(0);
     expect(atDeadline).toEqual({
@@ -109,6 +110,7 @@ it.each(["startup", "commit"])(
       exit: "Antigravity review timed out",
     });
     expect(session.signal?.aborted).toBe(true);
+    expect(commit).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledOnce();
     expect(events.filter((event) => event.kind === "exit")).toHaveLength(1);
     expect(events.some((event) => event.kind === "finished")).toBe(false);

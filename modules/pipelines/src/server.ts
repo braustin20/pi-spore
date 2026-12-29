@@ -3429,6 +3429,8 @@ export const pipelinesModule: ServerModule = {
       steps.map((step) => ({ ...step, run: guardRecovery(step.run) })),
     );
 
+    // A transport receipt must not wake the job. Only the same live prompt can finish this submission.
+    const nativeReports = new WeakMap<AbortSignal, () => Promise<() => void>>();
     const report = async (
       caller: BridgeCaller,
       request: StageReport,
@@ -3450,15 +3452,27 @@ export const pipelinesModule: ServerModule = {
       )
         throw new ApiError(403, "not_your_turn", `Turn ${open.id} belongs to another agent`);
       if (open && stageOf(requireRun(open.run_id), open.stage_index).runtime === "antigravity") {
+        const signal = caller.promptSignal;
         if (
           !caller.requireCurrent ||
+          !signal ||
+          nativeReports.has(signal) ||
           !keyed ||
           open.report ||
           !model ||
           model !== stageOf(requireRun(open.run_id), open.stage_index).model
         )
           throw new ApiError(409, "native_review_required", "Expected a scoped native review");
-        await verifyNative(requireRun(open.run_id));
+        caller.requireCurrent();
+        signal.addEventListener("abort", () => nativeReports.delete(signal), { once: true });
+        nativeReports.set(signal, async () => {
+          await verifyNative(requireRun(open.run_id));
+          return () => {
+            signal.throwIfAborted();
+            recordReport(caller, request, true, model, null);
+          };
+        });
+        return { turn: turnToView(open) };
       }
       // A worker that reports with uncommitted files is told once, by name; its next report is taken and `decide`
       // blocks the stage. The flag is written outside the transaction, so the refusal does not roll it back.
@@ -3488,7 +3502,19 @@ export const pipelinesModule: ServerModule = {
           routing = JSON.stringify({ route, ...(model === undefined ? {} : { model }), reasons });
         }
       }
-      const turn = host.store.transaction((): TurnRow => {
+      const turn = recordReport(caller, request, keyed, model, routing);
+      publish(requireRun(turn.run_id).workspace_id);
+      return { turn: turnToView(turn) };
+    };
+
+    const recordReport = (
+      caller: BridgeCaller,
+      request: StageReport,
+      keyed: boolean,
+      model: string | null,
+      routing: string | null,
+    ) =>
+      host.store.transaction((): TurnRow => {
         caller.requireCurrent?.();
         const row = host.store.get<TurnRow>(
           "SELECT * FROM pipelines_turns WHERE id = ?",
@@ -3520,6 +3546,14 @@ export const pipelinesModule: ServerModule = {
         }
         if (run.state !== "running")
           throw new ApiError(409, "run_ended", `The run is ${run.state}; it takes no more reports`);
+        if (
+          stageOf(run, row.stage_index).runtime &&
+          (run.review_invalid ||
+            !row.native_digest ||
+            row.native_digest !== prOf(run)?.digest ||
+            model !== liveModelOf(row.agent_id))
+        )
+          throw new ApiError(409, "stale_review", "Native review changed before settlement");
         if (row.role === "worker" && request.verdict !== undefined)
           throw new ApiError(400, "bad_report", "A worker report has no verdict");
         if (row.role === "worker" && request.inspectedOmissions !== undefined)
@@ -3558,9 +3592,6 @@ export const pipelinesModule: ServerModule = {
           reported_at: reportedAt,
         };
       });
-      publish(requireRun(turn.run_id).workspace_id);
-      return { turn: turnToView(turn) };
-    };
 
     /**
      * The caller's open turn and its run, or 409 `turn_closed` when the caller has no open turn. An open turn is a turn
@@ -4714,6 +4745,13 @@ export const pipelinesModule: ServerModule = {
         };
       },
       report,
+      async prepareNativeReport(signal) {
+        signal.throwIfAborted();
+        const prepare = nativeReports.get(signal);
+        if (!prepare) throw new Error("Missing live native submission");
+        nativeReports.delete(signal);
+        return prepare();
+      },
       askStage,
       answerStage,
       start: (workspaceId, request) => start(workspaceId, { ...request }, "agent"),

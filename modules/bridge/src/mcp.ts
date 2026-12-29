@@ -163,6 +163,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (native && !tools.has("report")) stale();
     return connection(tools, {
       native,
+      prepareReport: () => pipelines.prepareNativeReport(signal),
       instructions: () =>
         native
           ? NATIVE_REVIEW_RULES
@@ -184,6 +185,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 
 interface Scope {
   native: boolean;
+  prepareReport(): Promise<() => void>;
   instructions(): string;
   signal: AbortSignal;
   turn: string | undefined;
@@ -303,10 +305,11 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
     wire.review = {
       turn: scope.turn,
       requireCurrent: () => scope.authorize(prefix),
-      async commit() {
+      async prepare() {
         if (!pending || executing) stale();
         executing = true;
         await pending();
+        return scope.prepareReport();
       },
     };
   return wire;

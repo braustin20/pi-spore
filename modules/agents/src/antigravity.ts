@@ -319,11 +319,15 @@ function session(
     await exited.promise;
     await dispose();
     if (failure) throw failure;
-    await bounded(wire.review.commit()).catch(() => {
+    try {
+      const commit = await bounded(wire.review.prepare());
+      signal.throwIfAborted();
+      // No await between publishing the verdict and ending this attempt.
+      commit();
+      completed = true;
+    } catch {
       throw new Error("Antigravity review rejected: stale revision, attempt or report");
-    });
-    signal.throwIfAborted();
-    completed = true;
+    }
     clearTimeout(timer);
     emit({
       kind: "message",
