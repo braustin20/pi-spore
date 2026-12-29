@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { REVIEW_WORKBENCH, SIDE_WORKBENCH } from "@pi-spore/shared";
 
 /** Built-in Pi extensions (Pi docs: settings.md). `--no-extensions` turns them off, so enabled ones are listed again. */
 const BUILTIN_EXTENSIONS = ["mcp", "llama.cpp", "codemode", "tool-search"];
@@ -40,7 +41,7 @@ export const SPORE_SKILLS: readonly string[] = [
  */
 export const SIDE_CHAT_TOOLS: readonly string[] = [
   "--tools",
-  "read,grep,find,ls,request_human_input,artifacts_list,artifacts_read",
+  `read,grep,find,ls,${SIDE_WORKBENCH.join(",")}`,
   "--exclude-tools",
   "mcp__*",
 ];
@@ -53,7 +54,7 @@ export const SIDE_CHAT_TOOLS: readonly string[] = [
  */
 export const STAGE_REVIEWER_TOOLS: readonly string[] = [
   "--tools",
-  "read,grep,find,ls,artifacts_list,artifacts_read,report,ask_coordinator,ask_orchestrator",
+  `read,grep,find,ls,${REVIEW_WORKBENCH.join(",")}`,
   "--exclude-tools",
   "mcp__*",
 ];

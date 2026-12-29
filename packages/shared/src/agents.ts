@@ -75,6 +75,19 @@ export const ChatKind = Type.Union([
 ]);
 export type ChatKind = Static<typeof ChatKind>;
 
+export const SIDE_WORKBENCH: readonly string[] = [
+  "request_human_input",
+  "artifacts_list",
+  "artifacts_read",
+];
+export const REVIEW_WORKBENCH: readonly string[] = [
+  "artifacts_list",
+  "artifacts_read",
+  "report",
+  "ask_coordinator",
+  "ask_orchestrator",
+];
+
 /** A model as `provider/id`: a provider without a slash or space, then an id without a space. */
 export const ModelRef = Type.String({ pattern: "^[^\\s/]+/\\S+$" });
 export type ModelRef = Static<typeof ModelRef>;

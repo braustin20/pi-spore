@@ -1,10 +1,11 @@
 /**
  * The `report` tool: the only way a pipeline stage agent ends its turn.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import Type, { type Static } from "typebox";
 import { StringEnum } from "./cards.js";
 import type { BridgeClient, BridgeEnv } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 // These mirror StageReport in @pi-spore/shared; using StringEnum keeps provider-safe enum schemas.
 const Severity = StringEnum(["blocking", "important", "minor"], {
@@ -64,7 +65,7 @@ const ReportAnswer = Type.Object({ turn: Type.Object({ id: Type.String() }) });
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
-export function registerReportTool(pi: ExtensionAPI, client: BridgeClient, env: BridgeEnv): void {
+export function registerReportTool(pi: Registry, client: BridgeClient, env: BridgeEnv): void {
   if (env.chatKind !== "stage") return;
 
   pi.registerTool({

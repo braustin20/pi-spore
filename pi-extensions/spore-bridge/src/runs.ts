@@ -2,10 +2,11 @@
  * Run tools: the coordinator of a run starts, revises, merges, and declines lanes and
  * answers their questions; an agent in a lane asks its coordinator. The server checks who may call each route.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import Type, { type Static } from "typebox";
 import { ApprovalAnswer, ReviewAcceptanceFields } from "./cards.js";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 const LaneAnswer = Type.Object({
   lane: Type.Object({ id: Type.String(), name: Type.String(), state: Type.String() }),
@@ -45,7 +46,7 @@ const laneLine = (lane: Static<typeof LaneStatus>) =>
     ...(lane.blocked ? [`blocked: ${lane.blocked}`] : []),
   ].join(", ");
 
-export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: BridgeEnv): void {
+export function registerRunTools(pi: Registry, client: BridgeClient, env: BridgeEnv): void {
   if (!env.runRole) return;
   const runId = env.runId as string;
   pi.registerTool({

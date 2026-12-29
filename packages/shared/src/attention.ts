@@ -577,7 +577,10 @@ export interface PushPayload {
 
 /** What spore-bridge's `check` and `run_action` send to start a run. */
 export const StartBridgeRunRequest = Type.Object(
-  { action: Type.String({ pattern: "^[a-z0-9_-]{1,64}$" }) },
+  {
+    action: Type.String({ pattern: "^[a-z0-9_-]{1,64}$" }),
+    background: Type.Optional(Type.Boolean()),
+  },
   { additionalProperties: false },
 );
 export type StartBridgeRunRequest = Static<typeof StartBridgeRunRequest>;

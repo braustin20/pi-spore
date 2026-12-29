@@ -36,12 +36,13 @@ export interface Cards {
   /** Throws a 404 ApiError for an unknown card. */
   get(id: string): Card;
   /** Adds a card as `POST /api/kanban/cards` does, made by `by`. */
-  create(request: CreateCardRequest, by: CardAuthor): Promise<Card>;
+  create(request: CreateCardRequest, by: CardAuthor, requireCurrent?: () => void): Promise<Card>;
   /** Changes a card as `PATCH` does, and moves it to `column` if given, as changed by `by`. */
   update(
     id: string,
     request: UpdateCardRequest & { column?: CardColumn },
     by: CardAuthor,
+    requireCurrent?: () => void,
   ): Promise<Card>;
   /**
    * Files a `card-start` approval on Home for the calling agent. Checks the card and target first: the

@@ -86,7 +86,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         trigger: ActionTrigger,
         options?: Parameters<Actions["start"]>[3],
       ): Promise<{ run: ActionRun; done: Promise<ActionRun> }> => {
-        const { key, expectedHash, repeat, checkGate } = options ?? {};
+        const { key, expectedHash, repeat, checkGate, requireCurrent, signal } = options ?? {};
         const action = (await actionsOf(workspace)).find((candidate) => candidate.name === name);
         if (!action) {
           throw new ApiError(
@@ -104,12 +104,14 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         }
         const project = await projects.get(workspace.projectId);
         if (checkGate) await checkGate();
+        requireCurrent?.();
+        signal?.throwIfAborted();
         // No await between this check and the insert in runner.start, so two starts with one key cannot both pass.
         if (key !== undefined) {
           const existing = runner.byKey(workspace.id, key);
           if (existing) return { run: existing, done: runner.wait(existing.id) };
         }
-        return runner.start(
+        const started = runner.start(
           workspace,
           action,
           trigger,
@@ -121,7 +123,15 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
           key,
           provider?.prepare.bind(provider),
           checkGate,
+          requireCurrent,
         );
+        if (signal) {
+          const cancel = () => runner.cancel(started.run.id);
+          signal.addEventListener("abort", cancel, { once: true });
+          if (signal.aborted) cancel();
+          void started.done.then(() => signal.removeEventListener("abort", cancel));
+        }
+        return started;
       };
 
       const actions: Actions = {

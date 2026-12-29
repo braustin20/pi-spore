@@ -2,9 +2,10 @@
  * Kanban tools: agents list, read, add, change, and ask to start cards of their own project. The server
  * limits every call to that project; a start only files an approval for the user on Home.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import Type, { type Static } from "typebox";
 import type { BridgeClient, BridgeEnv } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 /**
  * `{ type: "string", enum: [...] }`, the enum shape every model provider accepts; a union of literals becomes
@@ -126,7 +127,7 @@ const BlockedBy = Type.Array(Type.String({ minLength: 1 }), {
 });
 
 export function registerCardTools(
-  pi: ExtensionAPI,
+  pi: Registry,
   client: BridgeClient,
   env: BridgeEnv,
   evidenceKey?: string,

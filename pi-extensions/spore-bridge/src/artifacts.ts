@@ -2,10 +2,11 @@
  * Artifact tools: agents list, read, and write the artifacts of their own workspace and its project. The
  * server picks the folder from the agent's token, so a call cannot reach another workspace.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import Type, { type Static } from "typebox";
 import { StringEnum } from "./cards.js";
 import type { BridgeClient } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 const Scope = StringEnum(["workspace", "project"], {
   description: "workspace: this workspace only. project: shared by all workspaces of this project",
@@ -41,7 +42,7 @@ function artifactLine(artifact: ArtifactSchema): string {
     .join("  ");
 }
 
-export function registerArtifactTools(pi: ExtensionAPI, client: BridgeClient): void {
+export function registerArtifactTools(pi: Registry, client: BridgeClient): void {
   pi.registerTool({
     name: "artifacts_list",
     label: "List artifacts",

@@ -10,7 +10,7 @@ import type {
   DialogAnswer,
   Workspace,
 } from "@pi-spore/shared";
-import type { DispatchQuestion, LaunchContext, ModelCall } from "./contract.js";
+import type { DispatchQuestion, LaunchContext, ModelCall, Workbench } from "./contract.js";
 import type { RoleDefaults } from "./launch.js";
 
 export interface SessionHistory {
@@ -74,6 +74,7 @@ export interface Launch {
 }
 
 export interface SessionPrompt {
+  workbench?: Workbench;
   text: string;
   images: readonly { type: "image"; data: string; mimeType: string }[];
   whileBusy: "steer" | "followUp";
@@ -114,7 +115,7 @@ interface SessionOperations {
   inspect?(session: Session, ids: string[]): Promise<ChildTranscript>;
 }
 
-type Capability = "bridge" | "fork" | "images" | "queue";
+type Capability = "bridge" | "mcp" | "fork" | "images" | "queue";
 
 export interface Runtime {
   readonly id: string;

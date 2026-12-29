@@ -719,6 +719,7 @@ export const createAttentionModule = ({
         });
       },
       file: (caller, request) => {
+        caller.requireCurrent?.();
         const { question, choices, recommended, steps } = request;
         if (steps && (question !== undefined || choices || recommended !== undefined))
           throw new ApiError(
@@ -853,6 +854,7 @@ export const createAttentionModule = ({
           )
           .map(toApproval),
       file: (caller, request, beforeNotify) => {
+        caller.requireCurrent?.();
         const kind = kindOf(request.kind);
         const subject = parse(kind.subject, request.subject, `${request.kind} approval`);
         const workspace = workspaces.get(caller.workspaceId);

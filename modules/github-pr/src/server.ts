@@ -903,7 +903,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
       };
 
       /** Dirty work blocks filing. A missing or mismatched checkout cannot prove an unchanged proposal. */
-      const cleanHead = async (workspace: Workspace, line: string) => {
+      const cleanHead = async (workspace: Workspace, line: string, requireCurrent?: () => void) => {
         const project = await projects.get(workspace.projectId);
         const { changes, lines } = projects.vcsFor(project);
         if (!changes) return null;
@@ -923,6 +923,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
           if (checkout?.current !== line) return null;
           return (await changes.head(workspace)) ?? null;
         }
+        requireCurrent?.();
         pipelines.invalidateReview(workspace.id);
         const listed =
           paths.length > LISTED_FILES
@@ -1158,7 +1159,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
                 ...(request.diagnosticNotes && { diagnosticNotes: request.diagnosticNotes }),
               }
             : undefined;
-        const headId = await cleanHead(workspace, line);
+        const headId = await cleanHead(workspace, line, caller.requireCurrent);
         const base = await baseOf(workspace);
         if (!base) {
           throw new ApiError(

@@ -9,6 +9,10 @@ export interface BridgeCaller {
   readOnly?: boolean;
   /** Permits read-only GET requests on non-bridge `/api/*` routes; mutating routes still require the user token. */
   readApi?: boolean;
+  /** Recheck a short-lived grant at dispatch, including before replaying a receipt. */
+  requireCurrent?(): void;
+  /** Lifetime of work owned by this prompt, independent of any HTTP request. */
+  promptSignal?: AbortSignal;
 }
 
 /**
@@ -29,5 +33,6 @@ export const BRIDGE_CALLER = "bridgeCaller";
 export function bridgeCaller(c: Context): BridgeCaller {
   const caller = c.get(BRIDGE_CALLER as never) as BridgeCaller | undefined;
   if (!caller) throw new ApiError(401, "unauthorized", "This route needs an agent token");
+  caller.requireCurrent?.();
   return caller;
 }

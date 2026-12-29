@@ -64,6 +64,7 @@ import Type from "typebox";
 
 import { type Bridge, BridgeKey, type CachedPrReader, type TaskPrTools } from "./contract.js";
 import { registerDelegatedNotices } from "./delegated-notices.js";
+import { openWorkbench } from "./mcp.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -260,7 +261,10 @@ export const bridgeModule: ServerModule = {
 
     const suppressCoordinatorReport = (caller: BridgeCaller) => {
       const run = runs.runOf(caller.workspaceId);
-      if (run?.coordinatorAgentId === caller.agentId) suppressReport(caller.agentId);
+      if (run?.coordinatorAgentId === caller.agentId) {
+        caller.requireCurrent?.();
+        suppressReport(caller.agentId);
+      }
     };
 
     /** A brief is an artifact of the caller's workspace. A missing one is a 404 that names it. */
@@ -350,6 +354,10 @@ export const bridgeModule: ServerModule = {
       const card = await cards.create(
         { ...fields, projectId: projectOf(caller), ...(blockedBy ? { blockedBy } : {}) },
         author(caller),
+        () => {
+          caller.requireCurrent?.();
+          blockers(caller, ids);
+        },
       );
       suppressCoordinatorReport(caller);
       return c.json({ card }, 201);
@@ -373,6 +381,11 @@ export const bridgeModule: ServerModule = {
         card.id,
         { ...fields, ...(blockedBy ? { blockedBy } : {}) },
         author(caller),
+        () => {
+          caller.requireCurrent?.();
+          ownCard(caller, card.id);
+          blockers(caller, ids);
+        },
       );
       return c.json({ card: changed });
     });
@@ -400,6 +413,7 @@ export const bridgeModule: ServerModule = {
         for (const companion of companionIds ?? []) ownCard(caller, companion);
         scope = { description: description ?? request.reason, companionIds: companionIds ?? [] };
       }
+      caller.requireCurrent?.();
       const approval = cards.requestStart(caller, id, request, scope);
       return c.json({ approval }, 201);
     });
@@ -447,6 +461,7 @@ export const bridgeModule: ServerModule = {
         request.path,
         request.content,
         caller.agentId,
+        caller.requireCurrent,
       );
       suppressCoordinatorReport(caller);
       return c.json({ artifact });
@@ -509,7 +524,9 @@ export const bridgeModule: ServerModule = {
           "review_not_allowed",
           "Only the chat of a declined PR can request review",
         );
+      caller.requireCurrent?.();
       const run = await pipelines.start(caller.workspaceId, {
+        ...(caller.requireCurrent && { requireCurrent: caller.requireCurrent }),
         ...(request.previousRunId && { previousRunId: request.previousRunId }),
         ...(request.contributingRunIds && { contributingRunIds: request.contributingRunIds }),
         ...(request.freshWorker && { freshWorker: true }),
@@ -536,6 +553,7 @@ export const bridgeModule: ServerModule = {
         await c.req.text(),
         "stop revision",
       );
+      caller.requireCurrent?.();
       return c.json({ run: pipelines.stopRevision(c.req.param("id"), caller) });
     });
 
@@ -574,6 +592,7 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "decline lanes");
       refusePlanner(caller, "decline lanes");
       const request = parseJsonBody(DeclineLaneRequest, await c.req.text(), "lane decline");
+      caller.requireCurrent?.();
       const lane = runs.declineLane(caller, request);
       suppressCoordinatorReport(caller);
       return c.json({ lane });
@@ -634,6 +653,7 @@ export const bridgeModule: ServerModule = {
       const caller = bridgeCaller(c);
       refusePlanner(caller, "ask a coordinator");
       const request = parseJsonBody(AskCoordinatorRequest, await c.req.text(), "question");
+      caller.requireCurrent?.();
       return c.json({ question: runs.askCoordinator(caller, request) }, 201);
     });
 
@@ -642,6 +662,7 @@ export const bridgeModule: ServerModule = {
       refuseReadOnly(caller, "answer lanes");
       refusePlanner(caller, "answer lanes");
       const request = parseJsonBody(AnswerLaneRequest, await c.req.text(), "answer");
+      caller.requireCurrent?.();
       const question = runs.answerLane(caller, request);
       suppressCoordinatorReport(caller);
       return c.json({ question });
@@ -659,7 +680,9 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/reports", async (c) => {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(StageReport, await c.req.text(), "report");
-      return c.json(await pipelines.report(caller, request));
+      return c.json(
+        await pipelines.report(caller, request, c.req.header("idempotency-key") !== undefined),
+      );
     });
 
     const projectCall = (caller: BridgeCaller, key: string | undefined, body: string) => {
@@ -672,6 +695,7 @@ export const bridgeModule: ServerModule = {
       return { key: digest([caller.agentId, key]), hash: digest(body) };
     };
     const activeWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
+      caller.requireCurrent?.();
       const agent = agents.get(caller.agentId);
       const workspace = workspaces.get(caller.workspaceId);
       if (
@@ -700,6 +724,7 @@ export const bridgeModule: ServerModule = {
       return workspace;
     };
     const isParent = registerWorkspaceEvidence(host, requireWorker);
+    agents.setWorkbench(openWorkbench(host));
     const peers = host.use(ProjectPeersKey);
     const requirePlanner = (caller: BridgeCaller, proof: string | undefined) => {
       requireWorker(caller, "planner");
@@ -759,6 +784,7 @@ export const bridgeModule: ServerModule = {
       const request = parseJsonBody(AssignedReply, body, "inquiry reply");
       const parent = isParent(caller, c.req.header("x-spore-evidence"));
       const receipt = await projectQuestions.reply(caller, request, call, parent);
+      caller.requireCurrent?.();
       suppressReport(caller.agentId);
       return c.json(receipt);
     });
@@ -941,8 +967,11 @@ export const bridgeModule: ServerModule = {
         return c.json(receipt, 201);
       }
       const cardId = linkedCard(workspace, request.cardId);
-      const planner = await workspaces.planner(workspace.projectId);
-      const agent = await agents.activeWorker(planner.id);
+      const planner = await workspaces.planner(workspace.projectId, caller.requireCurrent);
+      const agent = await agents.activeWorker(
+        planner.id,
+        caller.requireCurrent && { requireCurrent: caller.requireCurrent },
+      );
       // Either chat or the linked work can change while the planner is being created.
       const origin = requireChatOwner(caller, proof);
       const target = requireWorker({ agentId: agent.id, workspaceId: planner.id }, "planner");
@@ -956,6 +985,7 @@ export const bridgeModule: ServerModule = {
         );
       if (cardId) request.cardId = cardId;
       const receipt = await projectQuestions.ask(caller, agent.id, request, call);
+      caller.requireCurrent?.();
       suppressReport(caller.agentId);
       return c.json(receipt, 201);
     });
@@ -995,7 +1025,11 @@ export const bridgeModule: ServerModule = {
           `The workspace is ${workspace.state}; actions run only in active workspaces`,
         );
       }
-      return c.json({ run: await actions.start(workspace.id, request.action, "agent") }, 201);
+      const run = await actions.start(workspace.id, request.action, "agent", {
+        ...(caller.requireCurrent && { requireCurrent: caller.requireCurrent }),
+        ...(!request.background && caller.promptSignal && { signal: caller.promptSignal }),
+      });
+      return c.json({ run }, 201);
     });
 
     /** `?wait=<ms>` answers when the run ends or the time is up. */

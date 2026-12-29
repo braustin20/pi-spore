@@ -339,10 +339,10 @@ export interface PromptOptions {
 type ChatRoles = Pick<BridgeEnv, "chatKind" | "stageRole" | "runRole" | "helper">;
 
 /** The role's own rules, without the shared paragraphs that `rulesFor` appends. */
-function roleRules({ chatKind, stageRole, runRole, helper }: ChatRoles): string {
+function roleRules({ chatKind, stageRole, runRole, helper }: ChatRoles, home?: string): string {
   if (chatKind === "side") return SIDE_RULES;
   if (chatKind === "planner") {
-    const prompt = loadProjectAgentPrompt();
+    const prompt = loadProjectAgentPrompt(home);
     return !runRole && !helper ? `${prompt}\n\n${PROJECT_AGENT_ANSWER_RULES}` : prompt;
   }
   if (runRole === "coordinator" && chatKind === "worker")
@@ -358,8 +358,8 @@ function roleRules({ chatKind, stageRole, runRole, helper }: ChatRoles): string 
 }
 
 /** The rules section of a role: its own rules, then shared privacy and docs, once each. */
-function rulesFor(chat: ChatRoles): string {
-  return `${roleRules(chat)}\n\n${PRIVACY_RULES}\n\n${DOCS_RULES}`;
+export function rulesFor(chat: ChatRoles, home?: string): string {
+  return `${roleRules(chat, home)}\n\n${PRIVACY_RULES}\n\n${DOCS_RULES}`;
 }
 
 /**
