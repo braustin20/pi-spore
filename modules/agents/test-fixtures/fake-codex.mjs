@@ -55,7 +55,12 @@ if (scenario === "codex-size") {
 }
 const init = await next("initialize");
 assert.equal(init.params.capabilities.experimentalApi, false);
-send({
+const bubblewrap = {
+  details: null,
+  summary:
+    "Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.",
+};
+const initReply = {
   id: init.id,
   result: {
     userAgent: "fixture/0.179.0",
@@ -63,10 +68,17 @@ send({
     platformFamily: "unix",
     codexHome: "/home/stage/.codex",
   },
-});
+};
+if (scenario === "worker-codex-pi") {
+  const warning = { method: "configWarning", params: bubblewrap, emittedAtMs: 1 };
+  process.stdout.write(`${JSON.stringify(initReply)}\n${JSON.stringify(warning)}\n`);
+} else send(initReply);
 await next("initialized");
 const account = await next("account/read");
 assert.deepEqual(account.params, { refreshToken: false });
+if (scenario === "worker-codex-revise") notify("configWarning", bubblewrap);
+if (scenario === "codex-warning")
+  notify("configWarning", { details: null, summary: "Unrelated configuration warning" });
 send({
   id: account.id,
   result: {

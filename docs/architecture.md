@@ -1067,7 +1067,10 @@ gates pass (ADR 0158, ADR 0265).
     requests; unexpected operations fail the stage.
   - **Codex protocol.** The CLI labels app-server experimental. `codex.ts` uses the generated protocol
     without opting into experimental fields. After `initialize` and `initialized`, check `account/read`
-    without requesting a refresh or tokens. Match `model/list` by both ID and model, at most eight pages.
+    without requesting a refresh or tokens. Accept the exact bundled bubblewrap `configWarning` notification
+    only between the successful `initialize` reply and the `account/read` reply, even in the same stdout
+    chunk as the first reply. Reject all other configuration warnings.
+    Match `model/list` by both ID and model, at most eight pages.
     Require a fresh ephemeral `thread/start` confirming version, provider, model, reasoning effort and
     policy. Send one `turn/start` with text and `outputSchema`, not dynamic tools. Correlate thread, turn
     and item events. Show progress without raw output, account data, stderr or reasoning. Reject reroutes,

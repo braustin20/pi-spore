@@ -666,6 +666,7 @@ it.each([
   ["codex-auth-0400", "private CLI file login"],
   ["codex-auth-0700", "private CLI file login"],
   ["codex-version", "Unsupported Codex CLI"],
+  ["codex-warning", "Unsupported Codex notification"],
   ["codex-login", "ChatGPT file login"],
   ["codex-effort", "does not support"],
   ["codex-unavailable", "Unavailable Codex model"],
