@@ -16,6 +16,8 @@ import {
   chatTitle,
   type DialogAnswer,
   emptyChat,
+  isNativeRuntime,
+  type NativeRuntime,
   routedModel,
   type Workspace,
 } from "@pi-spore/shared";
@@ -84,7 +86,7 @@ export interface ManagerOptions {
   catalog: ModelCatalog;
   saveEndpoint(agentId: string, endpoint: string | null): void;
   runtime: Runtime;
-  native: Runtime;
+  native: Record<NativeRuntime, Runtime>;
   events: EventHub;
   log: Logger;
   checkBridge(kind: ChatKind, role: AgentRole): void;
@@ -283,7 +285,7 @@ export class AgentManager {
       this.byWorkspace.set(record.workspaceId, ids);
       this.agents.set(record.id, {
         record,
-        ...(record.runtime === this.options.native.id && {
+        ...(isNativeRuntime(record.runtime) && {
           nativeStage: created ? ("fresh" as const) : ("spent" as const),
         }),
         // Restart is not a runtime failure. A failure would invalidate unrelated reviewed work.
@@ -311,8 +313,9 @@ export class AgentManager {
   }
 
   private runtime(record: AgentRecord): Runtime {
-    const runtime =
-      record.runtime === this.options.native.id ? this.options.native : this.options.runtime;
+    const runtime = isNativeRuntime(record.runtime)
+      ? this.options.native[record.runtime]
+      : this.options.runtime;
     if (record.runtime !== runtime.id)
       throw new ApiError(
         409,
@@ -331,7 +334,7 @@ export class AgentManager {
   checkRuntime(id: string) {
     const { record } = this.get(id);
     const runtime = this.runtime(record);
-    if (runtime === this.options.native) {
+    if (isNativeRuntime(runtime.id)) {
       if (
         record.kind !== "stage" ||
         !["worker", "reviewer", "adversarial-reviewer"].includes(record.role) ||
@@ -371,7 +374,7 @@ export class AgentManager {
     const deliveryError = this.options.deliveryError(id);
     return {
       id: record.id,
-      ...(record.runtime === this.options.native.id && { runtime: record.runtime }),
+      ...(isNativeRuntime(record.runtime) && { runtime: record.runtime }),
       workspaceId: record.workspaceId,
       role: record.role,
       kind: record.kind,
@@ -626,17 +629,14 @@ export class AgentManager {
     live.pendingPrompts.push(pending);
     let disposition: Awaited<ReturnType<Session["prompt"]>>;
     const runtime = this.runtime(live.record);
-    const controller =
-      runtime === this.options.native
-        ? live.workbench
-        : runtime.capabilities?.includes("mcp")
-          ? new AbortController()
-          : undefined;
+    const controller = live.nativeStage
+      ? live.workbench
+      : runtime.capabilities?.includes("mcp")
+        ? new AbortController()
+        : undefined;
     try {
       const workbench =
-        controller && runtime !== this.options.native
-          ? this.connect(live, process, controller)
-          : undefined;
+        controller && !live.nativeStage ? this.connect(live, process, controller) : undefined;
       disposition = await process.prompt({
         text,
         images,
@@ -748,7 +748,7 @@ export class AgentManager {
    */
   async modelsUsed(id: string): Promise<string[]> {
     const { record } = this.get(id);
-    if (record.runtime === this.options.native.id) {
+    if (isNativeRuntime(record.runtime)) {
       const model = (await this.history(record, "read"))?.model;
       return model ? [`${model.provider}/${model.id}`] : [];
     }
@@ -771,7 +771,7 @@ export class AgentManager {
     if (status === "failed") return error === undefined ? undefined : { error };
     if (status === "busy" || status === "starting" || status === "waiting") return undefined;
     if (live.nativeStage === "spent" && status === "stopped" && !live.starting)
-      return { error: "Antigravity stage interrupted." };
+      return { error: "Native stage interrupted." };
     const refused = this.options.deliveryError(id);
     if (refused !== undefined) return { error: refused };
     // A prompt Pi took but has not started is a new run, so the last one's failure no longer counts. A refused
@@ -1284,7 +1284,7 @@ export class AgentManager {
     let session: Session | undefined;
     let early: Parameters<Emit>[] | undefined = [];
     try {
-      if (runtime === this.options.native) {
+      if (isNativeRuntime(runtime.id)) {
         if (live.nativeStage !== "fresh" || record.ref) unsupported(runtime, "native stage replay");
         live.nativeStage = "spent";
       }
@@ -1374,9 +1374,7 @@ export class AgentManager {
         checkAlive();
       }
       const state = await session.ready(
-        runtime === this.options.native
-          ? this.connect(live, session, new AbortController())
-          : undefined,
+        live.nativeStage ? this.connect(live, session, new AbortController()) : undefined,
       );
       checkAlive();
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))

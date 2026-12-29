@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   containsCredentialPattern,
@@ -8,20 +7,13 @@ import {
 import Type, { type Static, type TSchema } from "typebox";
 import { Check } from "typebox/value";
 import type { Workbench } from "./contract.js";
+import { finishNative, nativeState } from "./native-stage.js";
 import { type ReviewCommand, reviewProcess } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
 
 export type { ReviewCommand };
 
-const fingerprint = (...fields: string[]) =>
-  createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 const reference = /^antigravity:([a-z0-9-]+):low(?::([a-f0-9]{64}):([a-f0-9]{64}))?$/;
-
-export function nativeSession(ref: string, turn: string) {
-  const [, id, session, binding] = reference.exec(ref) ?? [];
-  if (!id || !session || binding !== fingerprint(session, turn, id, "low")) return;
-  return { session, model: `antigravity/${id}`, effort: "low" as const };
-}
 
 const object = Type.Record(Type.String(), Type.Unknown());
 const key = Type.String({ minLength: 1, maxLength: 256 });
@@ -367,21 +359,7 @@ function session(
       );
     }
     clearTimeout(timer);
-    emit({
-      kind: "message",
-      message: {
-        role: "assistant",
-        provider: "antigravity",
-        model,
-        content: [
-          {
-            type: "text",
-            text: workerFile ? "Implementation committed for review." : "Review submitted.",
-          },
-        ],
-      },
-    });
-    emit({ kind: "finished", outcome: "completed" });
+    finishNative(emit, "antigravity", model, !!workerFile);
   }
   return {
     signal,
@@ -432,13 +410,7 @@ function session(
       settingEffort = true;
       verify(await set("thought_level", expected.thought_level), expected);
       confirmed = true;
-      // ACP session IDs are local to a fresh CLI process, not globally unique or safe to expose.
-      const identity = fingerprint("antigravity", randomUUID(), sessionId);
-      return {
-        ref: `antigravity:${model}:low:${identity}:${fingerprint(identity, workbench.submission.turn, model, expected.thought_level)}`,
-        model: { provider: "antigravity", id: model },
-        thinkingLevel: "low",
-      };
+      return nativeState("antigravity", model, "low", workbench.submission.turn, sessionId);
     },
     async prompt({ text }) {
       if (

@@ -17,7 +17,8 @@ not built in v1.
   default (R19.11).
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Each workbench chat belongs to one runtime. Pi is the default and runs all orchestrators. Only a
-  user pipeline can explicitly select Antigravity for a one-shot reviewer or scoped implementation worker.
+  user pipeline can explicitly select Antigravity or Codex for a one-shot reviewer or scoped implementation
+  worker. Each stage is independent. A native selection pins the runtime, model and effort without fallback.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata
   auto-start, claude-bridge, pi-subagents, pi-mcp-adapter) work unchanged in pi-spore. Extensions the user excludes
@@ -381,6 +382,7 @@ not built in v1.
 - R18.4 Home warns when a window crosses a threshold. The router reads the same numbers (R4.10).
 - R18.5 Stale numbers are shown as stale and are not used for routing.
 - R18.6 Codex usage is polled with the Codex CLI login, because the `openai` login reports none (ADR 0153).
+  Native Codex and OpenAI through Pi have distinct stage identities, not separate Codex allowances or polls.
 - R18.7 Usage shows the shared Google AI Ultra coding-agent allowance from Pi observations, including unknown
   remaining usage, sign-in or temporary limits, freshness and any estimated reset. New `spore/auto` decisions
   skip Ultra only on fresh, explicit monthly exhaustion. Do not probe, switch credentials or change pins.
@@ -436,6 +438,7 @@ not built in v1.
   ports, snooze and wait-on rules.
 - Not planned: Perforce or other VCS (the provider interface must not assume Git), voice input,
   changelog page, multi-user, hosting, external runtime plugins, other agent CLIs as
-  workbench agents except the narrow pipeline roles in R1.4 (a remote peer under R19 is not a workbench agent),
+  workbench agents except the one-shot Antigravity and Codex stages in R1.4 (a remote peer under R19 is
+  not a workbench agent),
   schedules, auto-merge. A phone opens the UI
   over Tailscale (ADR 0143) in a phone layout (ADR 0159).

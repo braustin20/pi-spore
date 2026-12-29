@@ -13,6 +13,7 @@ import type {
   ReviewAcceptance,
   TestProof,
 } from "@pi-spore/shared";
+import { isNativeRuntime } from "@pi-spore/shared";
 import type {
   StartRunRequest,
   TaskBaseAdvance,
@@ -219,7 +220,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (!lastText && !toolCalls.length) return undefined;
     }
     const stage = attempt?.run.stages[attempt.turn.stageIndex];
-    if (agent.runtime === "antigravity" || stage?.runtime) {
+    if (isNativeRuntime(agent.runtime) || stage?.runtime) {
       if (
         !attempt ||
         !stage?.runtime ||

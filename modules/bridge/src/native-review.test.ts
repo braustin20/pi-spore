@@ -29,6 +29,7 @@ afterEach(tearDown);
 const fixture = fileURLToPath(new URL("../test-fixtures/fake-agy.mjs", import.meta.url));
 async function review(scenario: string) {
   const worker = scenario.startsWith("worker-");
+  const codex = scenario.includes("codex");
   const sync = join(scratch, scenario);
   mkdirSync(sync);
   const modes: Record<string, string> = {
@@ -43,9 +44,21 @@ async function review(scenario: string) {
         ? { reviewer: [{ summary: "Pi checked the patch", verdict: "approve" }] }
         : { worker: [scenario === "proof" ? REGRESSION : DONE] },
     ),
-    ...(!["absent", "sandbox"].includes(scenario) && {
-      reviewCommand: { command: process.execPath, args: [fixture, scenario, sync] },
-    }),
+    ...(codex &&
+      !["codex-absent", "codex-auth-link"].includes(scenario) && {
+        codexCommand: {
+          command: process.execPath,
+          args: [
+            fileURLToPath(new URL("../test-fixtures/fake-codex.mjs", import.meta.url)),
+            scenario,
+            sync,
+          ],
+        },
+      }),
+    ...(!codex &&
+      !["absent", "sandbox"].includes(scenario) && {
+        reviewCommand: { command: process.execPath, args: [fixture, scenario, sync] },
+      }),
   });
   const { projectId } = await workspace(server, "project", {
     git: true,
@@ -72,6 +85,12 @@ async function review(scenario: string) {
   await json(await server.request("POST", "/api/agents", { workspaceId }), 201);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
+  if (scenario === "codex-auth-link") {
+    const dir = join(server.paths.root, "codex-stage");
+    mkdirSync(join(dir, "login"), { recursive: true });
+    writeFileSync(join(dir, "codex"), "", { mode: 0o700 });
+    symlinkSync("../codex", join(dir, "login", "auth.json"));
+  }
   if (scenario === "sandbox") {
     const dir = join(server.paths.root, "antigravity-review");
     mkdirSync(join(dir, "home"), { recursive: true });
@@ -116,9 +135,11 @@ async function review(scenario: string) {
     git("config", "user.name", "t");
     git("config", "user.email", "t@t");
   }
-  const native = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
+  const native = codex
+    ? 'runtime = "codex"\nmodel = "codex/gpt-5.4"\neffort = "high"'
+    : 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
   const pipeline = worker
-    ? withReview(scenario === "worker-native" ? native : "").replace(
+    ? withReview(["worker-native", "worker-codex-revise"].includes(scenario) ? native : "").replace(
         'tier = "route"',
         `${native}\nfile = "a.txt"`,
       )
@@ -153,14 +174,16 @@ async function review(scenario: string) {
   };
 }
 
-it.each(["pi", "native", "red"])(
+it.each(["pi", "native", "red", "codex-pi"])(
   "commits a scoped native proposal before independent review and gates: %s",
   { timeout: 30000 },
   async (scenario) => {
     const { state, folder, sync, git, release } = await review(`worker-${scenario}`);
     const before = await state();
     expect(before.blocked).toBeUndefined();
-    expect(before.turns[0]?.model).toBe("antigravity/gemini-helium");
+    expect(before.turns[0]?.model).toBe(
+      scenario === "codex-pi" ? "codex/gpt-5.4" : "antigravity/gemini-helium",
+    );
     expect(before.turns[0]?.report).toBeUndefined();
     expect(git("status", "--porcelain")).toBe("");
     const head = git("rev-parse", "HEAD");
@@ -531,37 +554,114 @@ it.each([
   },
 );
 
-it("does not replay an interrupted native review after restart", async () => {
-  const { state } = await review("restart");
-  const pending = await state();
-  expect(pending.blocked).toBeUndefined();
-  const first = servers.pop();
-  first?.server.services.jobs.stop();
-  await first?.agents.manager().stopAll();
-  first?.server.close();
-  const second = await start({ home: join(scratch, "home"), firstId: 1000 });
-  await until(async () => !!(await getRun(second, pending.id)).blocked);
-  const run = await getRun(second, pending.id);
-  expect(run.blocked).toContain("interrupted");
-  expect(run.turns[1]?.report).toBeUndefined();
-});
+it.each(["restart", "codex-restart"])(
+  "does not replay an interrupted native review after %s",
+  async (scenario) => {
+    const { state } = await review(scenario);
+    const pending = await state();
+    expect(pending.blocked).toBeUndefined();
+    const first = servers.pop();
+    first?.server.services.jobs.stop();
+    await first?.agents.manager().stopAll();
+    first?.server.close();
+    const second = await start({ home: join(scratch, "home"), firstId: 1000 });
+    await until(async () => !!(await getRun(second, pending.id)).blocked);
+    const run = await getRun(second, pending.id);
+    expect(run.blocked).toContain("interrupted");
+    expect(run.turns[1]?.report).toBeUndefined();
+  },
+);
 
-it.each(["stale", "cancel"])("discards the native receipt on %s", async (scenario) => {
-  const { state, folder, release, server } = await review(scenario);
-  const pending = await state();
-  expect(pending.blocked).toBeUndefined();
-  if (scenario === "cancel") {
-    await json(await server.request("POST", `/api/pipelines/runs/${pending.id}/cancel`));
-    expect((await state()).state).toBe("stopped");
-  } else {
-    writeFileSync(join(folder, "a.txt"), "unreviewed");
+it.each(["stale", "cancel", "codex-stale", "codex-cancel"])(
+  "discards the native receipt on %s",
+  async (scenario) => {
+    const { state, folder, release, server, sync } = await review(scenario);
+    const pending = await state();
+    expect(pending.blocked).toBeUndefined();
+    if (scenario === "codex-cancel") {
+      const snapshot = async () =>
+        JSON.stringify(await server.events.snapshot(`agent:${pending.turns[1]?.agentId}`));
+      await until(async () => (await snapshot()).includes("Reviewing ·"));
+      expect(await snapshot()).not.toContain("private message");
+    }
+    if (scenario.endsWith("cancel")) {
+      await json(await server.request("POST", `/api/pipelines/runs/${pending.id}/cancel`));
+      if (scenario === "codex-cancel") await until(() => existsSync(join(sync, "interrupted")));
+      expect((await state()).state).toBe("stopped");
+    } else {
+      writeFileSync(join(folder, "a.txt"), "unreviewed");
+      release();
+      await until(async () => !!(await state()).blocked);
+    }
+    expect((await state()).turns[1]?.report).toBeUndefined();
+  },
+);
+
+it("discards a matching Codex completion past the stage deadline", async () => {
+  const { state, release } = await review("codex-timeout");
+  expect((await state()).blocked).toBeUndefined();
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 180001);
+  try {
     release();
     await until(async () => !!(await state()).blocked);
+    expect((await state()).blocked).toContain("timed out");
+    expect((await state()).turns[1]?.report).toBeUndefined();
+  } finally {
+    clock.mockRestore();
   }
-  expect((await state()).turns[1]?.report).toBeUndefined();
+});
+
+it("links a fresh Codex correction and reviews the exact new commit before passing gates", {
+  timeout: 30000,
+}, async () => {
+  const { server, state, git, sync, release } = await review("worker-codex-revise");
+  const pending = await state();
+  expect(pending.blocked).toBeUndefined();
+  expect(pending.turns[0]?.report).toBeUndefined();
+  release();
+  await until(async () => (await state()).state !== "running" || !!(await state()).blocked);
+  const first = await state();
+  expect(first.state, first.blocked).toBe("changes_requested");
+  expect(first.turns[1]?.report?.findings?.[0]?.title).toBe("Try again");
+  expect(readFileSync(join(sync, "reviewed"), "utf8")).toBe(git("rev-parse", "HEAD"));
+  const { run } = await json<{ run: PipelineRun }>(
+    await server.request("POST", `/api/pipelines/workspaces/${first.workspaceId}/runs`, {
+      pipeline: "p",
+      brief: "Apply the finding",
+      previousRunId: first.id,
+    }),
+    201,
+  );
+  await until(async () => {
+    const pass = await getRun(server, run.id);
+    return pass.state !== "running" || !!pass.blocked;
+  });
+  const last = await getRun(server, run.id);
+  expect(last.state, last.blocked).toBe("passed");
+  expect(last.previousRunId).toBe(first.id);
+  expect(last.headId).not.toBe(first.headId);
+  expect(last.headId).toBe(git("rev-parse", "HEAD"));
+  expect(readFileSync(join(sync, "reviewed"), "utf8")).toBe(last.headId);
+  expect(new Set([...first.turns, ...last.turns].map((t) => t.agentId)).size).toBe(4);
+  expect(ran()).toEqual(["check", "test", "check", "test"]);
 });
 
 it.each([
+  ["codex-absent", "Install standalone"],
+  ["codex-auth-link", "private CLI file login"],
+  ["codex-version", "Unsupported Codex CLI"],
+  ["codex-login", "ChatGPT file login"],
+  ["codex-effort", "does not support"],
+  ["codex-substitute", "did not confirm"],
+  ["codex-reroute", "did not confirm"],
+  ["codex-deny", "request denied"],
+  ["codex-duplicate", "finished Codex turn"],
+  ["codex-wrong", "did not complete"],
+  ["codex-cross", "invalid report"],
+  ["codex-late", "late Codex event"],
+  ["codex-crash", "shut down cleanly"],
+  ["worker-codex-path", "invalid or stale proposal"],
   ["absent", "Install the official agy"],
   ["wrong-server", "permission denied"],
   ["wrong-nonce", "broker authentication failed"],
@@ -580,9 +680,15 @@ it.each([
   ["model", "confirm model"],
   ["thought_level", "confirm thought_level"],
 ])("blocks native review without fallback or replay: %s", async (scenario, reason) => {
-  const { state, server } = await review(scenario);
+  const { state, server, sync, git } = await review(scenario);
   const run = await state();
   expect(run.blocked).toContain(reason);
+  if (scenario === "codex-deny") await until(() => existsSync(join(sync, "denied")));
+  if (scenario === "worker-codex-path") {
+    expect(run.turns[0]?.report).toBeUndefined();
+    expect(git("status", "--porcelain")).toBe("");
+    expect(ran()).toEqual([]);
+  }
   expect(run.blocked).not.toContain("private message");
   expect(run.turns[1]?.report).toBeUndefined();
   expect((await server.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(409);

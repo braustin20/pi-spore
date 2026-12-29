@@ -84,11 +84,13 @@ export async function start(
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
     runtime?: AgentsModuleOptions["runtime"];
     reviewCommand?: AgentsModuleOptions["reviewCommand"];
+    codexCommand?: AgentsModuleOptions["codexCommand"];
   } = {},
 ) {
   const agents = createAgentsModule({
     ...(options.runtime && { runtime: options.runtime }),
     ...(options.reviewCommand && { reviewCommand: options.reviewCommand }),
+    ...(options.codexCommand && { codexCommand: options.codexCommand }),
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: options.roleDefaults ?? (async () => ({})),

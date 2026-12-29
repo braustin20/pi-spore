@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, watch, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const [scenario, sync, command, ...args] = process.argv.slice(2);
+assert.deepEqual(readdirSync("."), []);
+assert.equal(process.env.PI_SPORE_TOKEN, undefined);
+assert.equal(process.env.HOME, undefined);
+if (command === "--version") {
+  console.log(`codex-cli ${scenario === "codex-version" ? "0.178.0" : "0.179.0"}`);
+  process.exit(0);
+}
+assert.equal(command, "app-server");
+assert.deepEqual(args.slice(0, 2), ["--stdio", "--strict-config"]);
+for (const feature of [
+  "shell_tool",
+  "unified_exec",
+  "view_image",
+  "plugins",
+  "apps",
+  "multi_agent",
+  "hooks",
+])
+  assert.equal(args[args.indexOf(feature) - 1], "--disable");
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const next = async (method) => {
+  const message = JSON.parse((await lines.next()).value);
+  assert.equal(message.method, method);
+  assert.equal(message.jsonrpc, undefined);
+  return message;
+};
+const send = (message) => console.log(JSON.stringify(message));
+const notify = (method, params) => send({ method, params, emittedAtMs: 1 });
+const init = await next("initialize");
+assert.equal(init.params.capabilities.experimentalApi, false);
+send({
+  id: init.id,
+  result: {
+    userAgent: "fixture/0.179.0",
+    platformOs: "linux",
+    platformFamily: "unix",
+    codexHome: "/home/stage/.codex",
+  },
+});
+await next("initialized");
+const account = await next("account/read");
+assert.deepEqual(account.params, { refreshToken: false });
+send({
+  id: account.id,
+  result: {
+    requiresOpenaiAuth: true,
+    account:
+      scenario === "codex-login"
+        ? null
+        : { type: "chatgpt", email: "private message", planType: "plus" },
+  },
+});
+const model = "gpt-5.4";
+const effort = "high";
+const list = await next("model/list");
+send({ id: list.id, result: { data: [], nextCursor: "page2" } });
+const page = await next("model/list");
+assert.equal(page.params.cursor, "page2");
+send({
+  id: page.id,
+  result: {
+    data: [
+      {
+        id: model,
+        model,
+        displayName: model,
+        description: "Fixture",
+        defaultReasoningEffort: "low",
+        isDefault: false,
+        hidden: false,
+        supportedReasoningEfforts: [
+          { reasoningEffort: scenario === "codex-effort" ? "low" : effort, description: "Fixture" },
+        ],
+      },
+    ],
+    nextCursor: null,
+  },
+});
+const start = await next("thread/start");
+const policy = {
+  model,
+  modelProvider: "openai",
+  approvalPolicy: "never",
+  approvalsReviewer: "user",
+  cwd: "/review",
+};
+assert.deepEqual(start.params, {
+  ...policy,
+  ephemeral: true,
+  sandbox: "read-only",
+  config: { model_reasoning_effort: effort, web_search: "disabled" },
+  developerInstructions: start.params.developerInstructions,
+});
+const threadId = "thread";
+const thread = {
+  id: threadId,
+  sessionId: "session",
+  status: { type: "idle" },
+  source: "appServer",
+  createdAt: 1,
+  updatedAt: 1,
+  preview: "",
+  projectId: null,
+  ephemeral: true,
+  turns: [],
+  modelProvider: "openai",
+  model,
+  reasoningEffort: effort,
+  cwd: "/review",
+  cliVersion: "0.179.0",
+};
+notify("thread/started", { thread });
+send({
+  id: start.id,
+  result: {
+    thread,
+    ...policy,
+    reasoningEffort: scenario === "codex-substitute" ? "medium" : effort,
+    sandbox: { type: "readOnly", networkAccess: false },
+    instructionSources: [],
+  },
+});
+const prompt = await next("turn/start");
+const { input, outputSchema } = prompt.params;
+assert.deepEqual(prompt.params, { threadId, model, effort, input, outputSchema });
+const [{ text }] = input;
+assert.deepEqual(input, [{ type: "text", text, text_elements: [] }]);
+const worker = text.includes("Worker packet (JSON):\n");
+assert.equal(outputSchema.additionalProperties, false);
+assert.equal(!!outputSchema.properties.verdict, !worker);
+assert.equal(!!outputSchema.properties.path, worker);
+const packet = JSON.parse(
+  text.split(worker ? "Worker packet (JSON):\n" : "Review packet (JSON):\n")[1],
+);
+const turnId = "turn";
+const turn = { id: turnId, status: "inProgress", error: null, items: [] };
+const ids = { threadId, turnId };
+send({ id: prompt.id, result: { turn } });
+notify("turn/started", { threadId, turn });
+const user = { type: "userMessage", id: "input", clientId: null, content: input };
+notify("item/started", { ...ids, item: user, startedAtMs: 1 });
+notify("item/completed", { ...ids, item: user, completedAtMs: 2 });
+const base = {
+  turn: text.match(/Turn: (\S+)/)[1],
+  summary: worker ? "Replaced the line" : "Checked the patch",
+};
+let result;
+if (worker) {
+  assert.equal(packet.path, "a.txt");
+  const correction = packet.text === "fixed change\n";
+  if (correction) assert.match(text, /Correction context .*Try again/);
+  result = {
+    ...base,
+    tests: [],
+    path: scenario === "worker-codex-path" ? "b.txt" : packet.path,
+    text: correction ? "revised change\n" : "fixed change\n",
+  };
+} else {
+  assert.match(packet.diff, /\+(bad|fixed|revised) change/);
+  writeFileSync(`${sync}/reviewed`, packet.revision.to);
+  const revise = scenario === "worker-codex-revise" && packet.diff.includes("+fixed change");
+  result = {
+    ...base,
+    verdict: revise ? "revise" : "approve",
+    findings: revise
+      ? [{ severity: "blocking", title: "Try again", detail: "Not fixed", file: "a.txt", line: 1 }]
+      : [],
+  };
+}
+if (scenario === "codex-deny") {
+  send({
+    method: "item/commandExecution/requestApproval",
+    id: 75,
+    params: { ...ids, itemId: "x", startedAtMs: 3, command: "private message" },
+  });
+  assert.deepEqual(JSON.parse((await lines.next()).value), {
+    id: 75,
+    result: { decision: "decline" },
+  });
+  writeFileSync(`${sync}/denied`, "");
+}
+if (scenario === "codex-cross") result.turn = "other";
+const item = {
+  type: "agentMessage",
+  id: "answer",
+  phase: "final_answer",
+  text: JSON.stringify(result),
+};
+notify("item/started", { ...ids, item: { ...item, text: "" }, startedAtMs: 3 });
+notify("item/agentMessage/delta", { ...ids, itemId: item.id, delta: "private message" });
+const answer = () => notify("item/completed", { ...ids, item, completedAtMs: 4 });
+answer();
+if (
+  [
+    "codex-cancel",
+    "codex-restart",
+    "codex-stale",
+    "codex-timeout",
+    "worker-codex-pi",
+    "worker-codex-revise",
+  ].includes(scenario) &&
+  !existsSync(`${sync}/release`)
+) {
+  const released = Promise.withResolvers();
+  const watcher = watch(sync, () => {
+    if (existsSync(`${sync}/release`)) released.resolve();
+  });
+  writeFileSync(`${sync}/receipt`, "");
+  if (scenario === "codex-cancel" || scenario === "codex-restart") {
+    assert.deepEqual((await next("turn/interrupt")).params, ids);
+    writeFileSync(`${sync}/interrupted`, "");
+    process.exit(0);
+  }
+  await released.promise;
+  watcher.close();
+}
+if (scenario === "codex-duplicate") answer();
+if (scenario === "codex-reroute")
+  notify("model/rerouted", {
+    ...ids,
+    fromModel: model,
+    toModel: "substitute",
+    reason: "highRiskCyberActivity",
+  });
+notify("turn/completed", {
+  threadId,
+  turn: { ...turn, status: "completed", id: scenario === "codex-wrong" ? "wrong" : turnId },
+});
+assert.equal((await lines.next()).done, true);
+if (scenario === "codex-late") answer();
+if (scenario === "codex-crash") process.exit(2);

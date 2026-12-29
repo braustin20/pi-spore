@@ -80,6 +80,12 @@ describe("pipeline files", () => {
       "native review needs",
     );
     expect(refusal(review.replace('runtime = "antigravity"', ""))).toContain("effort requires");
+    const codex = review.replaceAll("antigravity", "codex").replace("gemini-helium", "gpt-5.4");
+    expect(refusal(codex, "project")).toContain("model is not allowed");
+    for (const wrong of ["openai/gpt-5.4", "openai-codex/gpt-5.4", "codex/auto"])
+      expect(refusal(codex.replace("codex/gpt-5.4", wrong))).toContain("native review needs");
+    expect(refusal(review.replace('"low"', '"high"'))).toContain("native review needs");
+    expect(refusal(codex.replace('"low"', '"max"'))).toContain("effort");
   });
   it("lets a project file win over a user file with the same id", async () => {
     write(userDir, "p", implementOnly("p"));

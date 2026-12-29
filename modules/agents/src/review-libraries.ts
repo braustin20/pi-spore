@@ -13,7 +13,7 @@ const library = Type.String({
 const elf = Type.String({ pattern: "Elf file type is (?:DYN|EXEC) " });
 const unsupported = () =>
   new Error(
-    "Unsupported Antigravity runtime. Use glibc Linux x64 or arm64, GNU readelf at /usr/bin/readelf, and standalone Node and agy binaries with system libraries.",
+    "Unsupported native runtime. Use glibc Linux x64 or arm64, GNU readelf at /usr/bin/readelf, and standalone binaries with system libraries.",
   );
 
 async function nodeScript(path: string) {
@@ -28,7 +28,7 @@ async function nodeScript(path: string) {
 }
 
 // Inspect ELF metadata, never run the CLI, its loader or ldd on the host.
-export async function reviewLibraries(binary: string, signal: AbortSignal) {
+export async function reviewLibraries(binary: string, signal: AbortSignal, relay: boolean) {
   const arch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : undefined;
   if (process.platform !== "linux" || !arch || !(await stat(binary)).isFile()) throw unsupported();
   const loader = arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1";
@@ -52,6 +52,7 @@ export async function reviewLibraries(binary: string, signal: AbortSignal) {
         !(await stat(path)).isFile() ||
         !(
           Check(library, basename(path)) ||
+          (name === "libz.so.1" && /^libz\.so\.1(?:\.[0-9]+)+\.zlib-ng$/.test(basename(path))) ||
           basename(path) === loader ||
           /^ld-[0-9.]+\.so$/.test(basename(path))
         )
@@ -59,12 +60,12 @@ export async function reviewLibraries(binary: string, signal: AbortSignal) {
         throw unsupported();
       return path;
     }
-    throw new Error(`Missing system library ${name} for the isolated Antigravity runtime`);
+    throw new Error(`Missing system library ${name} for the isolated native runtime`);
   };
   const mounts = new Map<string, string>();
   const needed = new Set<string>();
-  const files = new Set([process.execPath]);
-  if (!(await nodeScript(binary))) files.add(binary);
+  const files = new Set(relay ? [process.execPath] : []);
+  if (!relay || !(await nodeScript(binary))) files.add(binary);
   for (const file of files) {
     signal.throwIfAborted();
     const { stdout, stderr } = await run("/usr/bin/readelf", ["-Wld", "--", file], {
