@@ -172,6 +172,7 @@ export const OpenWorkspacePrRequest = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 256 }),
     body: Type.String({ maxLength: 65_536 }),
+    reviewRunId: Type.Optional(Type.String({ minLength: 1 })),
     ...ReviewAcceptance.properties,
   },
   { additionalProperties: false },

@@ -320,7 +320,8 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   full output. Failed attempts stay in the summary even after a successful retry. Only matching
   successful `TaskPrPage` results count, once per offset. Completion needs a consistent total and a chain
   from zero through every `nextOffset` to a final page in the loaded history. Neither evidence text nor a live
-  execution preview counts. This describes reads only. `decide_task_pr` always stands alone.
+  execution preview counts. A privacy refusal shows the handoff to Home without counting a page.
+  This describes reads only. `decide_task_pr` always stands alone.
   Open disclosures and summary focus follow calls by id and Thinking by message and block position as groups
   change. When a focused, closed item joins a group, focus moves to the group summary without opening it.
   Disclosure state and focus survive reconnects, not reloads.
@@ -496,7 +497,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
     reverse, surprising without context, and a real trade-off; other decisions go in the card, the brief, the PR,
     or the architecture doc; a project with no ADR folder gets none. The orchestrator, coordinator, planner, stage
     worker, and reviewer rules each point at those tests.
-  - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review?, previousRunId?, freshWorker? }`, only in the orchestrator chat (`worker` kind,
+  - `start_pipeline` `{ brief, pipeline?, name?, bugFix?, review?, previousRunId?, contributingRunIds?, freshWorker? }`, only in the orchestrator chat (`worker` kind,
     no run role; ADR 0162, ADR 0265). `bugFix` (default `false`) marks a slice that fixes an observed bug (ADR 0206).
     `review: { tests: TestProof[] }` requests single-pass independent review and gates without a worker (section 8).
     The tool posts `POST /api/bridge/pipelines` with the tool call id as receipt. A new pass ends the turn
@@ -987,7 +988,7 @@ gates pass (ADR 0158, ADR 0265).
   run gets the lane's name. `bugFix` (column `bug_fix`, default false) marks a run that fixes an observed bug; the
   view shows `bugFix: true` only then (ADR 0206).
 - **From the orchestrator** (ADR 0162). The bridge route `POST /api/bridge/pipelines`
-  `{ brief, pipeline?, name?, bugFix?, previousRunId?, freshWorker?, review?, taskReview? }` reads
+  `{ brief, pipeline?, name?, bugFix?, previousRunId?, contributingRunIds?, freshWorker?, review?, taskReview? }` reads
   `brief` as an artifact path of the caller's workspace (404 `brief_not_found`) and calls `PipelinesKey.start` with
   `pipeline` (`pr-conflict` for conflict briefs, otherwise `default`) and the caller as the asking chat.
   Side chats are refused (403 `read_only_chat`), as are planner workspaces (403 `planner_workspace` at the
@@ -1050,7 +1051,7 @@ gates pass (ADR 0158, ADR 0265).
     Reviewers cannot run Git to retrieve old or deleted content. If their permitted reads cannot establish
     both sides of a change or complete a visual check, they must explain the gap and withhold the digest.
     The PR then lacks coverage. The digest attests inspection; it cannot prove that the reviewer looked.
-  - For changed work `PipelinesKey.reviewedPr` requires the newest pass to have started after the decline.
+  - For changed work `PipelinesKey.reviewedPr` requires the selected pass to have started after the decline.
     It rechecks the comparison, inventory and clean revision. Incomplete coverage or unresolved findings cannot
     authorize publication. Recorded exceptions remain subject to the responsible-agent rules below.
 - **Reuse** (ADR 0158, ADR 0271). `PipelinesKey.start` accepts `previousRunId` for corrections. A stage with
@@ -1156,7 +1157,7 @@ gates pass (ADR 0158, ADR 0265).
   runs the blocked step again: it marks the turn and wakes the job, so the step runs once more after it settles.
   Retrying a failed turn does not start a correction.
 - **Logical runs** ([ADR 0271](decisions/0271-linked-pipeline-passes.md)). Each new task stores its own ID as
-  `root_id`. An intentional correction stores that root and the newest pass as `previous_run_id`. A unique index
+  `root_id`. An intentional correction stores that root and its own latest pass as `previous_run_id`. A unique index
   prevents forks. Before dispatch and again at insert, verify every link back to a self-rooted pass in the same
   workspace. Check the owning chat or lane coordinator and the authorized lane launch.
   Reuse a compatible open worker unless `freshWorker` requests a new chat. Keep tests, proofs and review context
@@ -1189,8 +1190,11 @@ gates pass (ADR 0158, ADR 0265).
     worker summaries, and failed check/pipeline statuses untouched.
   - Ordinary review runs on clean Git branches also capture comparison evidence so unchanged commits reuse valid
     review and gate evidence without repeat review (including after a PR decline with title or body edits only).
-    Follow-up `revise` and cumulative review runs automatically retain earlier contributing tests and regression proof
-    links across single workspaces and integrated run lanes. A matching review-only request returns the passed
+    Linked passes, including review-only corrections, carry prior tests and proofs. Use `contributingRunIds` to
+    include separate completed passes in the comparison without joining their histories. Distinct regression
+    proofs survive even when test names match. Planned work and integrated lanes keep their required evidence.
+    `open_pr` and `open_run_pr` accept `reviewRunId` to identify the exact review. Recheck that pass at approval,
+    not an unrelated later pass. Selection never extends a grant. A matching review-only request returns the passed
     ID without dispatch. Verify the clean head, resolved base tips and merge base, full diff and omissions,
     brief, tests and proof contents, independent reports and actual attempts for all required gates. Neither a
     passing badge nor a lane approval alone covers an integration. Missing evidence, changed scope, a different
@@ -2437,6 +2441,10 @@ Requirements R9.
     Read from offset zero through every page of the scope, plan attachments, lanes, proposal, reviews, tests,
     proofs, gate results and cumulative diff. The server records the contiguous range served, not comprehension.
     It never sends raw sessions, gate logs or chat history. Unreadable evidence goes manual rather than being cut.
+    If the privacy check withholds the packet, recheck the caller and pending version before switching to manual.
+    Only that inspection receives `409 task_pr_privacy`. Its tool stops with the same fixed reason as Home, not
+    a page or a sample of the match. The user reviews the existing approval. No retry, decision or extra question.
+    A stale version, prior decision or takeover still gives `task_pr_stale`; access failures disclose no reason.
   - One explicit `open` or `open-and-merge` within the user's ceiling needs complete inspection and unchanged
     evidence. `refer` gives a public reason. Missing evidence, revocation, changed chats, cancellation, delivery
     failure, a turn without a decision or an interrupted inspection at restart leave the original manual route.
@@ -3150,9 +3158,13 @@ R11.
     inspection packet so the Project Agent exercises engineering judgment within the user's publication ceiling
     without automatic Home fallback solely because of a `revise` verdict or local diagnostic failure. Mandatory checks
     and all genuine security, ceiling, and revocation boundaries remain strictly enforced.
-  - The inspection privacy check treats simple token factory calls and interpolated authorization headers in diff lines
-    as code, not literal credentials. It scans proposal text and attachments separately. A suspected secret or
-    private path sends the proposal to Home with a privacy notice instead of returning a partial diff.
+  - The inspection privacy check scans all metadata, attachments and the full diff before returning any page.
+    Simple token factory calls and interpolated authorization headers in diff lines keep their runtime labels
+    out of the credential scan. A standalone camel-case `…Token` property reading a simple identifier's `.token`
+    also qualifies only in TypeScript object literals. Use the structured hunks behind the certified diff, not
+    file names inferred from text. Parse the pinned source at each matching line (both sides for context).
+    Missing, unreadable, oversized or ambiguous source cannot establish an exception. Scan the rest unchanged,
+    including adjacent credentials and private paths. Never redact or shorten the packet.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run

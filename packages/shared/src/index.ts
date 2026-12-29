@@ -118,6 +118,7 @@ export {
   RunningItem,
   StartBridgeRunRequest,
   StepAnswer,
+  TASK_PR_PRIVACY,
   TakeOverTaskPr,
   TaskPrPage,
   TaskPrProposalStatus,

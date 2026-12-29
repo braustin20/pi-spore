@@ -3,6 +3,7 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerStageRequest,
   AskStageRequest,
+  FileDiff,
   LatestPipeline,
   PipelineRun,
   PipelineTurn,
@@ -50,6 +51,8 @@ export interface StartRunRequest {
   workerModel?: string;
   /** Exact finished pass to correct. Independent of worker reuse. */
   previousRunId?: string;
+  /** Other finished passes in the proposed comparison. Not correction links. */
+  contributingRunIds?: string[];
   freshWorker?: boolean;
   /**
    * A run of the same workspace whose test manifest this run starts with, so a redo keeps the earlier tests and their
@@ -108,6 +111,7 @@ export interface TaskPrEvidence extends TaskPrContext {
   headId: string;
   mergeBase: string;
   comparison: string;
+  comparisonFiles?: FileDiff[];
   pipeline: PipelineRun;
   gates: Record<string, { hash: string; repeatable: boolean; localOnly?: true }>;
   sessions: { agentId: string; session: string; models: string[] }[];
@@ -138,12 +142,13 @@ export interface TaskPrReviews {
   setTaskPrReader(reader: TaskPrReader): void;
   /** Recheck the source and reserve the replacement in the transaction starting review. */
   reviewAdvance(advance: TaskBaseAdvance, started: (id: string) => void): Promise<void>;
-  /** Newest exact certification only. Supply the proposal digest again before dispatch. Never permission to send. */
+  /** Pin the certification by ID at filing and by digest before dispatch. Never permission to send. */
   taskPrEvidence(
     workspaceId: string,
     expectedDigest?: string,
     acceptance?: { caller: BridgeCaller; input?: ReviewAcceptance },
     issue?: (issue: TaskPrIssue) => void,
+    reviewRunId?: string,
   ): Promise<TaskPrEvidence | undefined>;
 }
 export const TaskPrReviewsKey = defineInterface<TaskPrReviews>("pipelines", "task-pr-reviews");
@@ -169,13 +174,13 @@ export interface Pipelines {
   ): void;
   /** A dirty checkout observed at filing cannot reuse its old evidence after cleanup. */
   invalidateReview(workspaceId: string): void;
-  /** Verifies and optionally records a responsible-agent decision on the newest review matching `current`. */
+  /** Verifies and optionally records a responsible-agent decision on the selected review. */
   reviewEvidence(
     workspaceId: string,
     caller: BridgeCaller,
     current: PrRevision,
     acceptance?: ReviewAcceptance,
-    options?: { afterDecline?: PrDecline; require?: boolean },
+    options?: { afterDecline?: PrDecline; require?: boolean; reviewRunId?: string },
   ): Promise<PrReviewEvidence | undefined>;
   /** Validates and records a responsible-agent decision on a lane's reviewed pipeline before merge. */
   acceptLaneReview(
@@ -184,7 +189,7 @@ export interface Pipelines {
     acceptance?: ReviewAcceptance,
   ): Promise<ReviewDecision | undefined>;
   /** True when a valid review covers this clean PR diff after the decline (or unchanged). */
-  reviewedPr(decline: PrDecline, current: PrRevision): Promise<boolean>;
+  reviewedPr(decline: PrDecline, current: PrRevision, reviewRunId?: string): Promise<boolean>;
   /**
    * Starts a run as `POST /api/pipelines/workspaces/:id/runs` does, with the same errors: 409 `workspace_not_active`,
    * 409 `pipeline_running`, 404 `pipeline_not_found`, 422 `bad_pipeline`.

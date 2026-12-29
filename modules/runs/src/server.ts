@@ -1185,9 +1185,10 @@ export const runsModule: ServerModule = {
             caller,
             { line: run.line, base: run.base, headId },
             acceptance,
+            request.reviewRunId ? { reviewRunId: request.reviewRunId } : undefined,
           )
         : undefined;
-      const propose = await preparePr?.(caller, acceptance);
+      const propose = await preparePr?.(caller, acceptance, evidence?.runId);
       const approval = host.store.transaction(() => {
         // The workspace check awaits, so a second request can ask and the user can cancel meanwhile. Refuse on the
         // fresh row, so one request files and a cancelled run files nothing.

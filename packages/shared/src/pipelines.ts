@@ -82,6 +82,10 @@ export type PipelineView = Static<typeof PipelineView>;
 export const PipelineList = Type.Object({ pipelines: Type.Array(PipelineView) });
 export type PipelineList = Static<typeof PipelineList>;
 
+const ContributingRunIds = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
+);
+
 const Correction = {
   previousRunId: Type.Optional(Type.String({ minLength: 1 })),
   freshWorker: Type.Optional(Type.Boolean()),
@@ -170,6 +174,7 @@ export const defaultPipelineForBrief = (brief: string) =>
 export const BridgeStartPipelineRequest = Type.Object(
   {
     ...Correction,
+    contributingRunIds: ContributingRunIds,
     brief: Type.String({ minLength: 1 }),
     pipeline: Type.Optional(Type.String({ minLength: 1 })),
     name: RunName,
@@ -378,6 +383,7 @@ export const PipelineRun = Type.Object({
   rootId: Type.Optional(Type.String()),
   stoppedAt: Type.Optional(Type.Integer()),
   previousRunId: Type.Optional(Type.String()),
+  contributingRunIds: ContributingRunIds,
   headId: Type.Optional(Type.String()),
   workspaceId: Type.String(),
   pipelineId: Type.String(),
@@ -422,6 +428,7 @@ export type PipelineRun = Static<typeof PipelineRun>;
 /** Trusted server-assembled review evidence shown separately from editable PR text and untrusted lane notes. */
 export const PrReviewEvidence = Type.Object(
   {
+    contributingRunIds: ContributingRunIds,
     runId: Type.String({ minLength: 1 }),
     pipelineId: Type.String({ minLength: 1 }),
     state: Type.Union([

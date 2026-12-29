@@ -117,6 +117,12 @@ const ErrorBody = Type.Object({
 /** An error the model should read: what failed and what the server said. */
 export class BridgeError extends Error {
   override name = "BridgeError";
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
 }
 
 /** Calls the bridge routes (`/api/bridge/...`) with the agent's token. */
@@ -163,8 +169,9 @@ export class BridgeClient {
       throw new BridgeError(`pi-spore sent a non-JSON answer (${response.status}) to ${path}`);
     }
     if (!response.ok) {
-      const detail = Check(ErrorBody, body) ? `${body.error.message} (${body.error.code})` : text;
-      throw new BridgeError(`pi-spore refused ${path}: ${detail}`);
+      const error = Check(ErrorBody, body) ? body.error : undefined;
+      const detail = error ? `${error.message} (${error.code})` : text;
+      throw new BridgeError(`pi-spore refused ${path}: ${detail}`, error?.code);
     }
     if (!Check(schema, body)) {
       const why = Errors(schema, body)

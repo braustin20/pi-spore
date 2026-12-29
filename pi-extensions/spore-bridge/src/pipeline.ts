@@ -8,6 +8,14 @@ import Type from "typebox";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
 import { TestProof } from "./report.js";
 
+const contributingRunIds = Type.Optional(
+  Type.Array(Type.String({ minLength: 1 }), {
+    uniqueItems: true,
+    description:
+      "Exact completed passes contributing to this comparison, separate from correction links. Include every contributing slice, not unrelated work.",
+  }),
+);
+
 const PipelineRunAnswer = Type.Object({
   run: Type.Object({
     id: Type.String(),
@@ -117,6 +125,10 @@ export function registerPipelineTools(
         }),
       ),
       pipeline: Type.String({ minLength: 1 }),
+      previousRunId: Type.Optional(
+        Type.String({ minLength: 1, description: "Exact tip of the logical task to review again" }),
+      ),
+      contributingRunIds,
       brief: Type.String({
         minLength: 1,
         description: "Workspace artifact for the complete PR brief",
@@ -189,6 +201,7 @@ export function registerPipelineTools(
     ],
     parameters: Type.Object({
       brief: Type.String({ minLength: 1, description: "Artifact path of the brief" }),
+      contributingRunIds,
       previousRunId: Type.Optional(
         Type.String({
           minLength: 1,

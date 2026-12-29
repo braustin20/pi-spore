@@ -946,11 +946,12 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
         line: string,
         base: string,
         headId: string | null,
+        reviewRunId?: string,
       ) => {
         if (!headId || decline.line !== line || decline.base !== base) throw staleProposal();
         if (
           decline.headId !== headId &&
-          !(await pipelines.reviewedPr(decline, { line, base, headId }))
+          !(await pipelines.reviewedPr(decline, { line, base, headId }, reviewRunId))
         )
           throw new ApiError(
             409,
@@ -989,7 +990,13 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
                 request.base !== (await baseOf(workspace))
               )
                 throw staleProposal();
-              pinned = await requireReview(decline, line, request.base, headId);
+              pinned = await requireReview(
+                decline,
+                line,
+                request.base,
+                headId,
+                (approval.subject as WorkspacePrSubject).evidence?.runId,
+              );
             }
           }
           if (approval) {
@@ -1008,7 +1015,7 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
                 { workspaceId, agentId: approval.agentId },
                 { line, base: request.base, headId },
                 undefined,
-                { require: true },
+                { require: true, reviewRunId: filed.runId },
               );
               if (!isDeepStrictEqual(verified, filed)) throw staleProposal();
               pinned = headId;
@@ -1173,10 +1180,11 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
               {
                 ...(changedAfterDecline && decline && { afterDecline: decline }),
                 require: changedAfterDecline,
+                ...(request.reviewRunId && { reviewRunId: request.reviewRunId }),
               },
             )
           : undefined;
-        const propose = await preparePr(caller, acceptance);
+        const propose = await preparePr(caller, acceptance, evidence?.runId);
         if (declined(workspace.id)?.approvalId !== decline?.approvalId) throw staleProposal();
         refuseOpenPr(workspace.id);
         refusePending(workspace.id);

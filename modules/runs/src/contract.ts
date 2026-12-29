@@ -98,6 +98,7 @@ export interface Runs {
     prepare?: (
       caller: BridgeCaller,
       acceptance?: ReviewAcceptance,
+      reviewRunId?: string,
     ) => Promise<((approval: Approval) => void) | undefined>,
     needsReviewedUpdate?: (workspaceId: string) => boolean,
   ): void;

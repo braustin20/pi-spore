@@ -286,6 +286,102 @@ async function refinement(script: Record<string, unknown[]>, test = "pass", home
 }
 
 describe("reviewing a declined PR", () => {
+  it("corrects a task across an unrelated pass without adopting its tests or allowing forks", async () => {
+    const { run, call, edit } = await refinement({
+      worker: [DONE, { summary: "Other", tests: [{ name: "other" }] }, DONE],
+      reviewer: [REVISE, approve, approve],
+    });
+    edit("change");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await run(work);
+    const correction = { ...work, previousRunId: first.id };
+    const fixed = await run(correction);
+    expect(fixed).toMatchObject({ state: "passed", rootId: first.id, tests: DONE.tests });
+    await json(await call("POST", "pipelines", correction), 409);
+    await json(
+      await call("POST", "workspace/pr", { title: "Old", body: "Text", reviewRunId: first.id }),
+      409,
+    );
+  }, 20000);
+
+  it("pins a selected review through preparation and approval across unrelated runs", async () => {
+    const { run, call, edit, server } = await refinement({
+      worker: [DONE, DONE, DONE],
+      reviewer: [approve, approve, approve],
+    });
+    edit("change");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await run(work);
+    expect((await run({ ...review, previousRunId: first.id })).id).toBe(first.id);
+    expect((await run({ ...review, contributingRunIds: [first.id] })).id).toBe(first.id);
+    const { approval } = await json<{ approval: Approval }>(
+      await call("POST", "workspace/pr", {
+        title: "Selected",
+        body: "Text",
+        reviewRunId: first.id,
+      }),
+      201,
+    );
+    expect((approval.subject as WorkspacePrSubject).evidence?.runId).toBe(first.id);
+    await run(work);
+    await json(await decide(server, approval.id, "approve", {}));
+    expect(prCreates()).toHaveLength(1);
+  }, 20000);
+
+  it("keeps same-name regression proofs distinct and never borrows one for another bug", async () => {
+    const other = { name: "adds", regression: true, proof: "other.md" };
+    const { run, call, edit } = await refinement({
+      worker: [REGRESSION, { summary: "Other", tests: [other] }],
+      reviewer: Array(4).fill(approve),
+    });
+    edit("fix");
+    for (const path of ["proofs/adds.md", other.proof])
+      await json(
+        await call("POST", "artifacts", { scope: "workspace", path, content: "Fail then pass" }),
+      );
+    const work = { brief, pipeline: "light", bugFix: true };
+    const first = await run(work);
+    const second = await run(work);
+    const missing = await run({ ...review, bugFix: true });
+    expect(missing.state).toBe("failed");
+    const both = await run({ ...review, bugFix: true, contributingRunIds: [first.id, second.id] });
+    expect(both).toMatchObject({ state: "passed", tests: [...REGRESSION.tests, other] });
+    expect(
+      (await run({ ...review, bugFix: true, contributingRunIds: [second.id, first.id] })).id,
+    ).toBe(both.id);
+    await json(await ask(call), 201);
+  }, 20000);
+
+  it("links a fresh review of changed scope between implementation and correction", async () => {
+    const { run, call, edit } = await refinement({
+      worker: [DONE, DONE],
+      reviewer: [approve, REVISE, approve],
+    });
+    edit("initial");
+    const work = { brief, pipeline: "light" };
+    const first = await run(work);
+    await json(
+      await call("POST", "artifacts", {
+        scope: "workspace",
+        path: brief,
+        content: "Changed scope",
+      }),
+    );
+    const fresh = await run({ ...review, previousRunId: first.id });
+    expect(fresh).toMatchObject({
+      rootId: first.id,
+      previousRunId: first.id,
+      state: "changes_requested",
+    });
+    expect(fresh.workerAgentId).toBeUndefined();
+    edit("correction");
+    const fixed = await run({ ...work, previousRunId: fresh.id });
+    expect(fixed).toMatchObject({ rootId: first.id, previousRunId: fresh.id, state: "passed" });
+    await json(await ask(call), 201);
+  }, 20000);
+
   it("reuses a complete implementation review when preparing the same PR", async () => {
     const { workspace, edit, run, call } = await refinement({
       worker: [DONE],

@@ -671,6 +671,34 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     expect((await getRun(ordinary, ordRun.id)).state).toBe("changes_requested");
   });
 
+  it("revalidates only the selected task's contributors after a separate pass", async () => {
+    const approve = { summary: "Reviewed", verdict: "approve" };
+    const { server, origin, workspaceId, path, host } = await taskPrSetup({
+      name: "separate-tasks",
+      script: { worker: [DONE, DONE], reviewer: [approve, approve] },
+    });
+    writeFileSync(join(path, "a.txt"), "change\n");
+    git(path, "commit", "-qam", "change");
+    const call = asAgent(server, origin.agentId, workspaceId);
+    const launch = async (brief: string) => {
+      await json(
+        await call("POST", "artifacts", { scope: "workspace", path: brief, content: brief }),
+      );
+      const { run } = await json<{ run: PipelineRun }>(
+        await post(server, origin, { pipeline: "light", brief }, brief, "pipelines"),
+        201,
+      );
+      return untilEnded(server, run.id);
+    };
+    const first = await launch("first.md");
+    const reviews = host.use(TaskPrReviewsKey);
+    const evidence = await reviews.taskPrEvidence(workspaceId);
+    expect(evidence?.pipeline.id).toBe(first.id);
+    const second = await launch("second.md");
+    expect(second.state).toBe("passed");
+    expect(await reviews.taskPrEvidence(workspaceId, evidence?.digest)).toEqual(evidence);
+  }, 20000);
+
   it("accepts an attributed legacy Task PR revise only with complete pinned evidence", async () => {
     // Old runs recorded explicit successes only on retries, not on first-try passes.
     const repeat = "repeatable_test = true\n";

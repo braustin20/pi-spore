@@ -383,6 +383,12 @@ export function registerCardTools(
         maxLength: 65_536,
         description: "The PR body: what changed, what was tested, what the user must decide",
       }),
+      reviewRunId: Type.Optional(
+        Type.String({
+          minLength: 1,
+          description: "Exact pass covering the full PR diff when tasks share this workspace",
+        }),
+      ),
       ...ReviewAcceptanceFields,
     }),
     async execute(toolCallId, params, signal) {

@@ -14,7 +14,9 @@ like unrelated failures. A count of jobs says nothing about how much of the fina
 ## Decision
 
 Keep each pass addressable. Store its root and, for a correction, the exact predecessor. Only the owner can
-extend the newest completed pass. One predecessor has at most one successor. Never group by chat, workspace,
+extend the tip of their own history, even across intervening tasks. One predecessor has at most one successor.
+A review may cover several explicitly named contributors without linking their histories. Pin the selected
+review at filing and verify its scope again at publication. Never group by chat, workspace,
 time or title. Legacy runs stand alone. A fresh worker does not break the link. Always use fresh reviewers.
 
 A reviewer requesting changes ends the pass, not the task. With green gates report Changes requested and wait

@@ -23,6 +23,7 @@ import type {
   TaskPrRecord,
   TaskUpdate,
 } from "@pi-spore/shared";
+import { TASK_PR_PRIVACY } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   config,
@@ -664,6 +665,7 @@ async function taskReviewFixture(
     direct?: boolean;
     initialAnswer?: "yes" | "no" | "feedback";
     reviewFinding?: "minor" | "blocking";
+    brief?: string;
   } = {},
 ) {
   const integrated = mode === "integration";
@@ -812,7 +814,7 @@ async function taskReviewFixture(
     await call("POST", "artifacts", {
       scope: "workspace",
       path: "brief.md",
-      content: "Review cache",
+      content: options.brief ?? "Review cache",
     }),
   );
   const run = host.use(RunsKey).runOf(workspaceId);
@@ -1409,12 +1411,113 @@ it("delivers the complete diff for runtime token expressions", async () => {
   await json(await decide());
 });
 
+const field = (value: string) => ["  bridgeToken", `${value},`].join(": ");
+const reference = field("live.token");
+const binding = `const options = {\n${reference}\n};\n`;
+
+async function inspectBinding({
+  extra = "",
+  body = "Full proposal",
+  brief,
+  other,
+}: {
+  extra?: string;
+  body?: string;
+  brief?: string;
+  other?: string;
+} = {}) {
+  const fx = await taskReviewFixture("ordinary", true, brief ? { brief } : { direct: true });
+  if (other) fx.edit(fx.path, other);
+  writeFileSync(join(fx.path, "options.ts"), binding + extra);
+  git(fx.path, "add", "options.ts");
+  git(fx.path, "commit", "-qm", "Wire options");
+  await fx.launch(false);
+  return { ...fx, ...(await fx.propose(body)) };
+}
+
+it("delivers the complete task PR when the only credential-shaped text is a token member", async () => {
+  const { inspect, decide, claims } = await inspectBinding();
+  const packet = await inspect();
+  expect(packet).toContain(`+const options = {\n+${reference}\n+};`);
+  for (const part of ["Full proposal", "Add caching", "Inspected", "succeeded"])
+    expect(packet).toContain(part);
+  await json(await decide());
+  expect(claims).toHaveLength(1);
+});
+
 it("keeps the whole inspection private when a literal follows runtime expressions", async () => {
-  const { read, server } = await proposeAuthSource(["Bearer", "synthetic-value"].join(" "));
-  await json(await read(0), 409);
+  const { read, server, ref, decide } = await proposeAuthSource(
+    ["Bearer", "synthetic-value"].join(" "),
+  );
+  const response = await json(await read(0), 409);
+  const { reason } = await onlyProposal(server);
+  expect(reason).toContain("privacy");
+  expect(response).toEqual({ error: { code: "task_pr_privacy", message: reason } });
+  expect(reason).toContain("Home");
+  expect(reason).not.toContain("synthetic");
+  for (const late of [await read(0), await decide()])
+    expect(await json(late, 409)).toMatchObject({ error: { code: "task_pr_stale" } });
+  expect(await onlyProposal(server)).toMatchObject({ ...ref, state: "manual", reason });
+  await json(
+    await server.request("POST", `/api/attention/approvals/${ref.approvalId}/decline`, {}),
+  );
+});
+
+it.each([
+  { kind: "ambiguous dotted value", extra: `const other = {\n${field("alpha.beta")}\n};` },
+  { kind: "string", extra: `const example = \`\n${reference}\n\`;` },
+  { kind: "comment", extra: `/*\n${reference}\n*/` },
+  {
+    kind: "nested literal",
+    extra: `const other = {\n${reference}\n  auth: { ${field('"synthetic"')} },\n};`,
+  },
+  { kind: "private path", extra: ["// ", "home", "sample", "data"].join("/") },
+  { kind: "non-source file", other: binding },
+  { kind: "proposal", body: binding },
+  { kind: "attachment", brief: binding },
+])("withholds even page one for mixed evidence: $kind", async (item) => {
+  const { read, server, claims, ref, adviser } = await inspectBinding({
+    ...item,
+    body: "scope ".repeat(1500) + (item.body ?? ""),
+  });
+  const attempt = (version: string, proof?: string) =>
+    post(server, adviser, { ...ref, version, offset: 0 }, "", "task-pr/read", proof);
+  expect(await json(await attempt(ref.version, "wrong"), 403)).toMatchObject({
+    error: { code: "wrong_chat" },
+  });
+  expect(await json(await attempt("0".repeat(64)), 409)).toMatchObject({
+    error: { code: "task_pr_stale" },
+  });
+  const response = await json(await read(0), 409);
+  expect(response).toEqual({
+    error: { code: "task_pr_privacy", message: TASK_PR_PRIVACY },
+  });
   expect(await onlyProposal(server)).toMatchObject({
+    ...ref,
     state: "manual",
-    reason: expect.stringContaining("privacy"),
+    reason: TASK_PR_PRIVACY,
+  });
+  expect(claims).toHaveLength(0);
+});
+
+it("does not disclose a privacy outcome if takeover wins during the first read", async () => {
+  const { ref, server, read, host } = await inspectBinding({ extra: `/*\n${reference}\n*/` });
+  const reviews = host.use(TaskPrReviewsKey);
+  const verify = reviews.taskPrEvidence;
+  vi.spyOn(reviews, "taskPrEvidence").mockImplementationOnce(async (...args) => {
+    const evidence = await verify(...args);
+    await json(
+      await server.request("POST", `/api/github-pr/proposals/${ref.approvalId}/takeover`, {
+        version: ref.version,
+      }),
+    );
+    return evidence;
+  });
+  expect(await json(await read(0), 409)).toMatchObject({ error: { code: "task_pr_stale" } });
+  expect(await onlyProposal(server)).toMatchObject({
+    ...ref,
+    state: "manual",
+    reason: "User took over.",
   });
 });
 

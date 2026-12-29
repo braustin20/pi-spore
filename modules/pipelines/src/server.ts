@@ -216,6 +216,7 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN head_id TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN reuse_worker INTEGER NOT NULL DEFAULT 0",
   "CREATE UNIQUE INDEX pipelines_one_successor ON pipelines_runs(previous_run_id) WHERE root_id IS NOT NULL",
+  "ALTER TABLE pipelines_runs ADD COLUMN contributors TEXT",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -269,6 +270,7 @@ interface RunRow {
   review_invalid: number;
   head_id: string | null;
   reuse_worker: number;
+  contributors: string | null;
   previous_run_id: string | null;
   fix_base: string | null;
   blocked_sent: string | null;
@@ -285,6 +287,9 @@ interface RunRow {
   created_at: number;
   ended_at: number | null;
 }
+
+const contributorsOf = (run: RunRow): string[] => JSON.parse(run.contributors ?? "[]");
+const testsOf = (run: RunRow): TestProof[] => JSON.parse(run.tests);
 
 // The work's plan receipt survives even when a fix invalidates the review.
 const storedPr = (
@@ -492,6 +497,7 @@ const runToView = (
   workspaceId: row.workspace_id,
   pipelineId: row.pipeline_id,
   ...(row.root_id && { rootId: row.root_id }),
+  ...(row.contributors && { contributingRunIds: contributorsOf(row) }),
   ...(row.root_id && row.previous_run_id && { previousRunId: row.previous_run_id }),
   ...(row.head_id && { headId: row.head_id }),
   ...(row.stopped_at !== null && { stoppedAt: row.stopped_at }),
@@ -523,21 +529,20 @@ const runToView = (
   ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
 });
 
-/**
- * Adds reported tests to the manifest by name. A repeated name takes the new fields and keeps a proof it does not
- * replace. No test is removed, and a regression test stays one, so a later report cannot drop its proof check.
- */
 function mergeTests(manifest: readonly TestProof[], reported: readonly TestProof[]): TestProof[] {
-  const byName = new Map(manifest.map((test) => [test.name, test]));
+  const tests = [...manifest];
   for (const test of reported) {
-    const known = byName.get(test.name);
-    byName.set(test.name, {
-      ...known,
-      ...test,
-      ...(known?.regression ? { regression: true } : {}),
-    });
+    const index = tests.findIndex(
+      (known) =>
+        known.name === test.name &&
+        (!known.regression || !test.regression || known.proof === test.proof),
+    );
+    const known = tests[index];
+    if (!known) tests.push(test);
+    else if (test.regression) tests[index] = test;
+    else if (!known.regression) tests[index] = { ...known, ...test };
   }
-  return [...byName.values()];
+  return tests;
 }
 
 const BUG_FIX_TESTS =
@@ -1568,8 +1573,11 @@ export const pipelinesModule: ServerModule = {
         laneLookup?.(run.workspace_id)?.runGates ?? runGatesLookup?.(run.workspace_id) ?? [],
       );
       // A switch to a user pipeline cannot turn an inherited gate into a waivable diagnostic.
-      if (run.root_id && run.previous_run_id) {
-        for (const name of mandatoryGates(requireRun(run.previous_run_id))) runGates.add(name);
+      const sources = contributorsOf(run);
+      if (!run.contributors && run.root_id && run.previous_run_id)
+        sources.push(run.previous_run_id);
+      for (const id of sources) {
+        for (const name of mandatoryGates(requireRun(id))) runGates.add(name);
       }
       const isLocalOnly = (a: (typeof gates)[number]) =>
         !!a.localOnly && run.source === "user" && !runGates.has(a.name);
@@ -1684,7 +1692,7 @@ export const pipelinesModule: ServerModule = {
           const comparison = await inventory(location, base);
           if (target && comparison.from !== base)
             throw new Error("Expected the pinned comparison commit");
-          return renderDiff(ops, location, base, comparison);
+          return renderDiff(ops, location, base, comparison, review.task?.remote.kind === "open");
         };
         const remote = review.task?.remote;
         const diff = await compare(target?.baseOid ?? remote?.baseOid ?? review.base);
@@ -1812,11 +1820,17 @@ export const pipelinesModule: ServerModule = {
     };
 
     const coverage = async (run: RunRow, laneApproval: boolean) => {
-      const tests = contributingTests(run.workspace_id, []);
+      const tests = contributingTests(run);
       if (laneApproval && run.bug_fix && !tests.some((test) => test.regression))
         throw unavailable();
       const hash = createHash("sha256").update(
-        JSON.stringify([rootBrief(run), run.brief, run.bug_fix, tests]),
+        JSON.stringify([
+          rootBrief(run),
+          run.brief,
+          run.bug_fix,
+          tests,
+          ...(run.contributors ? [contributorsOf(run)] : []),
+        ]),
       );
       for (const test of tests) {
         if (!test.regression) continue;
@@ -2005,7 +2019,7 @@ export const pipelinesModule: ServerModule = {
           if (!configured.model || configured.model !== task.reviewers[stage.name])
             throw unavailable();
         }
-        return tasks.certify(
+        const certified = await tasks.certify(
           task,
           effectiveRun,
           snapshot,
@@ -2014,6 +2028,9 @@ export const pipelinesModule: ServerModule = {
           diff.text,
           options?.acceptance,
         );
+        // Only the rendered text belongs in the digest. Keep its line provenance for inspection.
+        if (diff.comparisonFiles) certified.evidence.comparisonFiles = diff.comparisonFiles;
+        return certified;
       }
       await verifyOmissions(run, review, inventory, "PR");
       await verifyResolution(run, review, review.headId);
@@ -2046,6 +2063,41 @@ export const pipelinesModule: ServerModule = {
         workspaceId,
       );
 
+    const selectedRun = (workspaceId: string, id?: string) => {
+      const run = id ? loadRun(id) : newestRun(workspaceId);
+      return run?.workspace_id === workspaceId ? run : undefined;
+    };
+
+    const coveredIds = (run: RunRow) => {
+      const ids = new Set(contributorsOf(run));
+      for (const manifest of prOf(run)?.task?.material?.manifests ?? []) {
+        if (manifest.workspaceId === run.workspace_id) ids.add(manifest.runId);
+      }
+      ids.add(run.id);
+      return ids;
+    };
+
+    // A later pass touching this evidence supersedes it. Independent tasks do not.
+    const currentEvidence = (run: RunRow) => {
+      if (!isDeepStrictEqual(loadRun(run.id), run)) return false;
+      const scope = coveredIds(run);
+      return !host.store
+        .all<RunRow>(
+          "SELECT * FROM pipelines_runs WHERE workspace_id = ? AND rowid > (SELECT rowid FROM pipelines_runs WHERE id = ?)",
+          run.workspace_id,
+          run.id,
+        )
+        .some(
+          (later) =>
+            !run.root_id ||
+            prOf(run)?.conflict ||
+            prOf(later)?.conflict ||
+            later.ended_at === null ||
+            (later.previous_run_id && scope.has(later.previous_run_id)) ||
+            contributorsOf(later).some((id) => scope.has(id)),
+        );
+    };
+
     const reviewEvidenceApi: Pipelines["reviewEvidence"] = async (
       workspaceId,
       caller,
@@ -2053,7 +2105,7 @@ export const pipelinesModule: ServerModule = {
       acceptance,
       options,
     ): Promise<PrReviewEvidence | undefined> => {
-      const run = newestRun(workspaceId);
+      const run = selectedRun(workspaceId, options?.reviewRunId);
       const decline = options?.afterDecline;
       const review =
         run &&
@@ -2068,7 +2120,7 @@ export const pipelinesModule: ServerModule = {
         (!decline ||
           (decline.approvalId === review.approvalId && decline.agentId === caller.agentId));
       if (!run || !matching || !review) {
-        if (options?.require || run || acceptance)
+        if (options?.require || options?.reviewRunId || run || acceptance)
           throw new ApiError(
             409,
             "pr_review_required",
@@ -2084,11 +2136,7 @@ export const pipelinesModule: ServerModule = {
         const checked = await verifyPr(run, review, {
           acceptance: { caller, ...(acceptance && { input: acceptance }) },
         });
-        if (
-          !sameRevision(await cleanRevision(workspaceId), current) ||
-          newestRun(workspaceId)?.id !== run.id ||
-          !isDeepStrictEqual(requireRun(run.id), run)
-        )
+        if (!sameRevision(await cleanRevision(workspaceId), current) || !currentEvidence(run))
           throw new Error("The workspace changed during review verification");
         if ("evidence" in checked) {
           const { evidence, changedDecision } = checked;
@@ -2153,9 +2201,9 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
-    const reviewedPr: Pipelines["reviewedPr"] = async (decline, current) => {
+    const reviewedPr: Pipelines["reviewedPr"] = async (decline, current, reviewRunId) => {
       const { workspaceId } = decline;
-      const run = newestRun(workspaceId);
+      const run = selectedRun(workspaceId, reviewRunId);
       if (
         !run ||
         (run.state !== "passed" &&
@@ -2175,10 +2223,7 @@ export const pipelinesModule: ServerModule = {
       try {
         await verifySnapshot(run);
         await verifyPr(run, review);
-        return (
-          sameRevision(await cleanRevision(workspaceId), current) &&
-          isDeepStrictEqual(newestRun(workspaceId), run)
-        );
+        return sameRevision(await cleanRevision(workspaceId), current) && currentEvidence(run);
       } catch {
         return false;
       }
@@ -2396,11 +2441,7 @@ export const pipelinesModule: ServerModule = {
           ? undefined
           : await renderChanges(run, run.fix_base);
       const priorReviews = previousReviews(run);
-      const tests =
-        cumulativeTests ??
-        (checked
-          ? contributingTests(run.workspace_id, [])
-          : (JSON.parse(run.tests) as TestProof[]));
+      const tests = cumulativeTests ?? contributingTests(run);
       const taskReport = turnRows(run.id)
         .filter((turn) => turn.kind === "task" && turn.error === null && turn.report !== null)
         .map(reportOf)
@@ -3735,19 +3776,52 @@ export const pipelinesModule: ServerModule = {
         );
     };
 
-    /** Collects contributing tests and proof links from prior workspace runs so cumulative reviews never drop them. */
-    const contributingTests = (
-      workspaceId: string,
-      explicit: readonly TestProof[],
-    ): TestProof[] => {
-      let merged: TestProof[] = [];
-      for (const row of host.store.all<{ tests: string }>(
-        "SELECT tests FROM pipelines_runs WHERE workspace_id = ? ORDER BY rowid",
-        workspaceId,
-      )) {
-        merged = mergeTests(merged, JSON.parse(row.tests) as TestProof[]);
+    const contributingTests = (run: RunRow) =>
+      [...contributorsOf(run).map(requireRun), run].reduce<TestProof[]>(
+        (tests, row) => mergeTests(tests, testsOf(row)),
+        [],
+      );
+
+    const requireTip = (run: RunRow) => {
+      if (host.store.get("SELECT 1 FROM pipelines_runs WHERE previous_run_id = ?", run.id))
+        throw new ApiError(409, "run_not_newest", "A later pass already superseded this one");
+    };
+
+    const lineage = (tip: RunRow) => {
+      const invalid = () =>
+        new ApiError(
+          409,
+          "not_revisable",
+          "Expected an unbroken history of completed passes to correct",
+        );
+      requireTip(tip);
+      const chain = new Map<string, RunRow>();
+      let pass = loadRun(tip.id);
+      if (!tip.root_id || !isDeepStrictEqual(pass, tip)) throw invalid();
+      while (pass) {
+        if (
+          chain.has(pass.id) ||
+          pass.root_id !== tip.root_id ||
+          pass.workspace_id !== tip.workspace_id ||
+          pass.ended_at === null ||
+          pass.stopped_at !== null ||
+          !["passed", "failed", "changes_requested"].includes(pass.state)
+        )
+          throw invalid();
+        if (prOf(pass)?.conflict) throw conflictContinuation();
+        chain.set(pass.id, pass);
+        if (!pass.previous_run_id) break;
+        pass = loadRun(pass.previous_run_id);
       }
-      return mergeTests(merged, explicit);
+      if (
+        pass?.id !== tip.root_id ||
+        host.store.get<{ n: number }>(
+          "SELECT count(*) AS n FROM pipelines_runs WHERE root_id = ?",
+          tip.root_id,
+        )?.n !== chain.size
+      )
+        throw invalid();
+      return [...chain.values()];
     };
 
     const missingGate = (required: string[], available: string[]) => {
@@ -3871,36 +3945,11 @@ export const pipelinesModule: ServerModule = {
             "Only the current coordinator can launch the lane's next pass",
           );
         if (!previous) return;
-        requireNewest(previous);
-        const invalid = () =>
-          new ApiError(
-            409,
-            "not_revisable",
-            "Expected an unbroken history of completed passes to correct",
-          );
-        if (!previous.root_id || only || (request.testsFrom && request.testsFrom !== previous.id))
-          throw invalid();
+        if (request.testsFrom && request.testsFrom !== previous.id)
+          throw new ApiError(409, "not_revisable", "Tests must come from the corrected pass");
         if (!lane && !ordinaryAsking(askingAgentId, workspaceId))
           throw new ApiError(403, "not_your_run", "Only the owning chat can correct this run");
-        // Each pass had to extend the newest run, so every row back to the root must match.
-        const chain = host.store.all<RunRow>(
-          `SELECT * FROM pipelines_runs WHERE workspace_id = ? AND
-             rowid >= (SELECT rowid FROM pipelines_runs WHERE id = ?) ORDER BY rowid DESC`,
-          workspaceId,
-          previous.root_id,
-        );
-        if (!isDeepStrictEqual(chain[0], previous) || chain.at(-1)?.id !== previous.root_id)
-          throw invalid();
-        for (const [index, pass] of chain.entries()) {
-          if (
-            pass.root_id !== previous.root_id ||
-            pass.previous_run_id !== (chain[index + 1]?.id ?? null) ||
-            pass.ended_at === null ||
-            pass.stopped_at !== null ||
-            !["passed", "failed", "changes_requested"].includes(pass.state)
-          )
-            throw invalid();
-          if (prOf(pass)?.conflict) throw conflictContinuation();
+        for (const pass of lineage(previous)) {
           if (pass.asking_agent_id === askingAgentId) continue;
           // Lane ownership follows the coordinator across chat handovers.
           const former = lane && unlessGone(() => agents.get(pass.asking_agent_id));
@@ -3994,6 +4043,7 @@ export const pipelinesModule: ServerModule = {
         fixBase = (await ops?.head(location)) ?? null;
       }
       const reuse =
+        !only &&
         previous?.worker_agent_id &&
         !request.freshWorker &&
         (!request.workerModel ||
@@ -4004,9 +4054,37 @@ export const pipelinesModule: ServerModule = {
       if (request.workerModel !== undefined)
         await requireModel(request.workerModel, request.askingAgentId);
       const explicitTests = request.review?.tests ?? request.taskReview?.tests ?? [];
-      let seedTestsList: TestProof[] = only
-        ? contributingTests(workspace.id, explicitTests)
-        : explicitTests;
+      const latest = newestRun(workspace.id);
+      const selected = (request.contributingRunIds ?? []).map((id) => {
+        const run = selectedRun(workspaceId, id);
+        if (!run || run.asking_agent_id !== askingAgentId || laneLookup?.(workspaceId))
+          throw new ApiError(
+            409,
+            "invalid_contributor",
+            "Expected a completed pass from this task owner",
+          );
+        return run;
+      });
+      const validateContributors = () => {
+        for (const run of selected) {
+          lineage(run);
+          requireCorrectionCoverage(run, entry.stages, eligible);
+          if (run.bug_fix && !request.bugFix)
+            throw new ApiError(
+              409,
+              "missing_proof",
+              "Include regression checks for the selected bug fix",
+            );
+        }
+      };
+      validateContributors();
+      const contributors = new Set<string>();
+      let seedTestsList: TestProof[] = [];
+      for (const run of previous ? [previous, ...selected] : selected) {
+        for (const id of coveredIds(run)) contributors.add(id);
+        seedTestsList = mergeTests(seedTestsList, contributingTests(run));
+      }
+      seedTestsList = mergeTests(seedTestsList, explicitTests);
       if (request.testsFrom !== undefined) {
         const prior = loadRun(request.testsFrom);
         if (prior?.workspace_id !== workspace.id) {
@@ -4018,31 +4096,58 @@ export const pipelinesModule: ServerModule = {
         }
         if (prOf(prior)?.conflict) throw conflictContinuation();
         seedTestsList = mergeTests(JSON.parse(prior.tests) as TestProof[], seedTestsList);
-      } else if (previous) {
-        seedTestsList = mergeTests(JSON.parse(previous.tests) as TestProof[], seedTestsList);
       }
       const seedTests = JSON.stringify(seedTestsList);
-      const latest = newestRun(workspace.id);
+      const target =
+        previous ??
+        (only && selected.length > 1
+          ? host.store
+              .all<RunRow>(
+                "SELECT * FROM pipelines_runs WHERE workspace_id = ? AND contributors IS NOT NULL ORDER BY rowid DESC",
+                workspaceId,
+              )
+              .find((pass) => isDeepStrictEqual(new Set(contributorsOf(pass)), contributors))
+          : (selected[0] ?? latest));
+      const includesAllWork = (pass: RunRow) => {
+        const covered = coveredIds(pass);
+        return host.store
+          .all<{ id: string }>(
+            "SELECT id FROM pipelines_runs WHERE workspace_id = ? AND worker_agent_id IS NOT NULL",
+            workspaceId,
+          )
+          .every(({ id }) => covered.has(id));
+      };
       const caller = { workspaceId, agentId: askingAgentId };
       const candidate =
         eligible && !conflict && !request.review && source === "agent" && !laneLookup?.(workspaceId)
-          ? await tasks.prepare(caller, request, entry.stages)
+          ? await tasks.prepare(
+              caller,
+              contributors.size ? { ...request, contributingRunIds: [...contributors] } : request,
+              entry.stages,
+            )
           : undefined;
-      if (only && latest && !recovery && !tasks.recovering(workspaceId)) {
-        const prior = prOf(latest);
-        const reviewedTests = contributingTests(workspaceId, []);
+      if (
+        only &&
+        target &&
+        !recovery &&
+        !tasks.recovering(workspaceId) &&
+        (previous || selected.length || includesAllWork(target)) &&
+        selected.every((run) => coveredIds(target).has(run.id))
+      ) {
+        const prior = prOf(target);
+        const reviewedTests = contributingTests(target);
         if (
           prior &&
-          latest.state === "passed" &&
+          target.state === "passed" &&
           !prior.conflict &&
           prior.agentId === askingAgentId &&
           !!request.taskReview === !!prior.task &&
           (!request.taskReview || candidate?.task) &&
           (!request.review ||
             readDecline?.(workspaceId, true)?.approvalId === request.review.approvalId) &&
-          (request.brief === latest.brief || request.brief === rootBrief(latest)) &&
-          (!request.bugFix || latest.bug_fix) &&
-          JSON.stringify(stagesOf(latest).slice(1)) === JSON.stringify(entry.stages.slice(1)) &&
+          (request.brief === target.brief || request.brief === rootBrief(target)) &&
+          (!request.bugFix || target.bug_fix) &&
+          JSON.stringify(stagesOf(target).slice(1)) === JSON.stringify(entry.stages.slice(1)) &&
           explicitTests.every((test) =>
             reviewedTests.some((known) => isDeepStrictEqual(test, known)),
           )
@@ -4058,14 +4163,15 @@ export const pipelinesModule: ServerModule = {
             try {
               const evidence = await reviewEvidenceApi(workspaceId, caller, current, undefined, {
                 require: true,
+                reviewRunId: target.id,
               });
               if (
-                evidence?.runId === latest.id &&
+                evidence?.runId === target.id &&
                 !evidence.decision &&
                 evidence.reviews.every((r) => r.verdict === "approve") &&
                 evidence.gates.every((g) => g.status === "succeeded")
               )
-                return viewOf(latest);
+                return viewOf(target);
             } catch (error) {
               if (!(error instanceof ApiError) || error.code !== "pr_review_required") throw error;
             }
@@ -4174,6 +4280,7 @@ export const pipelinesModule: ServerModule = {
       const runId = host.store.transaction(() => {
         requireNoActiveRun(workspace.id);
         validateLink();
+        validateContributors();
         if (
           (!recovery && tasks.recovering(workspaceId)) ||
           (recovery && newestRun(workspaceId)?.pr_review !== latest?.pr_review)
@@ -4278,8 +4385,8 @@ export const pipelinesModule: ServerModule = {
         host.store.run(
           `INSERT INTO pipelines_runs (id, workspace_id, pipeline_id, source, path, hash, stages, brief,
              asking_agent_id, worker_model, previous_run_id, fix_base, name, bug_fix, cuts, state, stage_index,
-             tests, created_at, pr_review, root_id, reuse_worker)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'running', ?, ?, ?, ?, ?, ?)`,
+             tests, created_at, pr_review, root_id, reuse_worker, contributors)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'running', ?, ?, ?, ?, ?, ?, ?)`,
           id,
           workspace.id,
           entry.id,
@@ -4300,6 +4407,7 @@ export const pipelinesModule: ServerModule = {
           review || plan ? JSON.stringify({ ...review, ...plan }) : null,
           previous?.root_id ?? id,
           reuse ? 1 : 0,
+          contributors.size ? JSON.stringify([...contributors]) : null,
         );
         if (!legacyOffer) {
           recovery?.started(id);
@@ -4354,9 +4462,10 @@ export const pipelinesModule: ServerModule = {
     };
 
     const invalidateReview = (workspaceId: string) => {
-      const latest = newestRun(workspaceId);
-      if (latest?.ended_at != null)
-        host.store.run("UPDATE pipelines_runs SET review_invalid = 1 WHERE id = ?", latest.id);
+      host.store.run(
+        "UPDATE pipelines_runs SET review_invalid = 1 WHERE workspace_id = ? AND ended_at IS NOT NULL",
+        workspaceId,
+      );
     };
     const stopRevision = (runId: string, caller?: BridgeCaller) => {
       const run = requireRun(runId);
@@ -4366,7 +4475,7 @@ export const pipelinesModule: ServerModule = {
           (caller.workspaceId !== run.workspace_id || caller.agentId !== run.asking_agent_id))
       )
         throw new ApiError(403, "not_your_run", "Only the owning chat can stop a pending revision");
-      requireNewest(run);
+      requireTip(run);
       if (run.state !== "changes_requested" || run.decision || run.stopped_at !== null)
         throw new ApiError(409, "not_revisable", "No pending revision to stop");
       host.store.run("UPDATE pipelines_runs SET stopped_at = ? WHERE id = ?", host.now(), runId);
@@ -4471,9 +4580,16 @@ export const pipelinesModule: ServerModule = {
           started,
         });
       },
-      async taskPrEvidence(workspaceId, expectedDigest, acceptance, issue) {
+      async taskPrEvidence(workspaceId, expectedDigest, acceptance, issue, reviewRunId) {
         try {
-          const run = newestRun(workspaceId);
+          const run =
+            expectedDigest && !reviewRunId
+              ? host.store.get<RunRow>(
+                  "SELECT * FROM pipelines_runs WHERE workspace_id = ? AND json_extract(pr_review, '$.task.digest') = ?",
+                  workspaceId,
+                  expectedDigest,
+                )
+              : selectedRun(workspaceId, reviewRunId);
           if (
             !run ||
             (run.state !== "passed" &&
@@ -4505,8 +4621,7 @@ export const pipelinesModule: ServerModule = {
             review.headId,
             !!issue,
           );
-          const latest = newestRun(workspaceId);
-          if (!isDeepStrictEqual(latest, run)) return;
+          if (!currentEvidence(run)) return;
           if (newBase) {
             tasks.replacementRequest(review.task, viewOf(run));
             issue?.({

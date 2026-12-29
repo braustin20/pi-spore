@@ -98,7 +98,7 @@ export interface Call {
   images: ImageRef[];
   attention: string | undefined;
   routine: boolean;
-  inspection: (ReadTaskPr & { page?: TaskPrPage }) | undefined;
+  inspection: (ReadTaskPr & { page?: TaskPrPage; withheld?: true }) | undefined;
   state: ReturnType<typeof resultState> | "running" | "queued" | "waiting";
 }
 
@@ -130,6 +130,7 @@ function inspectionRead(
   for (const key of ["approvalId", "version", "offset"] as const) {
     if (details?.[key] !== undefined && details[key] !== args[key]) return;
   }
+  if (result?.isError && details?.code === "task_pr_privacy") return { ...args, withheld: true };
   if (!result || result.isError) return args;
   if (result.isError !== false || !Check(TaskPrPage, details)) return;
   const { offset, nextOffset, total } = details;
@@ -352,6 +353,8 @@ export function inspectionProgress(calls: Call[], active: boolean, live: boolean
   while (page?.nextOffset !== undefined) page = pages.get(page.nextOffset);
   function label() {
     if (active) return "Inspecting task PR";
+    if (calls.some((call) => call.inspection?.withheld))
+      return "Task PR privacy check: review the existing approval on Home";
     if (calls.at(-1)?.state === "error") return "Task PR inspection failed";
     if (calls.some((call) => call.state === "waiting")) return "Task PR inspection interrupted";
     if (consistent && page) return "Task PR inspection complete";

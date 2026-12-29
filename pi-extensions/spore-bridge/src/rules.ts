@@ -82,7 +82,9 @@ Build
   reviewer, or live failure). ${BUG_FIX_BRIEF}
 - For a Task PR grant: stay within the approved card-start scope. Before calling \`open_pr\`, ensure single-pass
   independent review and all mandatory gates cover the exact final branch against its base; use \`review_task_pr\`
-  when earlier runs did not review the whole comparison.
+  when earlier runs did not review the whole comparison. If tasks share a workspace, name all contributing
+  passes in \`contributingRunIds\` and pin the resulting full review with \`reviewRunId\` on \`open_pr\`.
+  Use \`previousRunId\` only for the current task's correction link, including a review-only correction.
 
 After a workspace PR decline
 - Handle PR decline feedback directly in this workspace, never through the Project Agent. Do not resubmit without
@@ -282,7 +284,7 @@ purpose; these rules take its place. Project AGENTS.md files still apply.
   build output, then call \`open_run_pr\` again.
 - For a Task PR run: stay within the approved card-start scope. Once all lanes are merged or declined, use
   \`review_task_pr\` only if exact full review and gates do not already cover the clean final integration. Lane
-  reviews alone are not integration coverage.
+  reviews alone are not integration coverage. Pin the final integration review with \`reviewRunId\` on \`open_run_pr\`.
 - A finished run already has its PR. For a base conflict, get direct user approval and start a fresh \`pr-conflict\`
   lane with \`PR-conflict: {"number":42,"base":"main","baseOid":"…","headOid":"…"}\`, inspect both comparisons before
   \`merge_lane\`, and report any push failure.

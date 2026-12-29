@@ -70,6 +70,7 @@ export interface TaskReview extends TaskPrContext {
   advancedTo?: string;
   replacementFor?: TaskBaseAdvance;
   material?: Material;
+  contributors?: string[];
   reviewers: Record<string, string>;
   versions: Record<string, { revision: string; hash: string }>;
   digest?: string;
@@ -224,8 +225,17 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const authors = new Map<string, boolean>([[caller.agentId, true]]);
     const manifests: Material["manifests"] = [];
     const proofs: Material["proofs"] = [];
-    const work = history(caller.workspaceId).filter(
-      ({ run }) => run.workerAgentId || run.id === finalId,
+    const passes = history(caller.workspaceId);
+    const byId = new Map(passes.map((entry) => [entry.run.id, entry]));
+    // Revalidate the original contributor set, not later work on the same clean head.
+    const selected =
+      direct && !integration
+        ? (task.contributors ?? task.material?.manifests.map(({ runId }) => runId))
+        : undefined;
+    if (selected?.some((id) => !byId.has(id))) throw unavailable();
+    const work = passes.filter(
+      ({ run }) =>
+        run.id === finalId || (selected ? selected.includes(run.id) : !!run.workerAgentId),
     );
     const named = plans.flatMap(({ task }) => task.runs);
     if (integration) {
@@ -292,7 +302,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         scheduled.set(item.name, item);
       }
       const started = new Set<string>();
-      for (const [index, { run, planId }] of work.entries()) {
+      for (const { run, planId } of work) {
         if (!run.workerAgentId || run.cuts) continue;
         const plan = plans.find((item) => item.id === planId);
         const launch = run.name && scheduled.get(run.name);
@@ -304,7 +314,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         )
           throw unavailable();
         if (run.previousRunId) {
-          const prior = work[index - 1];
+          const prior = byId.get(run.previousRunId);
           if (
             !prior ||
             prior.run.id !== run.previousRunId ||
@@ -345,7 +355,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (
         run.bugFix &&
         (!supportsReview(stages, true) ||
-          !(run.id === finalId
+          !(run.id === finalId && !run.workerAgentId
             ? work.some((entry) => entry.run.tests.some((test) => test.regression))
             : tests.some((test) => test.regression)))
       )
@@ -433,6 +443,9 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       plans,
       remote,
       initialHead: prior?.headId ?? snapshot.destination.initialOid,
+      ...(direct &&
+        !integration &&
+        request.contributingRunIds?.length && { contributors: request.contributingRunIds }),
       reviewers: {},
       versions: {},
     };

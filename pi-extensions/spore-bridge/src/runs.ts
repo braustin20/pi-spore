@@ -317,6 +317,9 @@ export function registerRunTools(pi: ExtensionAPI, client: BridgeClient, env: Br
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 256, description: "The PR title" }),
       body: Type.String({ maxLength: 65_536, description: "The PR body: what the run built" }),
+      reviewRunId: Type.Optional(
+        Type.String({ minLength: 1, description: "Exact pass covering the full integration" }),
+      ),
       ...ReviewAcceptanceFields,
     }),
     async execute(toolCallId, params, signal) {

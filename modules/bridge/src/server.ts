@@ -511,6 +511,7 @@ export const bridgeModule: ServerModule = {
         );
       const run = await pipelines.start(caller.workspaceId, {
         ...(request.previousRunId && { previousRunId: request.previousRunId }),
+        ...(request.contributingRunIds && { contributingRunIds: request.contributingRunIds }),
         ...(request.freshWorker && { freshWorker: true }),
         ...(request.taskReview && { taskReview: request.taskReview }),
         ...(decline && request.review

@@ -300,6 +300,7 @@ export function evaluateReview(
   return {
     evidence: {
       runId: run.id,
+      ...(run.contributingRunIds && { contributingRunIds: run.contributingRunIds }),
       pipelineId: run.pipelineId,
       state: run.state,
       headId,
