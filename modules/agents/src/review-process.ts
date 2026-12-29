@@ -1,0 +1,232 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+
+export interface ReviewCommand {
+  command: string;
+  args: string[];
+}
+
+const flags = [
+  "acp",
+  "--sandbox",
+  "--process-per-session",
+  "--include-default-customizations=false",
+  "--disable-telemetry",
+];
+
+// No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
+async function sandbox(root: string, socket: string, cwd: string): Promise<ReviewCommand> {
+  const dir = join(root, "antigravity-review");
+  const home = join(dir, "home");
+  const binary = join(dir, "agy");
+  await access(binary, constants.X_OK).catch(() => {
+    throw new Error("Install the official agy executable at antigravity-review/agy");
+  });
+  const seed = await readdir(home, { recursive: true, withFileTypes: true }).catch(() => {
+    throw new Error("Missing isolated Antigravity login in antigravity-review/home");
+  });
+  if (
+    !seed.some((entry) => entry.isFile()) ||
+    seed.some(
+      (entry) =>
+        !entry.isDirectory() &&
+        (!entry.isFile() ||
+          !/^(?:[\w.-]*[._-])?(?:auth|credentials?|tokens?|oauth)(?:[._-][\w.-]+)?$/i.test(
+            entry.name,
+          )),
+    )
+  )
+    throw new Error(
+      "Use an isolated Antigravity login seed with only credential files and no customizations",
+    );
+  return {
+    command: "/usr/bin/bwrap",
+    args: [
+      "--die-with-parent",
+      "--unshare-all",
+      "--share-net",
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      "--tmpfs",
+      "/tmp",
+      ...[
+        "/lib",
+        "/lib64",
+        "/usr/lib",
+        "/etc/ssl/certs",
+        "/etc/resolv.conf",
+        "/etc/hosts",
+        "/etc/nsswitch.conf",
+        "/etc/ld.so.cache",
+      ].flatMap((path) => ["--ro-bind-try", path, path]),
+      "--ro-bind",
+      binary,
+      "/bin/agy",
+      "--ro-bind",
+      process.execPath,
+      "/bin/node",
+      "--ro-bind",
+      socket,
+      "/broker",
+      "--overlay-src",
+      home,
+      "--tmp-overlay",
+      "/home/reviewer",
+      "--ro-bind",
+      cwd,
+      "/review",
+      "--chdir",
+      "/review",
+      "--setenv",
+      "HOME",
+      "/home/reviewer",
+      "--setenv",
+      "PATH",
+      "/bin",
+      "--",
+      "/bin/agy",
+    ],
+  };
+}
+
+const relay = `const socket = require('node:net').connect(process.env.SPORE_SOCKET);
+socket.on('error', () => process.exit(1));
+socket.on('close', () => process.exit());
+socket.write(process.env.SPORE_NONCE + '\\n');
+process.stdin.pipe(socket).pipe(process.stdout);`;
+
+function lines(stream: Readable, receive: (line: string) => void, fail: (reason: string) => void) {
+  let buffer = "";
+  stream.setEncoding("utf8");
+  stream.on("error", () => fail("Antigravity transport failed"));
+  stream.on("data", (chunk: string) => {
+    buffer += chunk;
+    if (buffer.length > 1024 * 1024) return fail("Antigravity message too large");
+    while (true) {
+      const end = buffer.indexOf("\n");
+      if (end < 0) break;
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      receive(line);
+    }
+  });
+  stream.on("end", () => {
+    if (buffer.trim()) fail("Incomplete Antigravity message");
+  });
+}
+
+export async function reviewProcess(
+  root: string,
+  command: ReviewCommand | undefined,
+  callbacks: {
+    acp(message: string): void;
+    mcp(message: string): Promise<string | undefined>;
+    fail(reason: string): void;
+    exit(success: boolean): void;
+  },
+) {
+  const dir = await mkdtemp(join(tmpdir(), "spore-review-"));
+  const cwd = join(dir, "empty");
+  const path = join(dir, "broker");
+  const nonce = randomBytes(32).toString("hex");
+  const server = createServer();
+  let client: Socket | undefined;
+  const cleanup = async () => {
+    client?.destroy();
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  };
+  try {
+    await mkdir(cwd);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(path, resolve);
+    });
+    server.on("error", () => callbacks.fail("Antigravity broker failed"));
+    server.on("connection", (socket) => {
+      if (client) {
+        socket.destroy();
+        callbacks.fail("Duplicate Antigravity broker connection");
+        return;
+      }
+      client = socket;
+      let authenticated = false;
+      lines(
+        socket,
+        (line) => {
+          if (!authenticated) {
+            if (line !== nonce) return callbacks.fail("Antigravity broker authentication failed");
+            authenticated = true;
+            return;
+          }
+          void callbacks
+            .mcp(line)
+            .then((reply) => {
+              if (reply && !socket.destroyed) socket.write(`${reply}\n`);
+            })
+            .catch(() => callbacks.fail("Antigravity workbench refused the request"));
+        },
+        callbacks.fail,
+      );
+    });
+    const launch = command ?? (await sandbox(root, path, cwd));
+    const child = spawn(launch.command, [...launch.args, ...flags], {
+      cwd,
+      detached: true,
+      env: {},
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    child.on("error", () =>
+      callbacks.fail("Cannot launch agy ACP. Check the isolated CLI and bubblewrap installation."),
+    );
+    child.stdin.on("error", () => callbacks.fail("Antigravity input closed"));
+    lines(child.stdout, callbacks.acp, callbacks.fail);
+    const closed = new Promise<void>((resolve) =>
+      child.once("close", (code) => {
+        callbacks.exit(code === 0);
+        resolve();
+      }),
+    );
+    return {
+      cwd,
+      containsCredential: (text: string) => text.includes(nonce),
+      mcpServer: {
+        name: "spore",
+        command: command ? process.execPath : "/bin/node",
+        args: ["-e", relay],
+        env: [
+          { name: "SPORE_SOCKET", value: command ? path : "/broker" },
+          { name: "SPORE_NONCE", value: nonce },
+        ],
+      },
+      send(message: unknown) {
+        child.stdin.write(`${JSON.stringify(message)}\n`);
+      },
+      end() {
+        child.stdin.end();
+      },
+      async dispose() {
+        if (child.pid) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+        }
+        await closed;
+        await cleanup();
+      },
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}

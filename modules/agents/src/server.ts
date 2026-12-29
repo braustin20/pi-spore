@@ -28,6 +28,7 @@ import {
   TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
+import { antigravity, type ReviewCommand } from "./antigravity.js";
 import { chatEvidence } from "./chat-evidence.js";
 import {
   type AgentChangeListener,
@@ -167,6 +168,8 @@ const toRecord = (row: Row): AgentRecord => ({
 export interface AgentsModuleOptions {
   /** Test seam, not a runtime selector for stored chats. */
   runtime?: Runtime;
+  /** Test seam for the isolated ACP command. */
+  reviewCommand?: ReviewCommand;
   pi?: PiOptions["pi"];
   /** Pi's agent folder, `~/.pi/agent` unless `PI_CODING_AGENT_DIR` says otherwise. */
   agentDir?: string;
@@ -290,7 +293,10 @@ export function createAgentsModule(
         host.events.publish("agents:list", event);
         if (liveIds.has(agent.id)) host.events.publish("agents:live", event);
       };
-      if (options.runtime && (!options.runtime.id.trim() || options.runtime.id === "pi"))
+      if (
+        options.runtime &&
+        (!options.runtime.id.trim() || ["pi", "antigravity"].includes(options.runtime.id))
+      )
         throw new Error("Injected runtime needs its own ID");
       const roleDefaults: PiOptions["roleDefaults"] = async (role) => {
         const own = await baseRoleDefaults(role);
@@ -352,6 +358,7 @@ export function createAgentsModule(
           host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
         },
         runtime,
+        reviewer: antigravity(host.home.root, options.reviewCommand),
         events: host.events,
         log: host.log,
         checkBridge,
@@ -375,16 +382,14 @@ export function createAgentsModule(
           return merged;
         },
         tokens: host.agentTokens,
-        ...(mcp && {
-          openWorkbench: (...args) => {
-            if (!workbench) unsupported(runtime, "MCP without the bridge module");
-            return workbench(...args);
-          },
-        }),
+        openWorkbench: (...args) => {
+          if (!workbench) unsupported(runtime, "MCP without the bridge module");
+          return workbench(...args);
+        },
         now: host.now,
         workspace: (id) => workspaces.get(id),
-        saveRef: (id, ref, reserved) => {
-          const column = runtime.id === "pi" ? "session_file" : "resume_ref";
+        saveRef: (id, ref, reserved, runtimeId) => {
+          const column = runtimeId === "pi" ? "session_file" : "resume_ref";
           host.store.run(
             `UPDATE agents_agents SET ${column} = ?, session_reserved = ? WHERE id = ?`,
             ref,
@@ -553,8 +558,8 @@ export function createAgentsModule(
         // A queued chat change can outlive the workspace state it was requested in.
         requireNotArchived(workspaces.get(row.workspace_id));
         host.store.run(
-          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint, runtime)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+          `INSERT INTO agents_agents (id, workspace_id, role, kind, active, title, forked_from, session_file, created_at, model, model_endpoint, runtime, thinking)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
           row.id,
           row.workspace_id,
           row.role,
@@ -566,8 +571,9 @@ export function createAgentsModule(
           row.model,
           row.model_endpoint,
           row.runtime,
+          row.thinking,
         );
-        agents.track(toRecord(row));
+        agents.track(toRecord(row), true);
         liveIds.add(row.id);
         const agent = agents.view(row.id);
         publishAgent(agent);
@@ -682,12 +688,27 @@ export function createAgentsModule(
         },
         createStage: (workspaceId, stage) => {
           const workspace = workspaces.get(workspaceId);
-          return insert(
-            newRow(workspace.id, "stage", null, stage.model ?? null, {
-              role: stage.role,
-              title: stage.title,
-            }),
+          const row = newRow(
+            workspace.id,
+            "stage",
+            null,
+            stage.runtime ? null : (stage.model ?? null),
+            stage,
           );
+          if (stage.runtime) {
+            if (
+              !workbench ||
+              stage.runtime !== "antigravity" ||
+              stage.role === "worker" ||
+              !stage.model ||
+              stage.effort !== "low"
+            )
+              throw new Error("Antigravity needs the workbench and a pinned review stage");
+            row.runtime = stage.runtime;
+            row.model = stage.model;
+            row.thinking = stage.effort;
+          }
+          return insert(row);
         },
         roleDefaults: (role) => agents.roleDefaults(role),
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),
@@ -1079,6 +1100,12 @@ export function createAgentsModule(
         if (request.message.trim() === "" && images.length === 0)
           throw new ApiError(400, "empty_prompt", "A message needs text or an image");
         const agent = agents.view(c.req.param("id"));
+        if (agent.runtime === "antigravity")
+          throw new ApiError(
+            409,
+            "stage_prompt_fixed",
+            "Only the pipeline can prompt a native reviewer",
+          );
         agents.checkPrompt(agent.id, request.message, images.length);
         // Start hooks immediately to revoke stale consent, but don't overtake a planner's file read.
         const preparing = Promise.allSettled(

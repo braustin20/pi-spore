@@ -121,6 +121,8 @@ const AGENT_KEYS = ["name", "role", "model", "tier"];
 const WORKER_KEYS = [...AGENT_KEYS, "worker"];
 const REVIEWER_KEYS = [
   ...AGENT_KEYS,
+  "runtime",
+  "effort",
   "rounds",
   "fix_passes",
   "early_stop",
@@ -212,6 +214,19 @@ function checkStages(
       if (!allowed.includes(key))
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
+    if (stage.runtime === "antigravity") {
+      if (
+        source !== "user" ||
+        !/^antigravity\/[a-z0-9][a-z0-9-]{0,79}$/.test(stage.model ?? "") ||
+        stage.model === "antigravity/auto" ||
+        stage.model === "antigravity/default" ||
+        !stage.effort ||
+        stage.tier
+      )
+        throw bad(
+          `${where}: native review needs a user pipeline, model = "antigravity/<ACP model id>" and effort = "low" without a tier`,
+        );
+    } else if (stage.effort) throw bad(`${where}: effort requires runtime = "antigravity"`);
     if (stage.model !== undefined && stage.tier !== undefined)
       throw bad(`${where}: set model or tier, not both`);
     if (stage.worker === "reuse" && (stage.model !== undefined || stage.tier !== undefined))

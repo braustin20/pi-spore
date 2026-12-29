@@ -284,6 +284,7 @@ export {
   GATE_LOG_HEADING,
   type GateRecheck,
   isPrConflictBrief,
+  NativeReviewReport,
   PIPELINE_ID_PATTERN,
   PipelineEvent,
   PipelineFile,

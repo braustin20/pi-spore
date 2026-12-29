@@ -382,10 +382,11 @@ section, update this map in the same change.
 - [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
   the display name in 0020.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
-  Accepted; supersedes 0002.
+  Accepted; supersedes 0002; amended by 0273.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
+- [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270.
 
 ## Hermes operator docs
 

@@ -17,6 +17,8 @@ export const PipelineStage = Type.Object(
   {
     name: PipelineName,
     role: Type.Optional(StageRole),
+    runtime: Type.Optional(Type.Literal("antigravity")),
+    effort: Type.Optional(Type.Literal("low")),
     /** The worker stage makes no new agent: it gives the brief to the worker of the run named by `previousRunId`. */
     worker: Type.Optional(Type.Literal("reuse")),
     model: Type.Optional(ModelRef),
@@ -234,6 +236,17 @@ export const StageReport = Type.Object(
   { additionalProperties: false },
 );
 export type StageReport = Static<typeof StageReport>;
+
+export const NativeReviewReport = Type.Object(
+  {
+    turn: Type.String({ minLength: 1 }),
+    summary: Type.String({ pattern: "\\S", maxLength: 20_000 }),
+    verdict: Type.Union([Type.Literal("approve"), Type.Literal("revise")]),
+    findings: Type.Array(ReviewFinding),
+  },
+  { additionalProperties: false },
+);
+export type NativeReviewReport = Static<typeof NativeReviewReport>;
 
 export const PipelineTurnKind = Type.Union([
   Type.Literal("task"),

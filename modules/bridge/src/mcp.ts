@@ -4,7 +4,7 @@ import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { StageRole } from "@pi-spore/shared";
+import { NativeReviewReport, StageRole } from "@pi-spore/shared";
 import {
   BridgeClient,
   type BridgeEnv,
@@ -17,7 +17,8 @@ import Type from "typebox";
 import { Check } from "typebox/value";
 
 const closed = { additionalProperties: false };
-const empty = Type.Object({}, closed);
+const meta = { _meta: Type.Optional(Type.Record(Type.String(), Type.Unknown())) };
+const empty = Type.Object(meta, closed);
 const object = Type.Record(Type.String(), Type.Unknown());
 const Request = Type.Object(
   {
@@ -35,13 +36,17 @@ const Request = Type.Object(
 );
 const Initialize = Type.Object(
   {
+    ...meta,
     protocolVersion: Type.String({ minLength: 1 }),
     capabilities: object,
     clientInfo: Type.Object({ name: Type.String(), version: Type.String() }),
   },
   closed,
 );
-const Call = Type.Object({ name: Type.String(), arguments: Type.Optional(object) }, closed);
+const Call = Type.Object(
+  { ...meta, name: Type.String(), arguments: Type.Optional(object) },
+  closed,
+);
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const error = (id: unknown, code: number, message: string) =>
   JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
@@ -65,6 +70,8 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (!stageRole && !planner && !ordinary) stale();
     const stage = stageRole && pipelines.stageTurn(caller);
     if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
+    const native = agent.runtime === "antigravity";
+    if (native && (!stage || stage.role === "worker")) stale();
     const run = runs.runOf(workspaceId);
     const lane = runs.laneOf(workspaceId);
     const coordinator = !!run && kind === "worker";
@@ -140,18 +147,26 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     registerWorkbench(
       {
         registerTool(tool) {
+          if (native && tool.name !== "report") return;
           if (tool.name === "push_line" || (context.tools && !context.tools.includes(tool.name)))
             return;
-          tools.set(tool.name, { ...tool, parameters: { ...tool.parameters, ...closed } });
+          tools.set(tool.name, {
+            ...tool,
+            parameters: native ? NativeReviewReport : { ...tool.parameters, ...closed },
+          });
         },
       },
       new BridgeClient(env),
       env,
       evidence,
     );
+    if (native && !tools.has("report")) stale();
     return connection(tools, {
+      native,
       instructions: () =>
-        `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
+        native
+          ? `${rulesFor(env, host.home.root)}\n\nRead-only review. Only report is available. Use the inline evidence and stop after the report.`
+          : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
       signal,
       turn: stage?.turn,
       containsCredential: (json) => json.includes(token) || (!!evidence && json.includes(evidence)),
@@ -168,6 +183,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 }
 
 interface Scope {
+  native: boolean;
   instructions(): string;
   signal: AbortSignal;
   turn: string | undefined;
@@ -180,7 +196,8 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
   const prefix = `mcp:${randomUUID()}:`;
   let state: "new" | "initializing" | "ready" = "new";
   let executing = false;
-  return async (message) => {
+  let pending: (() => Promise<void>) | undefined;
+  const wire: Workbench = async (message) => {
     if (typeof message !== "string") return error(null, -32600, "Invalid request");
     let request: unknown;
     try {
@@ -242,9 +259,9 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         (tool.name === "report" && args.turn !== scope.turn)
       )
         return invalid();
-      if (executing) return error(id, -32000, "Wait for the current call");
-      executing = true;
-      try {
+      if (executing || pending) return error(id, -32000, "Wait for the current call");
+      const execute = async () => {
+        scope.authorize(fingerprint);
         const result = await tool.execute(
           prefix + createHash("sha256").update(JSON.stringify(id)).digest("hex"),
           args,
@@ -252,6 +269,20 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
           undefined,
         );
         scope.complete(tool.name, fingerprint, result.terminate);
+        return result;
+      };
+      if (scope.native) {
+        pending = async () => {
+          const result = await execute();
+          if (result.isError || !result.terminate) stale();
+        };
+        return reply({
+          content: [{ type: "text", text: "Report received pending normal completion. Stop now." }],
+        });
+      }
+      executing = true;
+      try {
+        const result = await execute();
         return reply({
           content: result.content,
           ...(result.isError && { isError: true }),
@@ -266,4 +297,15 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
       return error(id ?? null, -32000, "Workbench unavailable or call refused");
     }
   };
+  if (scope.native && scope.turn)
+    wire.review = {
+      turn: scope.turn,
+      requireCurrent: () => scope.authorize(prefix),
+      async commit() {
+        if (!pending || executing) stale();
+        executing = true;
+        await pending();
+      },
+    };
+  return wire;
 }

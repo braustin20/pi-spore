@@ -30,15 +30,16 @@ Open questions are marked **[Q]** and collected in [open-questions.md](open-ques
 
 ## 2. Agent runtime
 
-See [ADR 0270](decisions/0270-runtime-sessions.md).
+See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273-native-review.md).
 
 - **Sessions.** `modules/agents/src/runtime.ts` defines the internal contract. `AgentManager` schedules
   sessions, applies launch and approval policy, scopes bridge tokens, tracks delivery and turn outcomes and
   publishes chat state. `pi-runtime.ts` adapts Pi launches, commands, helpers, probes, events and history.
-  `history.ts` keeps the existing browser event format and paged history. Only Pi ships. No setting, routing
-  decision or model selection changes the runtime.
+  `history.ts` keeps the existing browser event format and paged history. Pi is the default. Only an explicit
+  user review stage selects the native Antigravity adapter (section 8). A model name never selects a runtime.
 - **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
-  `resume_ref` holds only opaque non-Pi references. Neither field is a model name. A different runtime,
+  `resume_ref` holds only opaque non-Pi references. For native review it records confirmed configuration,
+  not a resumable session. A different runtime,
   mixed references or an incompatible session header prevents launch, including a fork from that source.
   Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
   `session_reserved`. A successful history read or the first user or assistant message clears it. A missing file
@@ -77,16 +78,16 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
   A worker switch checks both chats for runtime compatibility before retiring the active chat or calling
   `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
-- **Local workbench MCP.** Pi remains the only production runtime. An injected runtime can declare `mcp`
-  instead of `bridge`. This does not select a runtime, install a Pi MCP server or open a listener. The
-  manager gives each `Session.prompt` a new in-process `workbench` function. Pass one JSON-RPC string
+- **Local workbench MCP.** A runtime can declare `mcp` instead of `bridge`. This does not install a Pi MCP
+  server or open a network listener. The manager scopes a new in-process `workbench` function to each prompt.
+  The one-shot native reviewer gets it during `ready` for discovery before the prompt. Pass one JSON-RPC string
   at a time. It returns a response string, or nothing for a notification. Use `initialize` (MCP 2025-11-25
   or an earlier supported revision), `notifications/initialized`, `tools/list` and `tools/call`. `ping` is
   supported. No batch calls, concurrent tool calls, queue, reconnect, resources, sampling or arbitrary HTTP.
   Finish the turn on `_meta["pi-spore/terminate"]`. The result itself does not settle the session.
   - The adapter runs inside the trusted server. Only protocol messages cross this boundary, not launch
     hook environment variables, the parent evidence key, an API credential or even a bridge token. This is
-    not isolation against arbitrary code running in the server. A future adapter must keep the handle
+    not isolation against arbitrary code running in the server. Each adapter must keep the handle
     private to that prompt and enforce its own local file, command and process restrictions.
   - `modules/bridge/src/mcp.ts` binds the connection to the live chat and session, active workspace and
     project, coordinator or lane, and stage run, index, role, turn and attempt when applicable. It checks
@@ -1005,7 +1006,46 @@ gates pass (ADR 0158, ADR 0265).
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
   Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
-  at runtime (ADR 0257, ADR 0265). A per-stage thinking level is not built (R6.1); it comes from the role default.
+  at runtime (ADR 0257, ADR 0265). Pi thinking comes from the role default.
+- **Native Antigravity review** ([ADR 0273](decisions/0273-native-review.md)). For a separate opt-in pipeline,
+  copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
+  keys under the `reviewer` or `adversarial-reviewer` stage only:
+
+  ```toml
+  runtime = "antigravity"
+  model = "antigravity/gemini-helium"
+  effort = "low"
+  ```
+
+  Keep the worker, independent review and gates. Select `native` explicitly. Use a native ACP model ID after
+  the slash, not a Pi provider, tier or combined model/effort ID. Only `low` is supported. The Pi provider
+  pilot runs inside Pi and does not use this runtime, CLI, login or permission path.
+  - Linux setup: install `/usr/bin/bwrap` with user namespaces and `--tmp-overlay` support. Put the trusted
+    official `agy` executable (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`.
+    Provision a separate signed-in, file-backed login under `antigravity-review/home`, preserving its paths
+    relative to HOME. Keep this tree private. Only regular auth, OAuth, credential or token files are accepted
+    (for example `credentials.json`); no symlinks, settings, plugins or global MCP servers. Do not point this at
+    a personal home. Keyring-only logins are unsupported. The workbench never signs in, imports a profile or
+    saves login refreshes. Renew the seed separately if it expires. Verify account usage and credit settings
+    before enabling. The production login path has not been verified against a live account.
+  - `review-process.ts` starts `agy acp --sandbox --process-per-session --include-default-customizations=false
+    --disable-telemetry` with an empty environment apart from sandbox settings, isolated processes, temporary
+    HOME overlay, empty read-only cwd, runtime libraries, CA and resolver files, Node for the relay and a
+    private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
+    There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The agent
+    receives the brief, applicable committed root instructions, tests and review context, and the exact clean
+    Git comparison (head, base tips, merge base, digest and patch). Keep private data out of those inputs.
+    A named workspace branch, a complete nonempty comparison and a packet of at most 512 KiB are required.
+    Use Pi for bug fixes, regression proofs, omitted changes, visual checks or arbitrary file investigation.
+  - `antigravity.ts` negotiates ACP v1 and one session-local stdio MCP server. It sets `model` and
+    `thought_level` separately and checks both and `mode=default` before prompting. The stage shows the
+    runtime and confirmed model. Live activity is summarized without raw tool inputs, thoughts or stderr.
+    Only an offered `allow_once` for the matching session, prior tool call, server, report and arguments can
+    pass. A CLI schema read must identify the report JSON file; no read permission is granted. Each native
+    turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt. The workbench validates one provisional submission and
+    dispatches it through the usual report tool only after the matching `end_turn`, session close and clean
+    exit. Failure, cancellation, the three-minute deadline or restart discards pending work. Use **Fresh
+    agent**, not Retry. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.
@@ -1120,7 +1160,7 @@ gates pass (ADR 0158, ADR 0265).
   `uncommitted changes in <workspace>: <n> files (<first paths>). Commit them, then Retry.` With a pinned gate
   snapshot, restore the clean revision instead. Retry runs `decide` again.
 - **Restarts** (R6.6). The `await` step keeps the server's boot id in its checkpoint. After a restart it sees another
-  one and tells each agent of an open turn once to continue and call `report`. Turns that reported do not run again.
+  one and tells each Pi agent of an open turn once to continue and call `report`. Turns that reported do not run again.
   If an agent ends its turn without a report, the step reminds it once per turn (column `reminded` on the turn, also
   across a restart); a second such end blocks the stage
   (ADR 0169). A turn that ends on a model server error gets one nudge too (ADR 0201, below). There are no other
@@ -1128,7 +1168,7 @@ gates pass (ADR 0158, ADR 0265).
 - **Pause** (ADR 0187). `paused_at` on the run pauses it; the run stays `running` and its view has `paused: true`.
   The open turn is not cut off, and its report is kept. `advance`, `decide`, and `finish` wait while the run is
   paused, and a step that ends on a paused run takes no effect. `await` reminds no one and blocks nothing while
-  paused, and it checks again after each session read. The first `await` after Resume sends each open turn's agent
+  paused, and it checks again after each session read. The first `await` after Resume sends each open turn's Pi agent
   that is not busy and has no open question one message ("The user resumed the pipeline. Finish the work, then call
   report with this turn."), sets its `reminded` back to 0, and covers the restart reminder. A paused run survives a
   restart, holds the workspace, and can be cancelled. Agents have no pause tool.

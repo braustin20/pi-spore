@@ -182,7 +182,11 @@ export interface PeerDeliveryHooks {
 }
 
 /** A local MCP connection: one JSON-RPC message in, one response (none for a notification). */
-export type Workbench = (message: string) => Promise<string | undefined>;
+export interface Workbench {
+  (message: string): Promise<string | undefined>;
+  /** Native review holds one report until the session finishes normally. */
+  review?: { turn: string; requireCurrent(): void; commit(): Promise<void> };
+}
 
 export type OpenWorkbench = (
   agent: Agent,
@@ -241,7 +245,13 @@ export interface Agents {
    */
   createStage(
     workspaceId: string,
-    stage: { role: StageRole; title: string; model?: string },
+    stage: {
+      role: StageRole;
+      title: string;
+      model?: string;
+      runtime?: "antigravity";
+      effort?: "low";
+    },
   ): Agent;
   /** The model and thinking level a role gets from the user's pi-subagents settings. */
   roleDefaults(role: string): Promise<RoleDefaults>;
