@@ -994,7 +994,6 @@ with_previous = true
 
 [[stage]]
 name = "gates"
-with_previous = true      # runs while the reviewers read
 gates = ["check", "test"] # action names from config.toml
 fail_first = "artifact"   # a bug-fix run's regression tests need their proof artifacts (ADR 0206)
 ```
@@ -1117,7 +1116,8 @@ gates pass (ADR 0158, ADR 0265).
     The server verifies the only change is still the proposal, constructs the exact single-file tree without
     commit hooks and updates only the assigned branch if its old head matches. Use Pi if signed commits or
     hooks are required. It stores the resulting head and gate snapshot with the report. Independent review
-    of the accumulated comparison and mandatory gates run on that commit. Pre-commit checks never replace them.
+    of the accumulated comparison and mandatory gates cover that commit. An exact match can supply a gate
+    result, never the independent review.
   - **Worker recovery.** After interruption, failed checks, cancellation or a Git error, inspect Actions,
     `git status`, the working and staged diffs and `git log` before continuing. The checkout, index or branch
     may already have changed even without a report. No automatic reset, replay, Retry or Fresh agent for
@@ -1125,8 +1125,9 @@ gates pass (ADR 0158, ADR 0265).
     branch. A completed worker report survives restart; only unfinished downstream work remains.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
-  after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.
-  `light`, `pr-conflict` and `revise` group `review` and `gates`. Groups run in declaration order, once per pass.
+  after it is 422 `bad_pipeline`. The built-in `default` groups `review` and `adversarial`. It runs gates
+  afterward, as do `light` and `revise`. `pr-conflict` still groups review and gates. Groups run in declaration
+  order, once per pass.
 - `GET /api/pipelines/workspaces/:id` lists the pipelines a workspace can start; a bad file shows its error and
   never falls back to the built-in one.
 - **Runs** (`pipelines_runs`, `pipelines_turns`). `POST /api/pipelines/workspaces/:id/runs` `{ pipeline, brief, name?, bugFix? }`
@@ -1331,7 +1332,9 @@ gates pass (ADR 0158, ADR 0265).
   unrequested behavior. A red gate fails the pass. Otherwise `approve` passes and `revise` (or a blocking finding)
   returns `changes_requested` to the owning chat for correction, disagreement, escalation or stop. Conflict repair
   still requires approval. There is no automatic fix, polish, early stop or round-limit approval. A legacy
-  handler resolves any pre-upgrade open `pipeline-round-limit` approval.
+  handler resolves any pre-upgrade open `pipeline-round-limit` approval. After two consecutive unsuccessful
+  linked implementation corrections (ignoring review-only passes) a further implementation brief needs a distinct `Correction strategy: ...` line from the
+  owner. An immutable legacy task plan keeps its pinned brief.
   - For a disputed `revise` or a completed nonzero nonmandatory local-only diagnostic (defined solely
     in `.pi-spore/config.local.toml` on a user pipeline; mandatory checks `check`, `test`, tracked `config.toml`
     actions, built-in/project gates, and coordinator `run.gates` are never `localOnly`), the orchestrator or
@@ -1439,9 +1442,20 @@ gates pass (ADR 0158, ADR 0265).
     rechecks take the ordinary red-gate path. The history and end message distinguish the deliberate recheck
     from the automatic retry.
   - A red gate does not interrupt parallel reviews. Once the group finishes, an unresolved red fails the pass
-    and prevents later groups from starting. This also applies to a standalone gate group. A reviewer asking
-    for changes does not skip later checks. After the last group, green gates with a `revise` or blocking
-    finding mean `changes_requested` (except for conflict repair). Neither outcome starts another worker turn.
+    and prevents later groups from starting. After the final review group, `revise` or a blocking finding
+    returns `changes_requested` (except for conflict repair). Check proof requirements but defer remaining
+    gate-only groups when the revision and definitions are pinned. Without a snapshot, run them normally so
+    missing actions still block. The owner or current coordinator can use `run_deferred_gates` on the unchanged revision.
+    It resumes the same pass at the first pending gate and preserves the findings. Green gates return the
+    dispute to the owner. Missing or red mandatory gates block acceptance.
+  - **Action reuse** (ADR 0275). The actions module fingerprints foreground worker and pipeline `check` and
+    `test` commands before and after execution. Only the latest successful complete action with retained log
+    can qualify. Match the workspace, originating pass or an explicitly included passed contributor on the
+    same task and revision, action definition, process environment, executable metadata, branch, base tip and
+    nonignored checkout bytes and modes. A dirty worker tree must match the clean direct child commit. Reject
+    uncertain captures, copied files, links, unsupported checkouts, shell and provider actions. Use the normal
+    keyed gate when no match exists. Do not substitute retries, deliberate rechecks or duplicate occurrences.
+    Record original action IDs and timestamps with reused attempts, revalidate at publication and link the logs.
   - The gates run only the final suite. The failing test runs of the proofs are never run again.
   - A gate action that config.toml does not declare blocks the run with the stage, the action, and the config.toml
     path to fix. A job stored on the old `gate` step goes back to `advance`.
@@ -1532,7 +1546,7 @@ The `runs` module (not core, requires `projects`, `workspaces`, `agents`, `artif
   the run's settings override (section 13); the run workspace and every lane workspace get it, with source `run`.
 - **Coordinator.** A launch hook gives a `worker`-kind chat in a run workspace `PI_SPORE_RUN_ROLE=coordinator` and
   the allowlist `read,grep,find,ls,request_human_input,ask_project_agent,update_tasks,artifacts_list,artifacts_read,artifacts_write,
-  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,recheck_gate,merge_lane,decline_lane,
+  kanban_list_cards,kanban_read_card,kanban_add_card,start_lane,revise_lane,recheck_gate,run_deferred_gates,merge_lane,decline_lane,
   answer_lane,review_task_pr,open_run_pr,run_status,start_helper`: no write or shell tools, and no `subagent` (ADR 0194, ADR 0265). Its token is not read-only, so it writes artifacts and calls the
   run routes. The hook also gives `role: "coordinator"` (`LaunchContext.role`, ADR 0181), so the coordinator starts
   on `subagents.agentOverrides.coordinator`, else `orchestrator`, else Pi's default. The chat row's role stays
@@ -2655,8 +2669,10 @@ Requirements R9.
     certificate. Only this check sees the original pre-publication comparison and the finished run as running;
     the approval must now be approved and the live run finished. It verifies the owned clean tip, repository,
     branch pair, original PR, text and both OIDs. A pinned GitHub GraphQL read checks close/reopen history,
-    unresolved threads, check count and merge state. Pending checks or required review wait. Any failure,
-    ambiguity, drift, revocation, cancellation or stopped watch permanently stops conditional merge.
+    unresolved threads, check count and merge state. Pending checks, required review and GitHub's explicit
+    `UNKNOWN` mergeability or merge-state calculation wait for another poll. Never send until both reads
+    establish readiness. Failure, other ambiguity, drift, revocation, cancellation or a stopped watch
+    permanently stops conditional merge.
   - A ready poll sends one repository-pinned merge commit with `--match-head-commit` at the original head.
     GitHub guards the head, not the base. The Merge button still works by explicit user confirmation after
     disarm. Both paths and user updates share one durable dispatch claim. An interrupted or uncertain write

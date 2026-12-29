@@ -32,7 +32,7 @@ async function review(scenario: string) {
   const sync = join(scratch, scenario);
   mkdirSync(sync);
   const modes: Record<string, string> = {
-    "worker-red": "pass-first",
+    "worker-red": "pass",
     "worker-fail": "fail",
     "worker-interrupt": "hang-first",
   };
@@ -54,6 +54,7 @@ async function review(scenario: string) {
         ? config({
             check: "pass",
             test: modes[scenario] ?? "pass",
+            ...(scenario === "worker-red" && { lint: "fail" }),
           })
         : "",
   });
@@ -127,7 +128,7 @@ async function review(scenario: string) {
     "p",
     pipeline +
       (worker || scenario === "fresh"
-        ? '\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nwith_previous = true\nfail_first = "artifact"\n'
+        ? `\n[[stage]]\nname = "gates"\ngates = ["check", "test"${scenario === "worker-red" ? ', "lint"' : ""}]\nwith_previous = true\nfail_first = "artifact"\n`
         : ""),
   );
   if (scenario === "fresh") {
@@ -183,7 +184,11 @@ it.each(["pi", "native", "red"])(
     expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("fixed change\n");
     if (scenario === "native")
       expect(readFileSync(join(sync, "reviewed"), "utf8")).toBe(git("rev-parse", "HEAD"));
-    expect(ran()).toEqual(["check", "test", "check", "test"]);
+    expect(ran()).toEqual(scenario === "red" ? ["check", "test", "lint"] : ["check", "test"]);
+    expect(run.gateRuns[0]?.attempts?.slice(0, 2)).toMatchObject([
+      { action: "check", reused: { startedAt: expect.any(Number) } },
+      { action: "test", reused: { endedAt: expect.any(Number) } },
+    ]);
   },
 );
 

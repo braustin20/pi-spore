@@ -72,6 +72,7 @@ export const COORDINATOR_TOOLS: readonly string[] = [
   "start_lane",
   "revise_lane",
   "recheck_gate",
+  "run_deferred_gates",
   "review_task_pr",
   "merge_lane",
   "decline_lane",
@@ -909,11 +910,13 @@ export const runsModule: ServerModule = {
         throw new ApiError(404, "lane_not_found", `No lane ${request.laneId} in run ${run.id}`);
       }
       if (!REVISABLE.includes(lane.state)) throw notRevisable(lane);
+      const brief = await readBrief(run, request.brief);
       if (
         (lane.pipeline_run_id && pipelines.conflictOf(lane.pipeline_run_id)) ||
-        isPrConflictBrief(await readBrief(run, request.brief))
+        isPrConflictBrief(brief)
       )
         throw new ApiError(409, "conflict_bound", freshConflict);
+      if (lane.pipeline_run_id) pipelines.requireCorrectionStrategy(lane.pipeline_run_id, brief);
       if (request.model) await pipelines.requireModel(request.model, caller.agentId);
       const higher = request.model ? await aboveWorkerTier(request.model) : undefined;
       host.store.transaction(() => {
@@ -2079,6 +2082,19 @@ export const runsModule: ServerModule = {
         coordinatorAgentId: run.coordinator_agent_id,
         ...(lane.state === "starting" &&
           run.state !== "cancelled" && { launchFrom: lane.pipeline_run_id }),
+        resumeGates(id) {
+          if (
+            run.state !== "running" ||
+            lane.state !== "changes_requested" ||
+            lane.pipeline_run_id !== id
+          )
+            throw new ApiError(409, "lane_changed", "This lane is not awaiting a review decision");
+          host.store.run(
+            "UPDATE runs_lanes SET state = 'running', message = NULL WHERE id = ?",
+            lane.id,
+          );
+          startLaneJob(lane.id);
+        },
         runningPipelineId:
           run.state !== "cancelled" && lane.state === "running" ? lane.pipeline_run_id : null,
         runWorkspaceId: run.workspace_id,

@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ApiError, type Logger, type Store } from "@pi-spore/module-api";
 import type {
   ActionRun,
@@ -11,6 +12,7 @@ import type {
   Workspace,
 } from "@pi-spore/shared";
 import type { ProvidedAction } from "./contract.js";
+import { type Verification, verification } from "./verification.js";
 
 type Prepared = Awaited<ReturnType<ProvidedAction["prepare"]>>;
 
@@ -39,6 +41,10 @@ export const MIGRATIONS = [
   "CREATE INDEX actions_runs_by_workspace ON actions_runs (workspace_id, created_at)",
   "ALTER TABLE actions_runs ADD COLUMN key TEXT",
   "CREATE UNIQUE INDEX actions_runs_by_key ON actions_runs (workspace_id, key) WHERE key IS NOT NULL",
+  "ALTER TABLE actions_runs ADD COLUMN verification_run TEXT",
+  "ALTER TABLE actions_runs ADD COLUMN verification_inputs TEXT",
+  "ALTER TABLE actions_runs ADD COLUMN verification_head TEXT",
+  "ALTER TABLE actions_runs ADD COLUMN verification_dirty INTEGER",
 ];
 
 interface Row {
@@ -46,6 +52,10 @@ interface Row {
   workspace_id: string;
   action: string;
   trigger: ActionTrigger;
+  verification_run: string | null;
+  verification_inputs: string | null;
+  verification_head: string | null;
+  verification_dirty: number | null;
   status: ActionRunStatus;
   exit_code: number | null;
   signal: string | null;
@@ -82,6 +92,7 @@ interface Live {
   workspace: Workspace;
   action: ActionView;
   env: Record<string, string>;
+  capture?: () => Promise<Verification | undefined>;
   prepare?: ProvidedAction["prepare"];
   checkGate?: () => Promise<void>;
   requireCurrent?: () => void;
@@ -202,6 +213,52 @@ export class ActionRunner {
     return row && toRun(row);
   }
 
+  async reusable(
+    workspace: Workspace,
+    name: string,
+    definition: string,
+    command: string,
+    env: Record<string, string>,
+    head: string,
+    sources: string[],
+  ) {
+    const latest = () =>
+      this.options.store.get<Row>(
+        "SELECT * FROM actions_runs WHERE workspace_id = ? AND action = ? ORDER BY rowid DESC LIMIT 1",
+        workspace.id,
+        name,
+      );
+    const row = latest();
+    if (
+      !row?.verification_run ||
+      !sources.includes(row.verification_run) ||
+      !row.verification_inputs ||
+      row.status !== "succeeded" ||
+      row.exit_code !== 0 ||
+      row.error !== null ||
+      row.signal !== null ||
+      row.verification_dirty === null ||
+      row.started_at === null ||
+      row.ended_at === null ||
+      !(await stat(row.log_path).catch(() => undefined))?.isFile()
+    )
+      return;
+    const current = await verification(workspace, definition, command, {
+      ...this.options.baseEnv,
+      ...env,
+    });
+    if (
+      !current ||
+      current.dirty ||
+      current.head !== head ||
+      current.inputs !== row.verification_inputs ||
+      (row.verification_dirty ? current.parent : current.head) !== row.verification_head ||
+      latest()?.id !== row.id
+    )
+      return;
+    return toRun(row);
+  }
+
   /** Starts a run, or queues it behind an exclusive run in the same folder. Returns at once. */
   start(
     workspace: Workspace,
@@ -212,6 +269,7 @@ export class ActionRunner {
     prepare?: ProvidedAction["prepare"],
     checkGate?: () => Promise<void>,
     requireCurrent?: () => void,
+    proof?: { runId: string; definition: string; command: string },
   ): { run: ActionRun; done: Promise<ActionRun> } {
     const id = this.options.newId();
     const logPath = join(this.options.logsDir, workspace.id, `${id}.log`);
@@ -219,10 +277,20 @@ export class ActionRunner {
     const done = new Promise<ActionRun>((resolve) => {
       finish = resolve;
     });
+    const overlap =
+      proof && this.unfinished(workspace.id).some((run) => run.action === action.name);
     const live: Live = {
       workspace,
       action,
       env,
+      ...(proof &&
+        !overlap && {
+          capture: () =>
+            verification(workspace, proof.definition, proof.command, {
+              ...this.options.baseEnv,
+              ...env,
+            }),
+        }),
       ...(prepare ? { prepare } : {}),
       ...(checkGate ? { checkGate } : {}),
       ...(requireCurrent && { requireCurrent }),
@@ -234,8 +302,8 @@ export class ActionRunner {
     };
     this.live.set(id, live);
     this.options.store.run(
-      `INSERT INTO actions_runs (id, workspace_id, action, trigger, status, log_path, created_at, key)
-       VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)`,
+      `INSERT INTO actions_runs (id, workspace_id, action, trigger, status, log_path, created_at, key, verification_run)
+       VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
       id,
       workspace.id,
       action.name,
@@ -243,6 +311,7 @@ export class ActionRunner {
       logPath,
       this.options.now(),
       key ?? null,
+      proof?.runId ?? null,
     );
     mkdirSync(dirname(logPath), { recursive: true });
     closeSync(openSync(logPath, "a"));
@@ -379,6 +448,7 @@ export class ActionRunner {
       id,
     );
 
+    let before: Verification | undefined;
     let settled = false;
     const settle = (fields: Parameters<ActionRunner["end"]>[2]) => {
       if (settled) return;
@@ -424,6 +494,8 @@ export class ActionRunner {
         // A spawn error already settled the run and closed the log.
         clearTimeout(deadline);
         if (settled) return;
+        if (child.pid !== undefined) liveGroups.delete(child.pid);
+        delete live.child;
         void (async () => {
           let failure: string | undefined;
           if (after) {
@@ -433,6 +505,21 @@ export class ActionRunner {
               failure = (error as Error).message;
               write(`\npi-spore: ${failure}\n`);
             }
+          }
+          if (
+            before &&
+            code === 0 &&
+            !live.cancelled &&
+            !timedOut &&
+            isDeepStrictEqual(before, await live.capture?.())
+          ) {
+            this.options.store.run(
+              "UPDATE actions_runs SET verification_inputs = ?, verification_head = ?, verification_dirty = ? WHERE id = ?",
+              before.inputs,
+              before.head,
+              Number(before.dirty),
+              id,
+            );
           }
           if (live.cancelled) {
             write("\npi-spore: cancelled\n");
@@ -474,6 +561,18 @@ export class ActionRunner {
             settle({ status: "failed", error: error.message });
           },
         )
+        .catch((error: Error) => settle({ status: "failed", error: error.message }));
+    } else if (live.capture) {
+      void live
+        .capture()
+        .then(async (input) => {
+          before = input;
+          if (live.checkGate) await live.checkGate();
+          if (live.cancelled) return settle({ status: "cancelled" });
+          live.requireCurrent?.();
+          const argv = action.run as string[];
+          launch(argv, argv.join(" "));
+        })
         .catch((error: Error) => settle({ status: "failed", error: error.message }));
     } else {
       launch(

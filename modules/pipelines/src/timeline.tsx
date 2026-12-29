@@ -440,11 +440,18 @@ function GatesBody({
         attempts?.map((attempt) => (
           <div key={attempt.runId}>
             Round {round + revision}, gate {attempt.gate + 1}: {attempt.action} ·{" "}
-            {attempt.recheck
-              ? "Deliberate recheck"
-              : attempt.retry
-                ? "Automatic retry"
-                : "First attempt"}{" "}
+            {attempt.reused ? (
+              <a href={`/api/actions/runs/${attempt.runId}/log`} target="_blank" rel="noreferrer">
+                Reused {attempt.runId} · {attempt.reused.endedAt - attempt.reused.startedAt} ms ·
+                log
+              </a>
+            ) : attempt.recheck ? (
+              "Deliberate recheck"
+            ) : attempt.retry ? (
+              "Automatic retry"
+            ) : (
+              "First attempt"
+            )}{" "}
             · {attempt.status}
             {attempt.exitCode !== undefined && ` (exit ${attempt.exitCode})`}
             {attempt.retry && attempt.status === "succeeded" && " · Intermittent failure"}

@@ -557,6 +557,20 @@ export const bridgeModule: ServerModule = {
       return c.json({ run: pipelines.stopRevision(c.req.param("id"), caller) });
     });
 
+    host.routes.post("/pipelines/:id/deferred-gates", async (c) => {
+      const caller = bridgeCaller(c);
+      refuseReadOnly(caller, "run deferred gates");
+      refusePlanner(caller, "run deferred gates");
+      parseJsonBody(
+        Type.Object({}, { additionalProperties: false }),
+        await c.req.text(),
+        "deferred gates",
+      );
+      const run = await pipelines.runDeferredGates(c.req.param("id"), caller);
+      suppressCoordinatorReport(caller);
+      return c.json({ run });
+    });
+
     host.routes.post("/pipelines/:id/recheck", async (c) => {
       const caller = bridgeCaller(c);
       refuseReadOnly(caller, "recheck tests");
@@ -1025,7 +1039,11 @@ export const bridgeModule: ServerModule = {
           `The workspace is ${workspace.state}; actions run only in active workspaces`,
         );
       }
+      const stage = pipelines.stageTurn(caller);
       const run = await actions.start(workspace.id, request.action, "agent", {
+        ...(stage?.role === "worker" &&
+          !stage.reported &&
+          !request.background && { verificationRunId: stage.runId }),
         ...(caller.requireCurrent && { requireCurrent: caller.requireCurrent }),
         ...(!request.background && caller.promptSignal && { signal: caller.promptSignal }),
       });

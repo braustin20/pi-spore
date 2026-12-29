@@ -77,6 +77,7 @@ function source(
 }
 
 export interface WorkerAttempt {
+  runId: string;
   signal: AbortSignal;
   deadline: number;
   current(): void;
@@ -295,6 +296,7 @@ export async function workerInput(
       for (const { name, expectedHash } of checks) {
         const started = await actions.start(workspaceId, name, "pipeline", {
           key: `native:${proposal.turn}:${name}`,
+          verificationRunId: attempt.runId,
           expectedHash,
           signal: attempt.signal,
           requireCurrent: guard,

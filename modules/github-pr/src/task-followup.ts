@@ -58,7 +58,7 @@ const changed = () =>
 const unknown = "Outcome unknown. Inspect GitHub manually. Do not resend.";
 const drift = "Task, participants, approval or reviewed revision changed";
 const failure = (pr: PullRequest) => {
-  if (pr.state !== "open" || pr.draft || pr.mergeable !== "mergeable")
+  if (pr.state !== "open" || pr.draft || pr.mergeable === "conflicting")
     return "PR is not open, ready and conflict-free";
   if (pr.review === "changes_requested") return "Changes requested";
   if (pr.checks.some((c) => !c.name || (c.state !== "pass" && c.state !== "pending")))
@@ -375,14 +375,19 @@ export function taskFollowup(
       const evidence = await options.verifyMerge(claim, row.number);
       const workspace = workspaces.get(id);
       const blocker = await gh.reviewState(workspace.path, row.repository, pr, baseOid);
-      if (blocker) {
+      if (blocker && blocker !== "calculating") {
         disarm(id, blocker);
         return pr;
       }
       const fresh = await view(row);
       const stop = invalid(fresh);
       if (stop) disarm(id, stop);
-      else if (poll && !mergeBlocked(workspace, fresh.pr) && !mergeBlocked(workspace, pr)) {
+      else if (
+        poll &&
+        !blocker &&
+        !mergeBlocked(workspace, fresh.pr) &&
+        !mergeBlocked(workspace, pr)
+      ) {
         if (!isDeepStrictEqual(pr.checks, fresh.pr.checks) || pr.review !== fresh.pr.review)
           throw changed();
         await verifyLocal(workspace, claim.headId);

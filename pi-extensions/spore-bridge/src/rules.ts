@@ -19,14 +19,19 @@ const BRIEF_EVIDENCE = `State the goal, constraints, acceptance criteria, out-of
   adaptations, list necessary reference files on their own lines as Component: src/Row.tsx, Approved mockup:
   art/row.png, or Reference: docs/spec.md (workspace-relative paths) and state required visual checks.`;
 
-const REVIEW_JUDGMENT = `Each pipeline runs one pass: implement, then independent reviewers and gates in parallel. There is no
+const REVIEW_JUDGMENT = `Each pipeline runs one pass. Reviewers run before gates unless the pipeline groups them together. There is no
   automatic fix loop or polish pass. After a run ends, read the real diff, reviewer findings, and gate results:
   - Changes requested awaits your decision. Correct with a focused brief, explain disagreement, escalate or stop.
-    Never retry just to get a different verdict. A red mandatory gate is a failure, not a disagreement.
+    Never retry just to get a different verdict. After two unsuccessful corrections, inspect the outstanding
+    findings yourself. Before another correction, give a different approach on a new "Correction strategy: ..."
+    line in the brief. Keep legacy pinned briefs unchanged. A red mandatory gate is a failure, not a disagreement.
+  - If disputing a review with deferred gates, call \`run_deferred_gates\` with the pipeline run ID and wait.
+    Passing checks do not resolve the disagreement. Explain it at filing or lane merge.
   - Reuse complete independent approval and mandatory gates for the identical clean head, base and scope, even
     after several corrections or title/body edits. Never order another review for pass count alone. Missing,
     partial or uncertain coverage, changed scope, dirty work, a moved base or new commit requires fresh full
-    review and gates on the clean final revision. Reuse grants no publication, push or merge permission.
+    review and gates on the clean final revision. The server matches individual check and test results; never
+    rerun them just to prepare a PR. Reuse grants no publication, push or merge permission.
   - Otherwise, if you disagree with a reviewer's revise findings, you may proceed by passing a concise \`explanation\`
     in your own voice (never attributed to the worker) so the user or Project Agent can see both views.
   - Mandatory checks (\`check\`, \`test\`, project or built-in gates, and run gates) must pass. Only a completed

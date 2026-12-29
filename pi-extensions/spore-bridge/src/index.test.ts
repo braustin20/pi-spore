@@ -819,6 +819,7 @@ describe("spore-bridge", () => {
       "stop_pipeline",
       "cut_run",
       "recheck_gate",
+      "run_deferred_gates",
       "answer_stage",
       "report",
       "start_helper",

@@ -30,7 +30,6 @@ with_previous = true
 
 [[stage]]
 name = "gates"
-with_previous = true
 gates = ["check", "test"]
 fail_first = "artifact"
 `;
@@ -49,7 +48,6 @@ role = "reviewer"
 
 [[stage]]
 name = "gates"
-with_previous = true
 gates = ["check", "test"]
 fail_first = "artifact"
 `;
@@ -68,7 +66,6 @@ role = "reviewer"
 
 [[stage]]
 name = "gates"
-with_previous = true
 gates = ["check", "test"]
 fail_first = "artifact"
 `;

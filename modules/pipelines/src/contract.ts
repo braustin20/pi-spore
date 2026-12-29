@@ -196,6 +196,8 @@ export interface Pipelines {
    */
   start(workspaceId: string, request: StartRunRequest): Promise<PipelineRun>;
   recheck(runId: string, failureId: string, caller: BridgeCaller): Promise<PipelineRun>;
+  runDeferredGates(runId: string, caller: BridgeCaller): Promise<PipelineRun>;
+  requireCorrectionStrategy(runId: string, brief: string): void;
   /**
    * Refuses a model (`provider/id`) Pi cannot run: 400 `unknown_model`, naming the model and any model Pi has with
    * the same id under another provider. `spore/auto` always passes. Pi's 502 `models_unavailable` goes up as it is.
@@ -287,6 +289,7 @@ export interface Pipelines {
           lane: string;
           coordinatorAgentId: string;
           runningPipelineId: string | null;
+          resumeGates?(runId: string): void;
           launchFrom?: string | null;
           runWorkspaceId: string;
           runGates: string[];

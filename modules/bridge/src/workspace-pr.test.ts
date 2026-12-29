@@ -382,6 +382,30 @@ describe("reviewing a declined PR", () => {
     await json(await ask(call), 201);
   }, 20000);
 
+  it("counts only implementation corrections across linked review-only passes", async () => {
+    const { run, call, edit } = await refinement({
+      worker: [DONE, DONE, DONE],
+      reviewer: Array(5).fill(REVISE),
+    });
+    const work = { brief, pipeline: "light" };
+    edit("initial");
+    const initial = await run(work);
+    edit("first");
+    const first = await run({ ...work, previousRunId: initial.id });
+    const checked = await run({ ...review, previousRunId: first.id });
+    expect(checked.workerAgentId).toBeUndefined();
+    edit("second");
+    const second = await run({ ...work, previousRunId: checked.id });
+    expect(second.state).toBe("changes_requested");
+    const again = await run({ ...review, previousRunId: second.id });
+    expect(again.workerAgentId).toBeUndefined();
+    const refused = await json(
+      await call("POST", "pipelines", { ...work, previousRunId: again.id }),
+      409,
+    );
+    expect(JSON.stringify(refused)).toContain("correction_strategy_required");
+  }, 20000);
+
   it("reuses a complete implementation review when preparing the same PR", async () => {
     const { workspace, edit, run, call } = await refinement({
       worker: [DONE],
@@ -459,8 +483,21 @@ describe("reviewing a declined PR", () => {
     const passes: PipelineRun[] = [];
     for (let round = 1; round <= 5; round++) {
       edit(`edit-${round}`);
+      const path = round < 4 ? brief : `fix-${round}.md`;
+      if (round >= 4) {
+        await json(
+          await call("POST", "artifacts", {
+            scope: "workspace",
+            path,
+            content:
+              round === 4
+                ? "Correction strategy: move validation to the boundary"
+                : "Correction strategy: remove the redundant parser",
+          }),
+        );
+      }
       const pass = await run({
-        brief,
+        brief: path,
         pipeline: "light",
         name: `Change ${round}`,
         previousRunId: passes.at(-1)?.id,
@@ -769,12 +806,13 @@ describe("reviewing a declined PR", () => {
   it("returns a revise and a red gate to the chat without fixes, polish or acceptance", async () => {
     const { server, decline, run, covered, edit, call } = await refinement(
       { reviewer: [REVISE, approve] },
-      "pass-first",
+      "fail",
     );
     edit("refined");
     const revised = await run(review);
     expect(revised.state).toBe("changes_requested");
     expect(kinds(revised)).toEqual(["review1"]);
+    expect(revised.gateRuns).toEqual([]);
     await deliveredWith(server, decline.agentId, FINDING.title);
     const failed = await run(review);
     expect(failed).toMatchObject({ state: "failed", gateRuns: [{ state: "failed" }] });

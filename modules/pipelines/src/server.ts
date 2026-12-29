@@ -225,6 +225,8 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN native_start TEXT",
 ];
 
+class StaleGateEvidence extends Error {}
+
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
 const ROUND_LIMIT = "pipeline-round-limit";
 const RoundLimitSubject = Type.Object(
@@ -1903,7 +1905,7 @@ export const pipelinesModule: ServerModule = {
         }
         review.headId = current.headId;
       } catch (error) {
-        if (review.only || review.conflict)
+        if (review.only || review.conflict || error instanceof StaleGateEvidence)
           return { next: null, commit: () => endRun(run.id, "failed", (error as Error).message) };
         savePr(run, undefined, error instanceof TaskVerificationError ? error.message : undefined);
       }
@@ -2066,6 +2068,48 @@ export const pipelinesModule: ServerModule = {
       }
     };
 
+    // Review scope may grow while the project-wide command and its exact inputs stay the same.
+    const reusableGate = async (run: RunRow, name: string, snapshot: GateSnapshot) => {
+      const review = prOf(run);
+      if (
+        !review ||
+        review.conflict ||
+        review.legacyRecovery ||
+        review.task?.replacementFor ||
+        (name !== "check" && name !== "test") ||
+        stagesOf(run)
+          .flatMap((stage) => stage.gates ?? [])
+          .filter((gate) => gate === name).length !== 1
+      )
+        return;
+      const sources = [run.id];
+      if (review.only) {
+        for (const id of contributorsOf(run)) {
+          const prior = requireRun(id);
+          const checked = prOf(prior);
+          if (
+            prior.state !== "passed" ||
+            prior.review_invalid ||
+            prior.workspace_id !== run.workspace_id ||
+            prior.asking_agent_id !== run.asking_agent_id ||
+            !checked ||
+            checked.conflict ||
+            checked.headId !== snapshot.head ||
+            checked.base !== review.base ||
+            checked.line !== review.line ||
+            checked.mergeBase !== review.mergeBase ||
+            !isDeepStrictEqual(checked.task?.grant, review.task?.grant) ||
+            !isDeepStrictEqual(checked.task?.remote, review.task?.remote)
+          )
+            continue;
+          sources.push(id, `gate:${id}`);
+        }
+      }
+      const definition = snapshot.actions[name];
+      if (definition)
+        return actions.reusable(run.workspace_id, name, definition.hash, snapshot.head, sources);
+    };
+
     const verifyPr = async (
       run: RunRow,
       review: PrReview,
@@ -2094,6 +2138,22 @@ export const pipelinesModule: ServerModule = {
         ? { ...view, state: options.completedState }
         : view;
       const snapshot = snapshotOf(run);
+      for (const gate of view.gateRuns) {
+        for (const attempt of gate.attempts ?? []) {
+          if (!attempt.reused) continue;
+          const original = snapshot && (await reusableGate(run, attempt.action, snapshot));
+          if (
+            !original ||
+            original.id !== attempt.runId ||
+            original.id !== attempt.reused.runId ||
+            original.startedAt !== attempt.reused.startedAt ||
+            original.endedAt !== attempt.reused.endedAt
+          )
+            throw new StaleGateEvidence(
+              `Reused ${attempt.action} evidence changed. Run fresh checks.`,
+            );
+        }
+      }
       const diff = await renderChanges(run, undefined, review);
       const { inventory, mergeBase } = reviewDigest(diff, review, legacy);
       const laneApproval = options?.laneApproval === true && effectiveRun.state === "passed";
@@ -2817,9 +2877,9 @@ export const pipelinesModule: ServerModule = {
       });
     };
 
-    const requireOwner = (run: RunRow, caller: BridgeCaller | null) => {
+    const requireOwner = (run: RunRow, caller: BridgeCaller | null, deferred = false) => {
       const lane = laneLookup?.(run.workspace_id);
-      if (lane && lane.runningPipelineId !== run.id)
+      if (lane && !deferred && lane.runningPipelineId !== run.id)
         throw new ApiError(409, "lane_changed", "This is not the lane's running pipeline");
       if (!caller) return;
       if (caller.workspaceId !== (lane?.runWorkspaceId ?? run.workspace_id))
@@ -2835,8 +2895,56 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(
           403,
           "not_your_run",
-          "Only the owning chat or current lane coordinator can recheck this test",
+          "Only the owning chat or current lane coordinator can request gates",
         );
+    };
+
+    const runDeferredGates = async (id: string, caller: BridgeCaller) => {
+      const run = requireRun(id);
+      requireOwner(run, caller, true);
+      const next = (groupOf(run, run.stage_index).at(-1) as number) + 1;
+      const remaining = stagesOf(run).slice(next);
+      const invalid = () =>
+        new ApiError(
+          409,
+          "no_deferred_gates",
+          "Expected unchanged work with pending requested changes and deferred gates",
+        );
+      if (
+        run.state !== "changes_requested" ||
+        run.decision ||
+        run.stopped_at !== null ||
+        run.review_invalid ||
+        !run.gate_snapshot ||
+        !remaining.length ||
+        !remaining.every((stage) => stage.gates)
+      )
+        throw invalid();
+      try {
+        await verifySnapshot(run);
+      } catch {
+        throw invalid();
+      }
+      host.store.transaction(() => {
+        caller.requireCurrent?.();
+        requireNewest(run);
+        requireOwner(run, caller, true);
+        if (!currentEvidence(run) || workspaces.get(run.workspace_id).state !== "active")
+          throw invalid();
+        const lane = laneLookup?.(run.workspace_id);
+        if (lane) {
+          if (!lane.resumeGates) throw invalid();
+          lane.resumeGates(id);
+        }
+        host.store.run(
+          "UPDATE pipelines_runs SET stage_index = ?, state = 'running', message = NULL, ended_at = NULL WHERE id = ?",
+          next,
+          id,
+        );
+        host.jobs.start(STAGE_JOB, { runId: id, stageIndex: next }, { key: run.workspace_id });
+        publish(run.workspace_id);
+      });
+      return viewOf(requireRun(id));
     };
 
     const verifyRecheck = async (run: RunRow, caller: BridgeCaller | null) => {
@@ -2948,27 +3056,38 @@ export const pipelinesModule: ServerModule = {
             throw new Error(`No repeatable test snapshot for "${name}"`);
           const occurrence = gates.indexOf(name) === gate ? name : `${name}:${gate}`;
           const suffix = caller !== undefined ? ":recheck" : retry ? ":retry" : "";
-          const started = await actions
-            .start(run.workspace_id, name, "pipeline", {
-              key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
-              ...(definition
-                ? {
-                    expectedHash: definition.hash,
-                    checkGate: async () => {
-                      if (caller === undefined) return checkGate(run);
-                      (await verifyRecheck(run, caller))();
-                    },
-                  }
-                : {}),
-              ...(retry ? { repeat: true } : {}),
-            })
-            .catch(async (error: unknown) => {
-              if (!(error instanceof ApiError) || error.code !== "action_not_found") throw error;
-              const project = await projects.get(workspaces.get(run.workspace_id).projectId);
-              throw new Error(
-                `stage "${stage.name}": no action "${name}" in ${join(project.path, ".pi-spore", "config.toml")}. Add it there, then Retry.`,
-              );
-            });
+          const reused =
+            snapshot && !retry && !attempt && caller === undefined
+              ? await reusableGate(run, name, snapshot)
+              : undefined;
+          if (reused) await checkGate(run);
+          const started =
+            reused ??
+            (await actions
+              .start(run.workspace_id, name, "pipeline", {
+                ...(definition &&
+                  prOf(run) &&
+                  !retry &&
+                  caller === undefined && { verificationRunId: `gate:${run.id}` }),
+                key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
+                ...(definition
+                  ? {
+                      expectedHash: definition.hash,
+                      checkGate: async () => {
+                        if (caller === undefined) return checkGate(run);
+                        (await verifyRecheck(run, caller))();
+                      },
+                    }
+                  : {}),
+                ...(retry ? { repeat: true } : {}),
+              })
+              .catch(async (error: unknown) => {
+                if (!(error instanceof ApiError) || error.code !== "action_not_found") throw error;
+                const project = await projects.get(workspaces.get(run.workspace_id).projectId);
+                throw new Error(
+                  `stage "${stage.name}": no action "${name}" in ${join(project.path, ".pi-spore", "config.toml")}. Add it there, then Retry.`,
+                );
+              }));
           const failed = started.status === "failed" || started.status === "cancelled";
           const interrupted = started.status === "interrupted" && started.startedAt !== undefined;
           const terminal = started.status === "succeeded" || failed || interrupted;
@@ -2991,6 +3110,13 @@ export const pipelinesModule: ServerModule = {
               gate,
               action: name,
               runId: started.id,
+              ...(reused && {
+                reused: {
+                  runId: reused.id,
+                  startedAt: reused.startedAt as number,
+                  endedAt: reused.endedAt as number,
+                },
+              }),
               retry,
               ...(caller !== undefined ? { recheck: true } : {}),
               status: started.status,
@@ -3399,9 +3525,14 @@ export const pipelinesModule: ServerModule = {
         };
       }
       if (first) return failOn(first);
-      const complete = (group.at(-1) as number) + 1 === stagesOf(run).length;
+      const remaining = stagesOf(run).slice((group.at(-1) as number) + 1);
+      const defer =
+        !!run.gate_snapshot &&
+        reviews.length > 0 &&
+        remaining.length > 0 &&
+        remaining.every((stage) => stage.gates);
       if (
-        complete &&
+        (!remaining.length || defer) &&
         turnRows(run.id).some((turn) => {
           if (turn.kind !== "review" || turn.error || !turn.report) return false;
           const report = reportOf(turn);
@@ -3410,15 +3541,24 @@ export const pipelinesModule: ServerModule = {
           );
         })
       ) {
+        if (defer) {
+          for (const stage of remaining) {
+            const problem = await missingProof(run, stage, pr?.task?.material?.manifests);
+            if (problem) return { next: null, commit: () => endRun(run.id, "failed", problem) };
+          }
+        }
+        const message = pr?.only
+          ? "Review requested changes on the accumulated diff."
+          : "Review requested changes.";
         return {
           next: null,
           commit: () =>
             endRun(
               run.id,
               pr?.conflict ? "failed" : "changes_requested",
-              pr?.only
-                ? "Review requested changes on the accumulated diff."
-                : "Review requested changes.",
+              defer && !pr?.conflict
+                ? `${message} Gates deferred. To contest this review, call run_deferred_gates with run ${run.id} first.`
+                : message,
             ),
         };
       }
@@ -3583,7 +3723,7 @@ export const pipelinesModule: ServerModule = {
           throw new Error("Stale native worker attempt");
       };
       current();
-      const input = await pinnedWorker(run, { signal, current, deadline });
+      const input = await pinnedWorker(run, { runId: run.id, signal, current, deadline });
       const snapshot = await gateSnapshot(run, true);
       if (!snapshot || snapshot.head !== input.head)
         throw new Error("Missing native gate definitions");
@@ -4174,6 +4314,29 @@ export const pipelinesModule: ServerModule = {
       return [...chain.values()];
     };
 
+    const requireCorrectionStrategy = (runId: string, brief: string) => {
+      const previous = requireRun(runId);
+      // Legacy task plans pin the exact brief and cannot accept a rewritten strategy.
+      if (storedPr(previous)?.planId) return;
+      const history = lineage(previous);
+      const strategy = (text: string) =>
+        /^Correction strategy:[ \t]+(.+)$/im.exec(text)?.[1]?.trim();
+      const proposed = strategy(brief);
+      const stalled = history
+        .filter((pass) => pass.worker_agent_id !== null)
+        .slice(0, 2)
+        .filter((pass) => pass.previous_run_id && pass.state !== "passed" && !pass.decision);
+      if (
+        stalled.length === 2 &&
+        (!proposed || history.some((pass) => strategy(pass.brief) === proposed))
+      )
+        throw new ApiError(
+          409,
+          "correction_strategy_required",
+          "Two corrections did not pass. Inspect the findings, then explain a different approach in a new brief with a 'Correction strategy: ...' line, contest the review, escalate or stop.",
+        );
+    };
+
     const missingGate = (required: string[], available: string[]) => {
       const remaining = [...available];
       return required.find((name) => {
@@ -4305,6 +4468,7 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(409, "not_revisable", "Tests must come from the corrected pass");
         if (!lane && !ordinaryAsking(askingAgentId, workspaceId))
           throw new ApiError(403, "not_your_run", "Only the owning chat can correct this run");
+        if (!only) requireCorrectionStrategy(previous.id, request.brief);
         for (const pass of lineage(previous)) {
           if (pass.asking_agent_id === askingAgentId) continue;
           // Lane ownership follows the coordinator across chat handovers.
@@ -4941,6 +5105,8 @@ export const pipelinesModule: ServerModule = {
         readDecline = read;
       },
       stopRevision,
+      runDeferredGates,
+      requireCorrectionStrategy,
       invalidateReview,
       reviewEvidence: reviewEvidenceApi,
       acceptLaneReview,

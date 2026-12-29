@@ -68,6 +68,8 @@ export function fakePipelines(): {
     acceptLaneReview: THROWS,
     setRunGatesLookup: THROWS,
     recheck: THROWS,
+    runDeferredGates: THROWS,
+    requireCorrectionStrategy: THROWS,
     requireModel: THROWS,
     stageTurn: THROWS,
     report: THROWS,

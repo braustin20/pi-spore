@@ -138,6 +138,25 @@ describe("a revise run", () => {
     expect(prompt).toContain("## Brief\n\nFix the thing");
   });
 
+  it("requires a new strategy after two unsuccessful corrections", async () => {
+    const { server, revise } = await afterFirstRun("stalled", {
+      worker: [DONE, FIX, FIX, FIX],
+      reviewer: [LOOKS_FINE, REVISE, REVISE, APPROVE],
+    });
+    const first = await revise();
+    await untilState(server, first.id, "changes_requested");
+    const second = await revise({ previousRunId: first.id });
+    await untilState(server, second.id, "changes_requested");
+    await expect(revise({ previousRunId: second.id })).rejects.toMatchObject({
+      code: "correction_strategy_required",
+    });
+    const next = await revise({
+      previousRunId: second.id,
+      brief: "Correction strategy: validate once at the input boundary",
+    });
+    await untilState(server, next.id, "passed");
+  });
+
   it("keeps the original task and prior review linked when a correction starts", async () => {
     const { server, first, revise } = await afterFirstRun("history", {
       worker: [DONE, "hang"],
@@ -294,7 +313,7 @@ describe("a revise run", () => {
       await server.request("GET", "/api/attention/approvals"),
     );
     expect(approvals).toEqual([]);
-    expect(ran()).toEqual(["check", "test"]);
+    expect(ran()).toEqual([]);
   });
 
   it("refuses a reuse with no previous run, a fresh worker, or a worker model", async () => {

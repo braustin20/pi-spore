@@ -80,6 +80,19 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
         return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
       };
 
+      const environment = (workspace: Workspace, root: string) => ({
+        PI_SPORE_WORKSPACE_ID: workspace.id,
+        PI_SPORE_WORKSPACE_PATH: workspace.path,
+        PI_SPORE_PROJECT_ROOT: root,
+      });
+      const verifiable = (action: ActionView) =>
+        (action.name === "check" || action.name === "test") &&
+        action.source !== "default" &&
+        !action.shell &&
+        Array.isArray(action.run)
+          ? action.run[0]
+          : undefined;
+
       const start = async (
         workspace: Workspace,
         name: string,
@@ -103,6 +116,13 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
           throw new Error(`Action "${name}" is not a repeatable test`);
         }
         const project = await projects.get(workspace.projectId);
+        const command = verifiable(action);
+        const capture =
+          command &&
+          options?.verificationRunId &&
+          workspace.line &&
+          workspace.base &&
+          !(await workspaces.checkoutProtection(project, workspace.id)).copied.length;
         if (checkGate) await checkGate();
         requireCurrent?.();
         signal?.throwIfAborted();
@@ -115,15 +135,14 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
           workspace,
           action,
           trigger,
-          {
-            PI_SPORE_WORKSPACE_ID: workspace.id,
-            PI_SPORE_WORKSPACE_PATH: workspace.path,
-            PI_SPORE_PROJECT_ROOT: project.path,
-          },
+          environment(workspace, project.path),
           key,
           provider?.prepare.bind(provider),
           checkGate,
           requireCurrent,
+          capture && command && options?.verificationRunId
+            ? { runId: options.verificationRunId, definition: actionHash(action), command }
+            : undefined,
         );
         if (signal) {
           const cancel = () => runner.cancel(started.run.id);
@@ -137,6 +156,23 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
       const actions: Actions = {
         list: (workspaceId) => actionsOf(workspaces.get(workspaceId)),
         hash: actionHash,
+        async reusable(workspaceId, name, expectedHash, head, sources) {
+          const workspace = workspaces.get(workspaceId);
+          const action = (await actionsOf(workspace)).find((item) => item.name === name);
+          if (!action || actionHash(action) !== expectedHash) return;
+          const command = verifiable(action);
+          if (!command) return;
+          const project = await projects.get(workspace.projectId);
+          return runner.reusable(
+            workspace,
+            name,
+            expectedHash,
+            command,
+            environment(workspace, project.path),
+            head,
+            sources,
+          );
+        },
         provide: (action) => {
           if (provided.has(action.name))
             throw new Error(`Action "${action.name}" is provided twice`);
