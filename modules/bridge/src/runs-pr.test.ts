@@ -1,5 +1,6 @@
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ApiError } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
   Lane,
@@ -712,12 +713,64 @@ describe("the run PR", () => {
     expect(await openApprovals(server)).toEqual([]);
   });
 
-  it("ends the legacy attempt when the remote moves before a gate recheck", async () => {
+  async function legacyRecheck() {
     const server = await start({ script });
     const flow = await legacyConflict(server, { repeatable: true });
     await json(await decide(server, flow.filed.id, "approve", {}));
     const current = await reportResolution(server, flow);
     await until(async () => !!(await current()).recheck);
+    return { server, flow, workspace: flow.workspace, current };
+  }
+
+  it.each(["answer", "recheck"])(
+    "leaves legacy recovery unchanged when the %s grant expires during conflict verification",
+    async (operation) => {
+      const { server, workspace, current } =
+        operation === "answer" ? await legacyQuestion() : await legacyRecheck();
+      const run = await current();
+      const recovery = () =>
+        server.store.get(
+          "SELECT decided_at, failure, ended_at FROM pipelines_conflict_recovery WHERE run_id = ?",
+          run.id,
+        );
+      const before = recovery();
+      expect(before).toMatchObject({ decided_at: expect.any(Number), ended_at: null });
+      const token = server.agentTokens.issue({
+        workspaceId: workspace.id,
+        agentId: run.askingAgentId,
+        requireCurrent() {
+          if (!server.agentTokens.find(token))
+            throw new ApiError(403, "stale_workbench", "Revoked");
+        },
+      });
+      const vcs = projects.vcsFor(await projects.get(workspace.projectId));
+      const verify = vi.spyOn(vcs, "verifyConflict").mockImplementationOnce(async () => {
+        server.agentTokens.revoke(token);
+        throw new ApiError(409, "conflict_changed", "The target moved");
+      });
+      const answer = operation === "answer";
+      const response = await server.request(
+        "POST",
+        `/api/bridge/${answer ? "stage-answers" : `pipelines/${run.id}/recheck`}`,
+        answer
+          ? { questionId: run.turns[0]?.question?.id, answer: "Keep both edits" }
+          : { failureId: run.recheck?.failureId },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(verify).toHaveBeenCalledOnce();
+      const after = await current();
+      expect({ state: after.state, recovery: recovery() }).toEqual({
+        state: "running",
+        recovery: before,
+      });
+      expect(after.recheck).toEqual(run.recheck);
+      expect(after.turns[0]?.question).toEqual(run.turns[0]?.question);
+      expect(await json(response, 403)).toMatchObject({ error: { code: "stale_workbench" } });
+    },
+  );
+
+  it("ends the legacy attempt when the remote moves before a gate recheck", async () => {
+    const { server, flow, current } = await legacyRecheck();
     const { id, recheck } = await current();
     const retry = () =>
       server.request("POST", `/api/pipelines/runs/${id}/recheck`, {

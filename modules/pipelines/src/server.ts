@@ -1317,11 +1317,13 @@ export const pipelinesModule: ServerModule = {
       error instanceof ApiError &&
       (error.code.startsWith("conflict_") || error.code === "checkout_unavailable");
 
-    const stopOnRecoveryDrift = (run: RunRow, error: unknown) => {
+    const stopOnRecoveryDrift = (run: RunRow, error: unknown, caller: BridgeCaller | null) => {
       if (!isConflictError(error) || (!prOf(run)?.legacyRecovery && !recoveryRow(run.id))) return;
       const state = loadRun(run.id)?.state;
-      if (state === "running" || state === "waiting_user")
+      if (state === "running" || state === "waiting_user") {
+        caller?.requireCurrent?.();
         stop(run.id, "The legacy conflict target could not be verified; the run stopped.");
+      }
     };
 
     const verifyRunConflict = async (
@@ -2673,7 +2675,7 @@ export const pipelinesModule: ServerModule = {
       if (waiting?.failureId !== failureId)
         throw new ApiError(409, "not_waiting", "This test is not waiting for a recheck");
       const check = await verifyRecheck(run, caller).catch((error: unknown) => {
-        stopOnRecoveryDrift(run, error);
+        stopOnRecoveryDrift(run, error, caller);
         if (error instanceof ApiError) throw error;
         throw new ApiError(409, "recheck_invalid", (error as Error).message);
       });
@@ -3555,7 +3557,7 @@ export const pipelinesModule: ServerModule = {
         try {
           await verifyDispatch(run);
         } catch (error) {
-          stopOnRecoveryDrift(run, error);
+          stopOnRecoveryDrift(run, error, caller);
           throw error;
         }
       }
