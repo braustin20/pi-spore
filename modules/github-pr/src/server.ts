@@ -1011,12 +1011,14 @@ export function createGithubPrModule(options: GithubPrModuleOptions = {}): Serve
                 request.base !== (await baseOf(workspace))
               )
                 throw staleProposal();
-              const verified = await pipelines.reviewEvidence(
-                workspace.id,
-                { workspaceId, agentId: approval.agentId },
-                { line, base: request.base, headId },
-                undefined,
-                { require: true, reviewRunId: filed.runId },
+              const verified = await task.reviewForApproval(approval.id, () =>
+                pipelines.reviewEvidence(
+                  workspace.id,
+                  { workspaceId, agentId: approval.agentId },
+                  { line, base: request.base, headId },
+                  undefined,
+                  { require: true, reviewRunId: filed.runId },
+                ),
               );
               if (!isDeepStrictEqual(verified, filed)) throw staleProposal();
               pinned = headId;

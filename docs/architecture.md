@@ -353,7 +353,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   full output. Failed attempts stay in the summary even after a successful retry. Only matching
   successful `TaskPrPage` results count, once per offset. Completion needs a consistent total and a chain
   from zero through every `nextOffset` to a final page in the loaded history. Neither evidence text nor a live
-  execution preview counts. A privacy refusal shows the handoff to Home without counting a page.
+  execution preview counts. Historical privacy refusals remain visible without counting as pages.
   This describes reads only. `decide_task_pr` always stands alone.
   Open disclosures and summary focus follow calls by id and Thinking by message and block position as groups
   change. When a focused, closed item joins a group, focus moves to the group summary without opening it.
@@ -2475,9 +2475,8 @@ Requirements R9.
     Read from offset zero through every page of the scope, plan attachments, lanes, proposal, reviews, tests,
     proofs, gate results and cumulative diff. The server records the contiguous range served, not comprehension.
     It never sends raw sessions, gate logs or chat history. Unreadable evidence goes manual rather than being cut.
-    If the privacy check withholds the packet, recheck the caller and pending version before switching to manual.
-    Only that inspection receives `409 task_pr_privacy`. Its tool stops with the same fixed reason as Home, not
-    a page or a sample of the match. The user reviews the existing approval. No retry, decision or extra question.
+    Recheck the caller and pending version before returning each page. Task PR inspection does not filter
+    the packet or the decision reason by content (ADR 0272).
     A stale version, prior decision or takeover still gives `task_pr_stale`; access failures disclose no reason.
   - One explicit `open` or `open-and-merge` within the user's ceiling needs complete inspection and unchanged
     evidence. `refer` gives a public reason. Missing evidence, revocation, changed chats, cancellation, delivery
@@ -3192,13 +3191,9 @@ R11.
     inspection packet so the Project Agent exercises engineering judgment within the user's publication ceiling
     without automatic Home fallback solely because of a `revise` verdict or local diagnostic failure. Mandatory checks
     and all genuine security, ceiling, and revocation boundaries remain strictly enforced.
-  - The inspection privacy check scans all metadata, attachments and the full diff before returning any page.
-    Simple token factory calls and interpolated authorization headers in diff lines keep their runtime labels
-    out of the credential scan. A standalone camel-case `…Token` property reading a simple identifier's `.token`
-    also qualifies only in TypeScript object literals. Use the structured hunks behind the certified diff, not
-    file names inferred from text. Parse the pinned source at each matching line (both sides for context).
-    Missing, unreadable, oversized or ambiguous source cannot establish an exception. Scan the rest unchanged,
-    including adjacent credentials and private paths. Never redact or shorten the packet.
+  - When the user approves on Home, only the evidence check for that approval sees its own pending ID.
+    The requester, grant, branch, base, clean head and filed review must still match. Concurrent pipeline
+    starts cannot use that exception. Taking over does not require a replacement proposal.
 - **Delegated work notices** (R11.8). For a planner's approved start, Kanban sets `kanban_cards.delegated`
   with the link and brief for an ordinary workspace or a non-cancelled coordinator run in the same project.
   New and existing targets count. Linking a card to a lane preserves an approved start on the same run

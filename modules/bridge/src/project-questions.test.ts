@@ -23,7 +23,6 @@ import type {
   TaskPrRecord,
   TaskUpdate,
 } from "@pi-spore/shared";
-import { TASK_PR_PRIVACY } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openWorkbench } from "./mcp.js";
 import {
@@ -449,7 +448,7 @@ const timer = (run: () => Promise<void>, ms: number) => {
   };
 };
 
-function fakePublication() {
+function fakePublication(manual = false) {
   polls.clear();
   const remote = join(scratch, "bare");
   const repository = "example/game";
@@ -517,7 +516,7 @@ function fakePublication() {
       if (args[2] === "repo" && args[4] === `github.com/${repository}`)
         return ok({ nameWithOwner: repository, url });
       if (args[3] === "view" && !flag("repo")) {
-        if (pr && args[4] === pr.headRefName) {
+        if (pr && (args[4] === pr.headRefName || (manual && args[4] === String(pr.number)))) {
           gh.discoveries++;
           return ok(pr);
         }
@@ -555,7 +554,10 @@ function fakePublication() {
           },
         });
       }
-      if (flag("repo") !== `github.com/${repository}`)
+      if (
+        !(manual && args[3] === "create" && !flag("repo")) &&
+        flag("repo") !== `github.com/${repository}`
+      )
         throw new Error("Expected pinned repository");
       if (args[3] === "list") return ok(pr ? [pr] : []);
       if (args[3] === "create") {
@@ -967,6 +969,7 @@ async function taskReviewFixture(
     const read = (offset: number) => post(server, adviser, { ...ref, offset }, "", "task-pr/read");
     return {
       ref,
+      subject: approval.subject,
       state,
       read,
       end: () => endPlanner(approvalId),
@@ -1393,101 +1396,13 @@ async function onlyProposal(server: TestServer) {
   return item.approval.taskPr;
 }
 
-async function proposeAuthSource(literal?: string) {
-  const fixture = await taskReviewFixture();
-  const variable = "token";
-  const scheme = "Bearer";
-  const header = (value: string) => ["  authorization", `${value},`].join(": ");
-  const source = [
-    `const ${variable} = server.agentTokens.issue({ agentId, workspaceId: workspace.id });`,
-    ...["env?.PI_SPORE_TOKEN", variable, "launchOf(id)?.env.PI_SPORE_TOKEN"].map((expression) =>
-      header(`\`${scheme} \${${expression}}\``),
-    ),
-    literal ? header(JSON.stringify(literal)) : "",
-  ];
-  writeFileSync(join(fixture.path, "auth.ts"), source.join("\n"));
-  git(fixture.path, "add", "auth.ts");
-  git(fixture.path, "commit", "-qm", "Add auth fixture");
-  await fixture.launch(false);
-  return { ...(await fixture.propose()), server: fixture.server, source };
-}
-
-it("delivers the complete diff for runtime token expressions", async () => {
-  const { inspect, source, decide } = await proposeAuthSource();
-  const packet = await inspect();
-  for (const line of source.slice(0, -1)) expect(packet).toContain(`+${line}`);
-  await json(await decide());
-});
-
-const field = (value: string) => ["  bridgeToken", `${value},`].join(": ");
-const reference = field("live.token");
-const binding = `const options = {\n${reference}\n};\n`;
-
-async function inspectBinding({
-  extra = "",
-  body = "Full proposal",
-  brief,
-  other,
-}: {
-  extra?: string;
-  body?: string;
-  brief?: string;
-  other?: string;
-} = {}) {
-  const fx = await taskReviewFixture("ordinary", true, brief ? { brief } : { direct: true });
-  if (other) fx.edit(fx.path, other);
-  writeFileSync(join(fx.path, "options.ts"), binding + extra);
-  git(fx.path, "add", "options.ts");
-  git(fx.path, "commit", "-qm", "Wire options");
+it("delivers complete evidence with token declarations only to the authorized planner", async () => {
+  const fx = await taskReviewFixture("ordinary", true, { direct: true });
+  const source = "interface Client { token: string }";
+  fx.edit(fx.path, source);
   await fx.launch(false);
-  return { ...fx, ...(await fx.propose(body)) };
-}
-
-it("delivers the complete task PR when the only credential-shaped text is a token member", async () => {
-  const { inspect, decide, claims } = await inspectBinding();
-  const packet = await inspect();
-  expect(packet).toContain(`+const options = {\n+${reference}\n+};`);
-  for (const part of ["Full proposal", "Add caching", "Inspected", "succeeded"])
-    expect(packet).toContain(part);
-  await json(await decide());
-  expect(claims).toHaveLength(1);
-});
-
-it("keeps the whole inspection private when a literal follows runtime expressions", async () => {
-  const { read, server, ref, decide } = await proposeAuthSource(
-    ["Bearer", "synthetic-value"].join(" "),
-  );
-  const response = await json(await read(0), 409);
-  const { reason } = await onlyProposal(server);
-  expect(reason).toContain("privacy");
-  expect(response).toEqual({ error: { code: "task_pr_privacy", message: reason } });
-  expect(reason).toContain("Home");
-  expect(reason).not.toContain("synthetic");
-  for (const late of [await read(0), await decide()])
-    expect(await json(late, 409)).toMatchObject({ error: { code: "task_pr_stale" } });
-  expect(await onlyProposal(server)).toMatchObject({ ...ref, state: "manual", reason });
-  await json(
-    await server.request("POST", `/api/attention/approvals/${ref.approvalId}/decline`, {}),
-  );
-});
-
-it.each([
-  { kind: "ambiguous dotted value", extra: `const other = {\n${field("alpha.beta")}\n};` },
-  { kind: "string", extra: `const example = \`\n${reference}\n\`;` },
-  { kind: "comment", extra: `/*\n${reference}\n*/` },
-  {
-    kind: "nested literal",
-    extra: `const other = {\n${reference}\n  auth: { ${field('"synthetic"')} },\n};`,
-  },
-  { kind: "private path", extra: ["// ", "home", "sample", "data"].join("/") },
-  { kind: "non-source file", other: binding },
-  { kind: "proposal", body: binding },
-  { kind: "attachment", brief: binding },
-])("withholds even page one for mixed evidence: $kind", async (item) => {
-  const { read, server, claims, ref, adviser } = await inspectBinding({
-    ...item,
-    body: "scope ".repeat(1500) + (item.body ?? ""),
-  });
+  const { server, adviser, claims } = fx;
+  const { ref, inspect, decide } = await fx.propose(`${"scope ".repeat(1500)}token: synthetic`);
   const attempt = (version: string, proof?: string) =>
     post(server, adviser, { ...ref, version, offset: 0 }, "", "task-pr/read", proof);
   expect(await json(await attempt(ref.version, "wrong"), 403)).toMatchObject({
@@ -1496,20 +1411,17 @@ it.each([
   expect(await json(await attempt("0".repeat(64)), 409)).toMatchObject({
     error: { code: "task_pr_stale" },
   });
-  const response = await json(await read(0), 409);
-  expect(response).toEqual({
-    error: { code: "task_pr_privacy", message: TASK_PR_PRIVACY },
-  });
-  expect(await onlyProposal(server)).toMatchObject({
-    ...ref,
-    state: "manual",
-    reason: TASK_PR_PRIVACY,
-  });
   expect(claims).toHaveLength(0);
+  const packet = await inspect();
+  for (const part of ["token: synthetic", source, "Add caching", "Inspected", "succeeded"])
+    expect(packet).toContain(part);
+  await json(await decide());
+  expect(claims).toHaveLength(1);
 });
 
-it("does not disclose a privacy outcome if takeover wins during the first read", async () => {
-  const { ref, server, read, host } = await inspectBinding({ extra: `/*\n${reference}\n*/` });
+it("rejects a stale inspection if takeover wins during the first read", async () => {
+  const { server, host, propose } = await ordinaryProposal();
+  const { ref, read } = await propose();
   const reviews = host.use(TaskPrReviewsKey);
   const verify = reviews.taskPrEvidence;
   vi.spyOn(reviews, "taskPrEvidence").mockImplementationOnce(async (...args) => {
@@ -1528,6 +1440,37 @@ it("does not disclose a privacy outcome if takeover wins during the first read",
     reason: "User took over.",
   });
 });
+
+it.each([false, true])(
+  "accepts the original Home approval after takeover (merge: %s)",
+  async (mergeWhenReady) => {
+    const gh = fakePublication(true);
+    const fx = await taskReviewFixture("ordinary", gh, { direct: true });
+    fx.edit(fx.path, "cache");
+    await fx.launch(false);
+    const { ref, subject } = await fx.propose();
+    await json(
+      await fx.server.request("POST", `/api/github-pr/proposals/${ref.approvalId}/takeover`, {
+        version: ref.version,
+      }),
+    );
+    const approve = () =>
+      fx.server.request("POST", `/api/attention/approvals/${ref.approvalId}/approve`, {
+        subject: { ...(subject as object), mergeWhenReady },
+      });
+    const head = git(fx.path, "rev-parse", "HEAD");
+    fx.edit(fx.path, "different");
+    await json(await approve(), 409);
+    expect(gh.writes).toEqual([]);
+    git(fx.path, "reset", "--hard", head);
+    await json(await approve());
+    expect(gh.writes).toEqual([
+      `push ${head}:refs/heads/${git(fx.path, "branch", "--show-current")}`,
+      "create Cache keys Full proposal",
+    ]);
+  },
+  20000,
+);
 
 async function ordinaryProposal(receiver: boolean | ReturnType<typeof fakePublication> = true) {
   const fixture = await taskReviewFixture("ordinary", receiver);

@@ -385,6 +385,7 @@ section, update this map in the same change.
   Accepted; supersedes 0002.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265.
+- [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
 
 ## Hermes operator docs
 

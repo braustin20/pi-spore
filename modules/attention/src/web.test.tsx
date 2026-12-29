@@ -2,13 +2,7 @@
 import { AgentsWebKey } from "@pi-spore/mod-agents/web";
 import { type WorkspaceStatus, WorkspaceViewKey } from "@pi-spore/mod-workspaces/web";
 import { type ApiClient, ApiContext, type WebHost, type WebPage } from "@pi-spore/module-api";
-import {
-  type Inbox,
-  type PrReviewEvidence,
-  type Question,
-  type RunningItem,
-  TASK_PR_PRIVACY,
-} from "@pi-spore/shared";
+import type { Inbox, PrReviewEvidence, Question, RunningItem } from "@pi-spore/shared";
 import { Toaster, TooltipProvider } from "@pi-spore/ui";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -633,7 +627,7 @@ it("waits for takeover of the displayed task proposal before enabling manual app
             state,
             at: 1,
             plannerId: "planner",
-            ...(state === "manual" && { reason: TASK_PR_PRIVACY }),
+            ...(state === "manual" && { reason: "User took over." }),
           },
         },
       },
@@ -648,7 +642,7 @@ it("waits for takeover of the displayed task proposal before enabling manual app
   });
   expect(choice("Take over").disabled).toBe(true);
   await later(show("manual"));
-  expect(container.textContent).toContain(TASK_PR_PRIVACY);
+  expect(container.textContent).toContain("User took over.");
   expect(choice("Approve").disabled).toBe(false);
   expect(() => choice("Take over")).toThrow();
 });
