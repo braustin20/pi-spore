@@ -181,7 +181,19 @@ export interface PeerDeliveryHooks {
   settled(id: string, delivered: boolean): void;
 }
 
+/** A local MCP connection: one JSON-RPC message in, one response (none for a notification). */
+export type Workbench = (message: string) => Promise<string | undefined>;
+
+export type OpenWorkbench = (
+  agent: Agent,
+  workspace: Workspace,
+  context: LaunchContext,
+  signal: AbortSignal,
+  current: () => boolean,
+) => Workbench;
+
 export interface Agents {
+  setWorkbench(open: OpenWorkbench): void;
   answerProjectQuestion(
     checkAccess: () => Promise<void>,
     dispatch: DispatchQuestion,

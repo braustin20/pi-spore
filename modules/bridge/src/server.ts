@@ -64,6 +64,7 @@ import Type from "typebox";
 
 import { type Bridge, BridgeKey, type CachedPrReader, type TaskPrTools } from "./contract.js";
 import { registerDelegatedNotices } from "./delegated-notices.js";
+import { openWorkbench } from "./mcp.js";
 import { registerMemory } from "./memory.js";
 import { digest } from "./memory-consent.js";
 import { projectStatus } from "./project-status.js";
@@ -509,7 +510,9 @@ export const bridgeModule: ServerModule = {
           "review_not_allowed",
           "Only the chat of a declined PR can request review",
         );
+      caller.requireCurrent?.();
       const run = await pipelines.start(caller.workspaceId, {
+        ...(caller.requireCurrent && { requireCurrent: caller.requireCurrent }),
         ...(request.previousRunId && { previousRunId: request.previousRunId }),
         ...(request.contributingRunIds && { contributingRunIds: request.contributingRunIds }),
         ...(request.freshWorker && { freshWorker: true }),
@@ -659,7 +662,9 @@ export const bridgeModule: ServerModule = {
     host.routes.post("/reports", async (c) => {
       const caller = bridgeCaller(c);
       const request = parseJsonBody(StageReport, await c.req.text(), "report");
-      return c.json(await pipelines.report(caller, request));
+      return c.json(
+        await pipelines.report(caller, request, c.req.header("idempotency-key") !== undefined),
+      );
     });
 
     const projectCall = (caller: BridgeCaller, key: string | undefined, body: string) => {
@@ -672,6 +677,7 @@ export const bridgeModule: ServerModule = {
       return { key: digest([caller.agentId, key]), hash: digest(body) };
     };
     const activeWorker = (caller: BridgeCaller, role: "orchestrator" | "planner") => {
+      caller.requireCurrent?.();
       const agent = agents.get(caller.agentId);
       const workspace = workspaces.get(caller.workspaceId);
       if (
@@ -700,6 +706,7 @@ export const bridgeModule: ServerModule = {
       return workspace;
     };
     const isParent = registerWorkspaceEvidence(host, requireWorker);
+    agents.setWorkbench(openWorkbench(host));
     const peers = host.use(ProjectPeersKey);
     const requirePlanner = (caller: BridgeCaller, proof: string | undefined) => {
       requireWorker(caller, "planner");

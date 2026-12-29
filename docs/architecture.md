@@ -77,6 +77,35 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   Both HTTP prompts and `AgentsKey.deliver` check command and busy-queue support before queuing work.
   A worker switch checks both chats for runtime compatibility before retiring the active chat or calling
   `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
+- **Local workbench MCP.** Pi remains the only production runtime. An injected runtime can declare `mcp`
+  instead of `bridge`. This does not select a runtime, install a Pi MCP server or open a listener. The
+  manager gives each `Session.prompt` a new in-process `workbench` function. Pass one JSON-RPC string
+  at a time. It returns a response string, or nothing for a notification. Use `initialize` (MCP 2025-11-25
+  or an earlier supported revision), `notifications/initialized`, `tools/list` and `tools/call`. `ping` is
+  supported. No batch calls, concurrent tool calls, queue, reconnect, resources, sampling or arbitrary HTTP.
+  Finish the turn on `_meta["pi-spore/terminate"]`. The result itself does not settle the session.
+  - The adapter runs inside the trusted server. Only protocol messages cross this boundary, not launch
+    hook environment variables, the parent evidence key, an API credential or even a bridge token. This is
+    not isolation against arbitrary code running in the server. A future adapter must keep the handle
+    private to that prompt and enforce its own local file, command and process restrictions.
+  - `modules/bridge/src/mcp.ts` binds the connection to the live chat and session, active workspace and
+    project, coordinator or lane, and stage run, index, role, turn and attempt when applicable. It checks
+    that binding on discovery and calls. Prompt refusal, cancellation, settlement, replacement, stop or
+    exit invalidates the handle. No later prompt inherits it. Revocation does not undo work already sent.
+  - The registry in `pi-extensions/spore-bridge/src/workbench.ts` supplies both adapters with the same
+    tools, parameter schemas and implementations. MCP uses the same role rules, narrows the registry by
+    the launch allowlist and uses that map for both discovery and execution. Reviewers get artifact reads,
+    their one question route and `report`. Side chats get artifact reads and, outside lanes, Home questions.
+    Writable roles get their existing artifact, card, question, action, task, pipeline or lane operations.
+    Coordinators cannot run actions. Only the Project Agent gets project evidence and the typed task PR
+    inspection and decision tools. No `push_line`, user API, helpers, memory, peer messages, model or
+    Unity decisions, Home answers, direct publication or PR merge. `merge_lane` is integration within a run.
+  - The server keeps a short-lived agent token without `readApi` and uses the existing loopback bridge,
+    including parent proof where required. The same services validate requests, enforce independent review,
+    exact evidence and publication ceilings, and own the effects. Mutations use the connection and JSON-RPC
+    request ID for the tool receipt. Retry the identical message on that connection. A terminating call
+    allows only that retry until settlement. A new connection has a new ID space. Task PR reads and
+    decisions still use live proposal checks, not cached HTTP responses.
 - Each live Pi session is one `pi --mode rpc` child process, driven by pi-spore's own small RPC client
   (`modules/agents/src/rpc.ts`). Pi's `RpcClient` cannot answer extension dialogs and hides the process, so it is
   not used. The process loads the user's normal Pi setup through `--no-extensions`, `--no-skills`, and
@@ -1068,9 +1097,10 @@ gates pass (ADR 0158, ADR 0265).
   and router use `WORKER_BRIEF` for that heading. Orchestrators and coordinators put settled decisions, open
   choices, any references and how to reach them, and objective stopping criteria in the brief itself.
 - **Reports.** The bridge passes `report` calls to `PipelinesKey.report`. Only the turn's agent may report (403
-  `not_your_turn`), once per turn (a repeat returns the stored turn; an older turn is 409 `turn_closed`; the other reviews of the same group
-  round do not close a turn). Reviewers
-  must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name. A
+  `not_your_turn`), in its own workspace, once per turn. A matching receipt replays the original response.
+  A distinct keyed submission is refused (`already_reported`); legacy unkeyed repeats return the stored turn.
+  An older turn is 409 `turn_closed`. Parallel reviews in the same group do not close each other's turns.
+  Reviewers must give a verdict and no tests; the worker gives no verdict. Worker tests join the run's manifest by name. A
   later report cannot drop a test or clear its regression flag. It keeps a proof path unless it replaces it.
 - **Regression tests** (R6.5, ADR 0241). A bug-fix run needs a test that reproduces the observed bug. The worker
   can use an existing test and must add one if none reproduces it. For each regression test the worker saves the

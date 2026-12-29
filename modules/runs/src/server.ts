@@ -844,6 +844,7 @@ export const runsModule: ServerModule = {
         }
       }
       const laneId = host.store.transaction(() => {
+        caller.requireCurrent?.();
         const id = host.newId();
         // A refusal here rolls the lane back, so no lane starts on a bad card link.
         let linked: { labels: string[] } | undefined;
@@ -916,6 +917,7 @@ export const runsModule: ServerModule = {
       if (request.model) await pipelines.requireModel(request.model, caller.agentId);
       const higher = request.model ? await aboveWorkerTier(request.model) : undefined;
       host.store.transaction(() => {
+        caller.requireCurrent?.();
         // The brief and the model are checked outside the transaction, so the lane may have been declined or
         // cancelled meanwhile, and a revise must not bring it back.
         const now = loadLane(lane.id) as LaneRow;
@@ -978,6 +980,7 @@ export const runsModule: ServerModule = {
         await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
       }
       host.store.transaction(() => {
+        caller.requireCurrent?.();
         const current = loadLane(lane.id);
         if (
           !current ||

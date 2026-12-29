@@ -17,8 +17,8 @@ section, update this map in the same change.
 [architecture.md](architecture.md) describes how pi-spore meets the vision. Its top-level sections:
 
 - [1. Overview](architecture.md#1-overview): a diagram of the browser, the CLI, the server, and the agents.
-- [2. Agent runtime](architecture.md#2-agent-runtime): sessions, the Pi RPC adapter, spore-bridge, chats,
-  helpers, and the agent rules.
+- [2. Agent runtime](architecture.md#2-agent-runtime): sessions, the Pi RPC adapter, local workbench MCP,
+  spore-bridge, chats, helpers, and the agent rules.
 - [3. Repo layout](architecture.md#3-repo-layout): the packages and modules of the repo.
 - [4. Module contract](architecture.md#4-module-contract): the ServerModule and WebModule types and the host
   interface.

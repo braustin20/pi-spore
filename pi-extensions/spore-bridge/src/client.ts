@@ -146,6 +146,7 @@ export class BridgeClient {
     try {
       response = await this.fetchImpl(`${this.env.url}/api/bridge/${path}`, {
         method: post ? "POST" : "GET",
+        redirect: "error",
         headers: {
           authorization: `Bearer ${this.env.token}`,
           ...(post ? { "content-type": "application/json" } : {}),

@@ -3,10 +3,11 @@
  * questions its stages ask, and a stage agent outside a lane asks that chat. The server checks who may call each
  * route.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import Type from "typebox";
 import { type BridgeClient, type BridgeEnv, QuestionAnswer } from "./client.js";
 import { TestProof } from "./report.js";
+import type { Registry } from "./workbench.js";
 
 const contributingRunIds = Type.Optional(
   Type.Array(Type.String({ minLength: 1 }), {
@@ -26,7 +27,7 @@ const PipelineRunAnswer = Type.Object({
 });
 
 export function registerPipelineTools(
-  pi: ExtensionAPI,
+  pi: Registry,
   client: BridgeClient,
   env: BridgeEnv,
   evidenceKey?: string,

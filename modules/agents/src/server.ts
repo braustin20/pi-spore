@@ -37,6 +37,7 @@ import {
   type LaunchContext,
   type LaunchHook,
   type ModelCall,
+  type OpenWorkbench,
   type UserPromptHook,
 } from "./contract.js";
 import {
@@ -330,7 +331,18 @@ export function createAgentsModule(
             return agentEnv(options.baseEnv ?? process.env, extra);
           },
         });
+      let workbench: OpenWorkbench | undefined;
+      const mcp = runtime.capabilities?.includes("mcp");
+      if (
+        mcp &&
+        (runtime.capabilities?.includes("bridge") || runtime.capabilities?.includes("queue"))
+      )
+        unsupported(runtime, "MCP with bridge tokens or queued prompts");
       const checkBridge = (kind: ChatKind, role: AgentRole) => {
+        if (mcp) {
+          if (!workbench) unsupported(runtime, "MCP without the bridge module");
+          return;
+        }
         if (kind !== "worker" || role !== "orchestrator" || launchHooks.length > 0)
           requireCapability(runtime, "bridge");
       };
@@ -363,6 +375,12 @@ export function createAgentsModule(
           return merged;
         },
         tokens: host.agentTokens,
+        ...(mcp && {
+          openWorkbench: (...args) => {
+            if (!workbench) unsupported(runtime, "MCP without the bridge module");
+            return workbench(...args);
+          },
+        }),
         now: host.now,
         workspace: (id) => workspaces.get(id),
         saveRef: (id, ref, reserved) => {
@@ -749,6 +767,10 @@ export function createAgentsModule(
         },
         beforeDeleteChat: (listener) => {
           chatDeleteListeners.push(listener);
+        },
+        setWorkbench(open) {
+          if (workbench) throw new Error("Workbench already registered");
+          workbench = open;
         },
         addLaunchContext: (hook) => {
           launchHooks.push(hook);

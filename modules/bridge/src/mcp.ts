@@ -1,0 +1,267 @@
+import { createHash, randomUUID } from "node:crypto";
+import { AgentsKey, type OpenWorkbench, type Workbench } from "@pi-spore/mod-agents/server";
+import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { RunsKey } from "@pi-spore/mod-runs/server";
+import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
+import { ApiError, type ServerHost } from "@pi-spore/module-api";
+import { StageRole } from "@pi-spore/shared";
+import {
+  BridgeClient,
+  type BridgeEnv,
+  BridgeError,
+  registerWorkbench,
+  rulesFor,
+  type WorkbenchTool,
+} from "@pi-spore/spore-bridge/workbench";
+import Type from "typebox";
+import { Check } from "typebox/value";
+
+const closed = { additionalProperties: false };
+const empty = Type.Object({}, closed);
+const object = Type.Record(Type.String(), Type.Unknown());
+const Request = Type.Object(
+  {
+    jsonrpc: Type.Literal("2.0"),
+    id: Type.Optional(
+      Type.Union([
+        Type.String({ minLength: 1, maxLength: 256 }),
+        Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+      ]),
+    ),
+    method: Type.String(),
+    params: Type.Optional(object),
+  },
+  closed,
+);
+const Initialize = Type.Object(
+  {
+    protocolVersion: Type.String({ minLength: 1 }),
+    capabilities: object,
+    clientInfo: Type.Object({ name: Type.String(), version: Type.String() }),
+  },
+  closed,
+);
+const Call = Type.Object({ name: Type.String(), arguments: Type.Optional(object) }, closed);
+const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const error = (id: unknown, code: number, message: string) =>
+  JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+
+function stale(): never {
+  throw new ApiError(403, "stale_workbench", "Workbench scope is no longer current");
+}
+
+export function openWorkbench(host: ServerHost): OpenWorkbench {
+  const agents = host.use(AgentsKey);
+  const workspaces = host.use(WorkspacesKey);
+  const pipelines = host.use(PipelinesKey);
+  const runs = host.use(RunsKey);
+  return (agent, workspace, context, signal, current) => {
+    const { id: agentId, kind, role } = agent;
+    const { id: workspaceId, projectId } = workspace;
+    const caller = { agentId, workspaceId };
+    const planner = kind === "worker" && role === "planner";
+    const stageRole = kind === "stage" && Check(StageRole, role) ? role : undefined;
+    const ordinary = (kind === "worker" || kind === "side") && role === "orchestrator";
+    if (!stageRole && !planner && !ordinary) stale();
+    const stage = stageRole && pipelines.stageTurn(caller);
+    if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
+    const run = runs.runOf(workspaceId);
+    const lane = runs.laneOf(workspaceId);
+    const coordinator = !!run && kind === "worker";
+    const runId = coordinator ? run.id : lane?.runId;
+    const runRole = coordinator ? "coordinator" : lane ? "lane" : undefined;
+    if (
+      runId !== context.env?.PI_SPORE_RUN_ID ||
+      runRole !== context.env?.PI_SPORE_RUN_ROLE ||
+      (coordinator && !context.tools) ||
+      (kind === "worker" && !context.env?.PI_SPORE_EVIDENCE_KEY) ||
+      (planner && runId)
+    )
+      stale();
+
+    const requireCurrent = (reported = false) => {
+      if (!current()) stale();
+      const chat = agents.get(agentId);
+      const owner = workspaces.get(workspaceId);
+      const active = runs.runOf(workspaceId);
+      const member = runs.laneOf(workspaceId);
+      if (
+        !chat.active ||
+        agents.isClosed(agentId) ||
+        chat.workspaceId !== workspaceId ||
+        chat.kind !== kind ||
+        chat.role !== role ||
+        owner.projectId !== projectId ||
+        owner.state !== "active" ||
+        owner.planner !== planner ||
+        active?.id !== run?.id ||
+        (active && active.projectId !== projectId) ||
+        active?.state === "cancelled" ||
+        (coordinator && active?.coordinatorAgentId !== agentId) ||
+        member?.runId !== lane?.runId ||
+        member?.laneId !== lane?.laneId ||
+        (lane && runs.status(caller, lane.runId).state === "cancelled")
+      )
+        stale();
+      if (stage) {
+        const latest = pipelines.stageTurn(caller);
+        if (
+          !latest ||
+          latest.turn !== stage.turn ||
+          latest.stage !== stage.stage ||
+          latest.attempt !== stage.attempt ||
+          latest.role !== stageRole ||
+          latest.runId !== stage.runId ||
+          (latest.reported && !reported)
+        )
+          stale();
+      }
+    };
+    requireCurrent();
+    const evidence = context.env?.PI_SPORE_EVIDENCE_KEY;
+    let terminal: string | undefined;
+    const token = host.agentTokens.issue({
+      ...caller,
+      ...(kind === "side" || (stageRole && stageRole !== "worker") ? { readOnly: true } : {}),
+      requireCurrent: () => requireCurrent(terminal !== undefined),
+    });
+    signal.addEventListener("abort", () => host.agentTokens.revoke(token), { once: true });
+    const env: BridgeEnv = {
+      url: host.url,
+      token,
+      serverPid: process.pid,
+      chatKind: planner ? "planner" : kind,
+      ...(stageRole && { stageRole }),
+      ...(runRole && runId && { runRole, runId }),
+    };
+    const tools = new Map<string, WorkbenchTool>();
+    registerWorkbench(
+      {
+        registerTool(tool) {
+          if (tool.name === "push_line" || (context.tools && !context.tools.includes(tool.name)))
+            return;
+          tools.set(tool.name, { ...tool, parameters: { ...tool.parameters, ...closed } });
+        },
+      },
+      new BridgeClient(env),
+      env,
+      evidence,
+    );
+    return connection(tools, {
+      instructions: () =>
+        `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
+      signal,
+      turn: stage?.turn,
+      containsCredential: (json) => json.includes(token) || (!!evidence && json.includes(evidence)),
+      authorize(fingerprint) {
+        if (terminal && terminal !== fingerprint) stale();
+        requireCurrent(terminal === fingerprint);
+      },
+      complete(name, fingerprint, terminate) {
+        requireCurrent(name === "report");
+        if (terminate) terminal = fingerprint;
+      },
+    });
+  };
+}
+
+interface Scope {
+  instructions(): string;
+  signal: AbortSignal;
+  turn: string | undefined;
+  containsCredential(json: string): boolean;
+  authorize(fingerprint: string): void;
+  complete(name: string, fingerprint: string, terminate?: boolean): void;
+}
+
+function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Workbench {
+  const prefix = `mcp:${randomUUID()}:`;
+  let state: "new" | "initializing" | "ready" = "new";
+  let executing = false;
+  return async (message) => {
+    if (typeof message !== "string") return error(null, -32600, "Invalid request");
+    let request: unknown;
+    try {
+      request = JSON.parse(message);
+    } catch {
+      return error(null, -32700, "Parse error");
+    }
+    if (!Check(Request, request)) return error(null, -32600, "Invalid request");
+    const { id, method, params = {} } = request;
+    const fingerprint = createHash("sha256").update(message, "utf16le").digest("hex");
+    const reply = (result: unknown) => {
+      const json = JSON.stringify({ jsonrpc: "2.0", id, result });
+      return scope.containsCredential(json) ? error(null, -32603, "Result withheld") : json;
+    };
+    const invalid = () => error(id, -32602, "Invalid parameters");
+    try {
+      scope.authorize(fingerprint);
+      if (id === undefined) {
+        if (
+          method === "notifications/initialized" &&
+          state === "initializing" &&
+          Check(empty, params)
+        )
+          state = "ready";
+        return;
+      }
+      if (method === "ping") return Check(empty, params) ? reply({}) : invalid();
+      if (method === "initialize" && state === "new") {
+        if (!Check(Initialize, params)) return invalid();
+        const instructions = scope.instructions();
+        state = "initializing";
+        return reply({
+          protocolVersion: versions.includes(params.protocolVersion)
+            ? params.protocolVersion
+            : versions[0],
+          capabilities: { tools: {} },
+          serverInfo: { name: "pi-spore", version: "1" },
+          instructions,
+        });
+      }
+      if (state !== "ready") return error(id, -32600, "Expected MCP initialization");
+      if (method === "tools/list") {
+        if (!Check(empty, params)) return invalid();
+        return reply({
+          tools: [...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
+            name,
+            description: [description, ...(promptGuidelines ?? [])].join("\n"),
+            inputSchema: parameters,
+          })),
+        });
+      }
+      if (method !== "tools/call") return error(id, -32601, "Method not found");
+      if (!Check(Call, params)) return invalid();
+      const tool = tools.get(params.name);
+      const args = params.arguments ?? {};
+      if (
+        !tool ||
+        !Check(tool.parameters, args) ||
+        (tool.name === "report" && args.turn !== scope.turn)
+      )
+        return invalid();
+      if (executing) return error(id, -32000, "Wait for the current call");
+      executing = true;
+      try {
+        const result = await tool.execute(
+          prefix + createHash("sha256").update(JSON.stringify(id)).digest("hex"),
+          args,
+          scope.signal,
+          undefined,
+        );
+        scope.complete(tool.name, fingerprint, result.terminate);
+        return reply({
+          content: result.content,
+          ...(result.isError && { isError: true }),
+          ...(result.terminate && { _meta: { "pi-spore/terminate": true } }),
+        });
+      } finally {
+        executing = false;
+      }
+    } catch (cause) {
+      if (cause instanceof BridgeError && cause.code && !scope.signal.aborted)
+        return reply({ isError: true, content: [{ type: "text", text: cause.code }] });
+      return error(id ?? null, -32000, "Workbench unavailable or call refused");
+    }
+  };
+}

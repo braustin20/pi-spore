@@ -1,4 +1,3 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   FindWorkspaceFiles,
   FindWorkspaces,
@@ -17,11 +16,12 @@ import {
 } from "@pi-spore/shared";
 import type { TSchema } from "typebox";
 import type { BridgeClient } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 const text = (value: unknown) => ({ type: "text" as const, text: JSON.stringify(value) });
 
 export function registerWorkspaceEvidence(
-  pi: ExtensionAPI,
+  pi: Registry,
   client: BridgeClient,
   evidenceKey: string | undefined,
 ) {

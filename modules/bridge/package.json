@@ -23,10 +23,12 @@
     "@pi-spore/mod-workspaces": "0.0.0",
     "@pi-spore/module-api": "0.0.0",
     "@pi-spore/shared": "0.0.0",
+    "@pi-spore/spore-bridge": "0.0.0",
     "hono": "4.13.28",
     "typebox": "1.4.5"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@pi-spore/mod-github-pr": "0.0.0",
     "@pi-spore/mod-usage": "0.0.0",
     "@pi-spore/mod-vcs-folder": "0.0.0",

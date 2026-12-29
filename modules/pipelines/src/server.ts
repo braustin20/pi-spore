@@ -2669,6 +2669,7 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(409, "recheck_invalid", (error as Error).message);
       });
       host.store.transaction(() => {
+        caller?.requireCurrent?.();
         check();
         if (requireRun(id).gate_recheck !== run.gate_recheck)
           throw new ApiError(409, "not_waiting", "This recheck has already been requested");
@@ -3322,6 +3323,7 @@ export const pipelinesModule: ServerModule = {
     const report = async (
       caller: BridgeCaller,
       request: StageReport,
+      keyed = false,
     ): Promise<{ turn: PipelineTurn }> => {
       // The transaction is synchronous, so the router's records are read before it.
       let routing: string | null = null;
@@ -3332,6 +3334,12 @@ export const pipelinesModule: ServerModule = {
         "SELECT * FROM pipelines_turns WHERE id = ?",
         request.turn,
       );
+      if (
+        open &&
+        (open.agent_id !== caller.agentId ||
+          requireRun(open.run_id).workspace_id !== caller.workspaceId)
+      )
+        throw new ApiError(403, "not_your_turn", `Turn ${open.id} belongs to another agent`);
       // A worker that reports with uncommitted files is told once, by name; its next report is taken and `decide`
       // blocks the stage. The flag is written outside the transaction, so the refusal does not roll it back.
       if (
@@ -3342,6 +3350,7 @@ export const pipelinesModule: ServerModule = {
       ) {
         const run = requireRun(open.run_id);
         const uncommitted = await uncommittedFiles(run.workspace_id);
+        caller.requireCurrent?.();
         if (uncommitted.length > 0) {
           host.store.run("UPDATE pipelines_turns SET commit_reminded = 1 WHERE id = ?", open.id);
           throw new ApiError(
@@ -3360,6 +3369,7 @@ export const pipelinesModule: ServerModule = {
         }
       }
       const turn = host.store.transaction((): TurnRow => {
+        caller.requireCurrent?.();
         const row = host.store.get<TurnRow>(
           "SELECT * FROM pipelines_turns WHERE id = ?",
           request.turn,
@@ -3384,7 +3394,10 @@ export const pipelinesModule: ServerModule = {
           );
         if (closed)
           throw new ApiError(409, "turn_closed", `Turn ${row.id} is closed; a later turn is open`);
-        if (row.report !== null) return row;
+        if (row.report !== null) {
+          if (keyed) throw new ApiError(409, "already_reported", "This turn already has a report");
+          return row;
+        }
         if (run.state !== "running")
           throw new ApiError(409, "run_ended", `The run is ${run.state}; it takes no more reports`);
         if (row.role === "worker" && request.verdict !== undefined)
@@ -3435,10 +3448,12 @@ export const pipelinesModule: ServerModule = {
      * use the same rule.
      */
     const requireOpenTurn = (caller: BridgeCaller) => {
+      caller.requireCurrent?.();
       const turn = host.store.get<TurnRow>(
         `SELECT t.* FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
-         WHERE t.agent_id = ? AND t.report IS NULL AND t.error IS NULL AND r.state = 'running'`,
+         WHERE t.agent_id = ? AND r.workspace_id = ? AND t.report IS NULL AND t.error IS NULL AND r.state = 'running'`,
         caller.agentId,
+        caller.workspaceId,
       );
       if (!turn)
         throw new ApiError(
@@ -3502,6 +3517,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     const requireOpenQuestion = (caller: BridgeCaller, questionId: string) => {
+      caller.requireCurrent?.();
       const question = loadQuestion(questionId);
       if (!question)
         throw new ApiError(404, "question_not_found", `No stage question ${questionId}`);
@@ -4278,6 +4294,7 @@ export const pipelinesModule: ServerModule = {
         ? projects.vcsFor(await projects.get(workspace.projectId))
         : undefined;
       const runId = host.store.transaction(() => {
+        request.requireCurrent?.();
         requireNoActiveRun(workspace.id);
         validateLink();
         validateContributors();
@@ -4537,6 +4554,24 @@ export const pipelinesModule: ServerModule = {
       reviewEvidence: reviewEvidenceApi,
       acceptLaneReview,
       reviewedPr,
+      stageTurn(caller) {
+        const row = host.store.get<TurnRow>(
+          "SELECT * FROM pipelines_turns WHERE agent_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+          caller.agentId,
+        );
+        if (!row || row.error !== null) return;
+        const run = requireRun(row.run_id);
+        if (run.workspace_id !== caller.workspaceId || (run.state !== "running" && !row.report))
+          return;
+        return {
+          runId: run.id,
+          turn: row.id,
+          stage: row.stage_index,
+          role: row.role,
+          attempt: row.attempts,
+          reported: row.report !== null,
+        };
+      },
       report,
       askStage,
       answerStage,

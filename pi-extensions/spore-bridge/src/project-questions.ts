@@ -2,7 +2,7 @@
  * Orchestrators and coordinators ask for advice or confirmation of a named plan.
  * The server derives the caller and project and enforces the exchange's state and role boundaries.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 import {
   AssignedReply,
   DecideTaskPr,
@@ -17,6 +17,7 @@ import {
 import Type, { type Static } from "typebox";
 import { StringEnum } from "./cards.js";
 import { type BridgeClient, type BridgeEnv, BridgeError } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 const strict = { additionalProperties: false } as const;
 const requiredText = (maxLength: number, description: string) =>
@@ -183,7 +184,7 @@ function askResult(receipt: ProjectReceipt) {
 }
 
 export function registerProjectQuestionTools(
-  pi: ExtensionAPI,
+  pi: Registry,
   client: BridgeClient,
   env: BridgeEnv,
   evidenceKey: string | undefined,

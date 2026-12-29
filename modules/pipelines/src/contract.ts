@@ -37,6 +37,7 @@ export interface PrRevision {
 }
 
 export interface StartRunRequest {
+  requireCurrent?: () => void;
   pipeline: string;
   brief: string;
   /** Workspace artifact the bridge read for this run. */
@@ -223,14 +224,28 @@ export interface Pipelines {
    */
   stop(runId: string, message: string): void;
   stopRevision(runId: string, caller: BridgeCaller): PipelineRun;
+  stageTurn(caller: BridgeCaller):
+    | {
+        runId: string;
+        turn: string;
+        stage: number;
+        role: PipelineTurn["role"];
+        attempt: number;
+        reported: boolean;
+      }
+    | undefined;
   /**
    * Records the report of a stage agent's turn and wakes the stage's job, in one transaction. A worker turn also keeps
    * the router's newest decision for its agent. Throws 404
    * `turn_not_found`; 403 `not_your_turn` when the caller is not the turn's agent; 409 `turn_closed` for a turn that is
    * not the run's latest; 409 `run_ended` when the run is not running; 400 `bad_report` when the report breaks its
-   * role's rules. A repeat for the latest turn returns the stored turn.
+   * role's rules. Legacy unkeyed repeats return the stored turn. Keyed retries use bridge receipts.
    */
-  report(caller: BridgeCaller, report: StageReport): Promise<{ turn: PipelineTurn }>;
+  report(
+    caller: BridgeCaller,
+    report: StageReport,
+    keyed?: boolean,
+  ): Promise<{ turn: PipelineTurn }>;
   /**
    * A stage agent outside a lane asks the chat that started its run, and the pipeline's `await` step waits
    * for the answer. Read-only callers may ask. Throws 403 `not_a_stage` when the caller is not a stage agent; 403

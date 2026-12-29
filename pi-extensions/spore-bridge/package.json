@@ -4,6 +4,18 @@
   "private": true,
   "type": "module",
   "description": "Pi extension: the pi-spore workbench tools for agents (request_human_input, check, run_action, kanban cards)",
+  "exports": {
+    "./workbench": {
+      "@pi-spore/source": "./src/workbench.ts",
+      "types": "./dist/workbench.d.ts",
+      "default": "./dist/workbench.js"
+    },
+    "./extension": {
+      "@pi-spore/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "keywords": [
     "pi-package"
   ],

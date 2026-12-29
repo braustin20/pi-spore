@@ -180,9 +180,10 @@ describe("the run PR", () => {
       { pipeline: "lint" },
     );
     await until(async () => (await laneOf(server, run.id, lane.id)).state === "running");
-    const worker = await laneWorker(server, await laneOf(server, run.id, lane.id));
+    const running = await laneOf(server, run.id, lane.id);
+    const worker = await laneWorker(server, running);
     await json(
-      await asAgent(server, worker.agentId, lane.workspaceId as string)("POST", "reports", {
+      await asAgent(server, worker.agentId, running.workspaceId as string)("POST", "reports", {
         turn: worker.turnId,
         summary: "Done",
       }),

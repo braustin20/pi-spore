@@ -486,6 +486,7 @@ export function registerTaskProposals(
   );
 
   function pending(caller: BridgeCaller, input: Pick<ReadTaskPr, "approvalId" | "version">) {
+    caller.requireCurrent?.();
     const row = load(input.approvalId);
     if (!row || row.version !== input.version || row.state !== "pending" || !row.proposal)
       throw stale();

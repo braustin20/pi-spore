@@ -170,6 +170,7 @@ export function createApp(options: AppOptions): Hono {
     const bodyHash = createHash("sha256")
       .update(await c.req.raw.clone().text())
       .digest("hex");
+    caller?.requireCurrent?.();
     const request = `${c.req.method} ${c.req.path} ${bodyHash}`;
     const stored = options.store.get<{ request: string; status: number; body: string }>(
       "SELECT request, status, body FROM core_idempotency WHERE key = ?",
