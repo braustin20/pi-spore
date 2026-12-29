@@ -230,7 +230,10 @@ export interface Agents {
    * Throws a 404 ApiError for an unknown workspace. `model` (`provider/id`) is the model of a chat created by this
    * call; an existing chat keeps its own.
    */
-  activeWorker(workspaceId: string, options?: { model?: string }): Promise<Agent>;
+  activeWorker(
+    workspaceId: string,
+    options?: { model?: string; requireCurrent?: () => void },
+  ): Promise<Agent>;
   /**
    * Creates a pipeline stage agent: kind `stage`, active, with the given role, title, and model (`provider/id`).
    * It starts no process. A caller runs it in `store.transaction` together with `deliver`, so the agent starts only

@@ -11,6 +11,8 @@ export interface BridgeCaller {
   readApi?: boolean;
   /** Recheck a short-lived grant at dispatch, including before replaying a receipt. */
   requireCurrent?(): void;
+  /** Lifetime of work owned by this prompt, independent of any HTTP request. */
+  promptSignal?: AbortSignal;
 }
 
 /**

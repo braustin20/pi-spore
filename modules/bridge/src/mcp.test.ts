@@ -1,13 +1,22 @@
-import { Client, type Transport } from "@modelcontextprotocol/client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ActionsKey } from "@pi-spore/mod-actions/server";
 import type { AgentsModuleOptions, Workbench } from "@pi-spore/mod-agents/server";
 import { type Artifacts, ArtifactsKey } from "@pi-spore/mod-artifacts/server";
+import { CardsKey } from "@pi-spore/mod-kanban/server";
+import { ProjectsKey } from "@pi-spore/mod-projects/server";
+import type { ServerHost } from "@pi-spore/module-api";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type { Approval, Card } from "@pi-spore/shared";
-import extension from "@pi-spore/spore-bridge/extension";
-import type { WorkbenchTool } from "@pi-spore/spore-bridge/workbench";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  config,
   getRun,
+  ran,
+  scratch,
+  scriptEnv,
+  servers,
   setUp,
   start,
   tearDown,
@@ -16,13 +25,11 @@ import {
   workspace,
 } from "./pipelines-testing.js";
 import { getRun as coordinatorRun, createRun } from "./runs-testing.js";
-import { asAgent, json } from "./testing.js";
+import { json, until } from "./testing.js";
+import { connect, piTools } from "./workbench-testing.js";
 
 beforeEach(setUp);
-afterEach(async () => {
-  vi.unstubAllEnvs();
-  await tearDown();
-});
+afterEach(tearDown);
 
 type Prompt = { wire: Workbench; id: string; finish(): void };
 
@@ -87,50 +94,14 @@ function synthetic() {
   };
 }
 
-async function connect(wire: Workbench) {
-  const client = new Client({ name: "synthetic", version: "1" });
-  let last = "";
-  const transport: Transport = {
-    async start() {},
-    async close() {
-      this.onclose?.();
-    },
-    async send(request) {
-      last = JSON.stringify(request);
-      const result = await wire(last);
-      if (result) this.onmessage?.(JSON.parse(result));
-    },
-  };
-  await client.connect(transport);
-  const { tools } = await client.listTools();
-  return {
-    instructions: client.getInstructions(),
-    names: tools.map((tool) => tool.name).sort(),
-    call: (name: string, args: Record<string, unknown> = {}) =>
-      client.callTool({ name, arguments: args }),
-    replay: async () => JSON.parse(String(await wire(last))),
-  };
-}
-
 function piReviewer(server: TestServer, agentId: string, workspaceId: string) {
-  vi.stubEnv("PI_SPORE_URL", server.url);
-  vi.stubEnv("PI_SPORE_TOKEN", server.agentTokens.issue({ agentId, workspaceId, readOnly: true }));
-  vi.stubEnv("PI_SPORE_CHAT_KIND", "stage");
-  vi.stubEnv("PI_SPORE_STAGE_ROLE", "reviewer");
-  vi.stubEnv("PI_SPORE_SERVER_PID", "1");
-  const tools = new Map<string, WorkbenchTool>();
-  extension({
-    registerTool: (tool: WorkbenchTool) => tools.set(tool.name, tool),
-    on() {},
-  } as unknown as Parameters<typeof extension>[0]);
-  return {
-    names: [...tools.keys()].sort(),
-    call: (name: string, id: string, args: object) => {
-      const tool = tools.get(name);
-      if (!tool) throw new Error("Not registered");
-      return tool.execute(id, args, undefined, undefined);
-    },
-  };
+  return piTools({
+    PI_SPORE_URL: server.url,
+    PI_SPORE_TOKEN: server.agentTokens.issue({ agentId, workspaceId, readOnly: true }),
+    PI_SPORE_CHAT_KIND: "stage",
+    PI_SPORE_STAGE_ROLE: "reviewer",
+    PI_SPORE_SERVER_PID: "1",
+  });
 }
 
 const prompt = async (server: TestServer, id: string) =>
@@ -197,10 +168,11 @@ it.each(["MCP", "Pi"])(
     const report = { turn: turn?.id, summary: "Checked", verdict: "approve" };
     const invalid = { ...report, tests: [] };
     expect((await review.call("report", invalid)).isError).toBe(true);
-    await expect(pi.call("report", "invalid", invalid)).rejects.toThrow(/bad_report/);
+    await expect(pi.call("report", invalid)).rejects.toThrow(/bad_report/);
     const other = await workspace(server, "other");
-    const wrong = asAgent(server, reviewer.id, other.workspaceId);
-    expect((await wrong("POST", "reports", report)).status).toBe(403);
+    const wrong = piReviewer(server, reviewer.id, other.workspaceId);
+    await expect(wrong.call("report", report, "foreign")).rejects.toThrow(/not_your_turn/);
+    await expect(pi.call("report", { ...report, turn: task?.id })).rejects.toThrow(/not_your_turn/);
     for (const args of [
       { turn: task?.id },
       { workspaceId: other.workspaceId },
@@ -218,12 +190,14 @@ it.each(["MCP", "Pi"])(
       decide_task_pr: {},
       approve: {},
       constructor: {},
-    }))
+    })) {
       await expect(review.call(name, args)).rejects.toThrow();
+      await expect(pi.call(name, args)).rejects.toThrow("Not registered");
+    }
     const file = { scope: write.scope, path: write.path };
     const content = (await review.call("artifacts_read", file)).content;
     expect(JSON.stringify(content)).toContain(write.content);
-    expect(content).toEqual((await pi.call("artifacts_read", "read", file)).content);
+    expect(content).toEqual((await pi.call("artifacts_read", file)).content);
     expect((await getRun(server, runId)).turns[1]?.report).toBeUndefined();
     if (path === "MCP") {
       const accepted = await review.call("report", report);
@@ -231,17 +205,172 @@ it.each(["MCP", "Pi"])(
       expect((await review.replay()).result).toEqual(accepted);
       await expect(review.call("report", report)).rejects.toThrow();
     } else {
-      const accepted = await pi.call("report", "first", report);
+      const accepted = await pi.call("report", report, "first");
       expect(accepted.terminate).toBe(true);
-      expect(await pi.call("report", "first", report)).toEqual(accepted);
-      await expect(pi.call("report", "first", { ...report, verdict: "revise" })).rejects.toThrow(
+      expect(await pi.call("report", report, "first")).toEqual(accepted);
+      await expect(pi.call("report", { ...report, verdict: "revise" }, "first")).rejects.toThrow(
         /idempotency_mismatch/,
       );
       await expect(review.call("artifacts_list")).rejects.toThrow();
     }
-    await expect(pi.call("report", "second", report)).rejects.toThrow(/already_reported/);
+    await expect(pi.call("report", report, "second")).rejects.toThrow(/already_reported/);
     reviewer.finish();
     expect((await getRun(server, runId)).turns[1]?.report).toEqual(report);
+  },
+);
+
+async function actionFixture() {
+  const fake = synthetic();
+  let probe!: ServerHost;
+  const server = await start({
+    runtime: fake.runtime,
+    extraModules: [
+      {
+        id: "effects",
+        core: false,
+        requires: ["projects", "actions", "kanban", "artifacts"],
+        setup(host) {
+          probe = host;
+        },
+      },
+    ],
+  });
+  const owner = await workspace(server, "effects", {
+    config: config({ check: "pass", watch: "hang-first", dev: "hang-first" }),
+  });
+  await prompt(server, owner.agentId);
+  const chat = await fake.take("orchestrator");
+  return {
+    server,
+    owner,
+    chat,
+    client: await connect(chat.wire),
+    probe,
+    actions: probe.use(ActionsKey),
+  };
+}
+
+it.each(["run_action", "kanban_add_card", "kanban_update_card", "artifacts_write"] as const)(
+  "refuses a revoked %s after asynchronous preparation without a write or launch",
+  async (name) => {
+    const { owner, chat, client, probe, actions } = await actionFixture();
+    const cards = probe.use(CardsKey);
+    const artifacts = probe.use(ArtifactsKey);
+    const target = { scope: "project" as const, id: owner.projectId };
+    await artifacts.write(target, write.path, "Original");
+    const original = await cards.create(
+      { title: "Original", projectId: owner.projectId },
+      { agentId: owner.agentId, workspaceId: owner.workspaceId },
+    );
+    const calls = {
+      run_action: { name: "check", background: true },
+      kanban_add_card: { title: "New" },
+      kanban_update_card: { cardId: original.id, title: "Changed" },
+      artifacts_write: { ...write, scope: target.scope },
+    };
+    const projects = probe.use(ProjectsKey);
+    const get = projects.get.bind(projects);
+    const update = cards.update.bind(cards);
+    const service = {
+      run_action: vi.spyOn(actions, "start"),
+      kanban_add_card: vi.spyOn(cards, "create"),
+      kanban_update_card: vi.spyOn(cards, "update"),
+      artifacts_write: vi.spyOn(artifacts, "write"),
+    };
+    if (name === "kanban_update_card") {
+      service.kanban_update_card.mockImplementationOnce((...args) => {
+        const pending = update(...args);
+        chat.finish();
+        return pending;
+      });
+    } else {
+      vi.spyOn(projects, "get").mockImplementationOnce(async (...args) => {
+        const project = await get(...args);
+        chat.finish();
+        return project;
+      });
+    }
+    await expect(client.call(name, calls[name])).rejects.toThrow();
+    // Aborting fetch need not wait for the server to finish.
+    expect(service[name]).toHaveBeenCalledOnce();
+    await Promise.allSettled(service[name].mock.results.map((result) => result.value));
+    expect(cards.list({ projectId: owner.projectId })).toEqual([original]);
+    expect((await artifacts.read(target, write.path)).bytes.toString()).toBe("Original");
+    const runs = actions.runs(owner.workspaceId);
+    await Promise.all(runs.map((run) => actions.wait(run.id)));
+    expect(runs).toEqual([]);
+    expect(ran()).toEqual([]);
+  },
+);
+
+it("refuses to stop a different workspace's live action through Pi or MCP", async () => {
+  const { server, owner, client, actions } = await actionFixture();
+  const other = await workspace(server, "other", { config: config({ server: "hang-first" }) });
+  const run = await actions.start(other.workspaceId, "server", "user");
+  const pi = piTools({
+    PI_SPORE_URL: server.url,
+    PI_SPORE_TOKEN: server.agentTokens.issue({
+      agentId: owner.agentId,
+      workspaceId: owner.workspaceId,
+    }),
+    PI_SPORE_SERVER_PID: "1",
+  });
+  try {
+    const args = { runId: run.id };
+    await expect(pi.call("stop_action", args)).rejects.toThrow(/run_not_found/);
+    expect(await client.call("stop_action", args)).toMatchObject({
+      isError: true,
+      content: [{ text: "run_not_found" }],
+    });
+    await until(() => ran().includes("server"));
+    expect(actions.get(run.id).status).toBe("running");
+  } finally {
+    actions.cancel(run.id);
+    await actions.wait(run.id);
+  }
+});
+
+it.each(["poll", "start response"])(
+  "stops only the foreground action on session exit during %s",
+  async (when) => {
+    const { server, owner, client, actions } = await actionFixture();
+    const runs = () => actions.runs(owner.workspaceId);
+    await client.call("run_action", { name: "dev", background: true });
+    const started = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
+    const wait = actions.wait.bind(actions);
+    const launch = actions.start.bind(actions);
+    if (when === "poll") {
+      vi.spyOn(actions, "wait").mockImplementationOnce((id) => {
+        started.resolve(id);
+        return wait(id);
+      });
+    } else {
+      vi.spyOn(actions, "start").mockImplementationOnce(async (...args) => {
+        const run = await launch(...args);
+        started.resolve(run.id);
+        await release.promise;
+        return run;
+      });
+    }
+    const pending = expect(client.call("run_action", { name: "watch" })).rejects.toThrow();
+    try {
+      const id = await started.promise;
+      await until(() => ran().includes("watch"));
+      await json(await server.request("POST", `/api/agents/${owner.agentId}/stop`, {}));
+      release.resolve();
+      await pending;
+      await expect(client.call("kanban_add_card", { title: "Too late" })).rejects.toThrow();
+      await until(() => actions.get(id).status !== "running");
+      expect((await wait(id)).status).toBe("cancelled");
+      expect(runs().find((run) => run.action === "dev")?.status).toBe("running");
+    } finally {
+      release.resolve();
+      for (const run of runs()) {
+        actions.cancel(run.id);
+        await wait(run.id);
+      }
+    }
   },
 );
 
@@ -284,6 +413,30 @@ it("revokes old connections on finish, replacement and exit without replaying mu
   );
 });
 
+async function piSession(server: TestServer, agentId: string) {
+  await prompt(server, agentId);
+  await until(() => servers[0]?.agents.manager().view(agentId).status === "idle");
+  const env = readFileSync(join(scratch, "record.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).env)
+    .findLast((env) => env.PI_SPORE_AGENT_ID === agentId);
+  return piTools(env);
+}
+
+it("rejects exited Pi tools and old receipts after a replacement process starts", async () => {
+  const server = await start({ env: scriptEnv({}) });
+  const { agentId } = await workspace(server, "sessions");
+  const first = await piSession(server, agentId);
+  const add = () => first.call("kanban_add_card", { title: "One" }, "initial");
+  expect(await add()).toEqual(await add());
+  await json(await server.request("POST", `/api/agents/${agentId}/stop`, {}));
+  await expect(add()).rejects.toThrow(/unauthorized/);
+  const next = await piSession(server, agentId);
+  await expect(first.call("kanban_add_card", { title: "Stale" })).rejects.toThrow(/unauthorized/);
+  expect(JSON.stringify((await next.call("kanban_list_cards")).content)).toContain("Cards (1)");
+});
+
 it("binds a coordinator to its own run and rechecks the grant after reading a lane brief", async () => {
   const fake = synthetic();
   let artifacts: Artifacts | undefined;
@@ -306,9 +459,30 @@ it("binds a coordinator to its own run and rechecks the grant after reading a la
   await prompt(server, run.coordinatorAgentId);
   const chat = await fake.take("orchestrator");
   const client = await connect(chat.wire);
-  expect(client.names).toContain("start_lane");
-  expect(client.names).not.toContain("run_action");
-  await expect(client.call("run_action", { name: "test" })).rejects.toThrow();
+  const coordinator = {
+    PI_SPORE_URL: server.url,
+    PI_SPORE_TOKEN: server.agentTokens.issue({ agentId: chat.id, workspaceId: run.workspaceId }),
+    PI_SPORE_CHAT_KIND: "worker",
+    PI_SPORE_SERVER_PID: "1",
+    PI_SPORE_RUN_ROLE: "coordinator",
+    PI_SPORE_RUN_ID: run.id,
+  };
+  const pi = piTools(coordinator);
+  const forged = piTools({ ...coordinator, PI_SPORE_RUN_ID: other.run.id });
+  await expect(forged.call("run_status")).rejects.toThrow(/not_in_run/);
+  for (const tools of [client, pi]) {
+    expect(tools.names).toContain("start_lane");
+    for (const name of [
+      "run_action",
+      "kanban_update_card",
+      "kanban_start_card",
+      "start_pipeline",
+    ]) {
+      expect(tools.names).not.toContain(name);
+      await expect(tools.call(name, { name: "test" })).rejects.toThrow();
+    }
+  }
+  expect((await pi.call("run_status")).content).toEqual((await client.call("run_status")).content);
   await expect(client.call("run_status", { runId: other.run.id })).rejects.toThrow();
   expect(JSON.stringify((await client.call("run_status")).content)).toContain(run.id);
   await client.call("artifacts_write", write);
@@ -327,69 +501,79 @@ it("binds a coordinator to its own run and rechecks the grant after reading a la
   expect((await coordinatorRun(server, run.id)).lanes).toEqual([]);
 });
 
-it("limits a planner to its project and leaves card starts and publication authority with Home", async () => {
-  const fake = synthetic();
-  const server = await start({ runtime: fake.runtime });
-  const { projectId } = await workspace(server, "one");
-  const other = await workspace(server, "two");
-  const { workspace: planner } = await json<{ workspace: { id: string } }>(
-    await server.request("POST", "/api/workspaces/planner", { projectId }),
-  );
-  const { agent } = await json<{ agent: { id: string } }>(
-    await server.request("POST", "/api/agents", { workspaceId: planner.id }),
-    201,
-  );
-  await prompt(server, agent.id);
-  const chat = await fake.take("planner");
-  const client = await connect(chat.wire);
-  expect(client.names).toEqual(
-    expect.arrayContaining(["read_task_pr", "decide_task_pr", "kanban_start_card"]),
-  );
-  const add = async (projectId: string) =>
-    (
-      await json<{ card: Card }>(
-        await server.request("POST", "/api/kanban/cards", { title: "Work", projectId }),
-        201,
-      )
-    ).card.id;
-  const foreign = await add(other.projectId);
-  expect(
-    (await client.call("kanban_update_card", { cardId: foreign, title: "Changed" })).isError,
-  ).toBe(true);
-  const cardId = await add(projectId);
-  expect(
-    (
-      await client.call("kanban_start_card", {
-        cardId,
-        workspaceId: other.workspaceId,
-        reason: "Start",
-      })
-    ).isError,
-  ).toBe(true);
-  const ref = { approvalId: "missing", version: "0".repeat(64) };
-  expect((await client.call("read_task_pr", { ...ref, offset: 0 })).isError).toBe(true);
-  expect(
-    (await client.call("decide_task_pr", { ...ref, decision: "open-and-merge", reason: "Ready" }))
-      .isError,
-  ).toBe(true);
-  for (const name of [
-    "open_pr",
-    "push_line",
-    "merge_lane",
-    "approve",
-    "change_model",
-    "close_unity",
-  ])
-    await expect(client.call(name)).rejects.toThrow();
-  expect(
-    (await client.call("kanban_start_card", { cardId, reason: "Start", suggestion: "open" }))._meta,
-  ).toEqual({ "pi-spore/terminate": true });
-  const { approvals } = await json<{ approvals: Approval[] }>(
-    await server.request("GET", "/api/attention/approvals?state=open"),
-  );
-  expect(approvals).toMatchObject([{ kind: "card-start", state: "open" }]);
-  expect(
-    (await json<{ card: Card }>(await server.request("GET", `/api/kanban/cards/${foreign}`))).card
-      .title,
-  ).toBe("Work");
-});
+it.each(["MCP", "Pi"])(
+  "limits the %s planner to its project and leaves card starts and publication authority with Home",
+  async (path) => {
+    const fake = synthetic();
+    const server = await start(path === "Pi" ? { env: scriptEnv({}) } : { runtime: fake.runtime });
+    const { projectId } = await workspace(server, "one");
+    const other = await workspace(server, "two");
+    const { workspace: planner } = await json<{ workspace: { id: string } }>(
+      await server.request("POST", "/api/workspaces/planner", { projectId }),
+    );
+    const { agent } = await json<{ agent: { id: string } }>(
+      await server.request("POST", "/api/agents", { workspaceId: planner.id }),
+      201,
+    );
+    const mcpSession = async () => {
+      await prompt(server, agent.id);
+      return connect((await fake.take("planner")).wire);
+    };
+    const client = path === "Pi" ? await piSession(server, agent.id) : await mcpSession();
+    expect(client.names).toEqual(
+      expect.arrayContaining(["read_task_pr", "decide_task_pr", "kanban_start_card"]),
+    );
+    const add = async (projectId: string) =>
+      (
+        await json<{ card: Card }>(
+          await server.request("POST", "/api/kanban/cards", { title: "Work", projectId }),
+          201,
+        )
+      ).card.id;
+    const foreign = await add(other.projectId);
+    const cardId = await add(projectId);
+    for (const attempt of [
+      () => client.call("kanban_update_card", { cardId: foreign, title: "Changed" }),
+      () =>
+        client.call("kanban_start_card", {
+          cardId,
+          workspaceId: other.workspaceId,
+          reason: "Start",
+        }),
+    ]) {
+      if (path === "Pi")
+        await expect(attempt()).rejects.toThrow(/card_not_found|wrong_project|workspace/);
+      else expect(await attempt()).toMatchObject({ isError: true });
+    }
+    for (const name of [
+      "open_pr",
+      "push_line",
+      "merge_lane",
+      "start_pipeline",
+      "answer_stage",
+      "approve",
+      "change_model",
+      "close_unity",
+    ]) {
+      expect(client.names).not.toContain(name);
+      await expect(client.call(name)).rejects.toThrow();
+    }
+    expect(
+      await client.call("kanban_start_card", { cardId, reason: "Start", suggestion: "open" }),
+    ).toMatchObject(
+      path === "Pi" ? { terminate: true } : { _meta: { "pi-spore/terminate": true } },
+    );
+    const { approvals } = await json<{ approvals: Approval[] }>(
+      await server.request("GET", "/api/attention/approvals?state=open"),
+    );
+    expect(approvals).toMatchObject([{ kind: "card-start", state: "open" }]);
+    expect(
+      (await json<{ card: Card }>(await server.request("GET", `/api/kanban/cards/${cardId}`))).card
+        .workspaceId,
+    ).toBeUndefined();
+    expect(
+      (await json<{ card: Card }>(await server.request("GET", `/api/kanban/cards/${foreign}`))).card
+        .title,
+    ).toBe("Work");
+  },
+);

@@ -172,7 +172,10 @@ export const workspacesModule: ServerModule = {
 
     const create = async (
       request: CreateWorkspaceRequest,
-      options: Parameters<Workspaces["create"]>[1] & { planner?: boolean } = {},
+      options: Parameters<Workspaces["create"]>[1] & {
+        planner?: boolean;
+        requireCurrent?: () => void;
+      } = {},
     ): Promise<CreateWorkspaceResponse> => {
       const project = await projects.get(request.projectId);
       const provider = projects.vcsFor(project);
@@ -261,6 +264,7 @@ export const workspacesModule: ServerModule = {
         checkout_identity: provider.evidence?.identity(path) ?? null,
         copied: JSON.stringify(copied),
       };
+      options.requireCurrent?.();
       host.store.run(
         `INSERT INTO workspaces_workspaces
           (id, project_id, name, slug, isolation, path, line, base, state, created_at, updated_at,
@@ -304,7 +308,7 @@ export const workspacesModule: ServerModule = {
 
     /** Calls for one project share one creation, so two at once do not both insert. */
     const plannerCreations = new Map<string, Promise<Workspace>>();
-    const planner = async (projectId: string): Promise<Workspace> => {
+    const planner = async (projectId: string, requireCurrent?: () => void): Promise<Workspace> => {
       // A removed project's planner row stays behind; it must not be handed out again.
       await projects.get(projectId);
       const row = host.store.get<Row>(
@@ -314,7 +318,10 @@ export const workspacesModule: ServerModule = {
       if (row) return toWorkspace(row);
       const running = plannerCreations.get(projectId);
       if (running) return running;
-      const pending = create({ projectId, name: "Plan", isolation: "in-place" }, { planner: true })
+      const pending = create(
+        { projectId, name: "Plan", isolation: "in-place" },
+        { planner: true, ...(requireCurrent && { requireCurrent }) },
+      )
         .then((response) => response.workspace)
         .finally(() => plannerCreations.delete(projectId));
       plannerCreations.set(projectId, pending);

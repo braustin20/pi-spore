@@ -91,7 +91,11 @@ See [ADR 0270](decisions/0270-runtime-sessions.md).
   - `modules/bridge/src/mcp.ts` binds the connection to the live chat and session, active workspace and
     project, coordinator or lane, and stage run, index, role, turn and attempt when applicable. It checks
     that binding on discovery and calls. Prompt refusal, cancellation, settlement, replacement, stop or
-    exit invalidates the handle. No later prompt inherits it. Revocation does not undo work already sent.
+    exit invalidates the handle. No later prompt inherits it. Services recheck the grant after asynchronous
+    preparation, before writes, launches, review decisions and task PR recovery. Revocation cannot undo
+    a dispatched write. The action service binds each new foreground run to the prompt's abort signal
+    before returning its ID. It cancels that run without a token even if the response never arrives.
+    Running background actions survive. Queued actions must still pass the grant check before launch.
   - The registry in `pi-extensions/spore-bridge/src/workbench.ts` supplies both adapters with the same
     tools, parameter schemas and implementations. MCP uses the same role rules, narrows the registry by
     the launch allowlist and uses that map for both discovery and execution. Reviewers get artifact reads,

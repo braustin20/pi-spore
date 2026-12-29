@@ -642,9 +642,11 @@ export function createAgentsModule(
       const ensureWorker = (
         workspaceId: string,
         model?: string,
+        requireCurrent?: () => void,
       ): Promise<{ agent: Agent; created: boolean }> => {
         const workspace = workspaces.get(workspaceId);
         return inOrder(workspace.id, async () => {
+          requireCurrent?.();
           const existing = activeWorker(workspace.id);
           if (existing) return { agent: agents.view(existing.id), created: false };
           return { agent: insertWorker(workspace, model), created: true };
@@ -719,7 +721,7 @@ export function createAgentsModule(
           !queue.hasPending(agentId),
         rename: (agentId, title) => agents.rename(agentId, title),
         activeWorker: async (workspaceId, options) =>
-          (await ensureWorker(workspaceId, options?.model)).agent,
+          (await ensureWorker(workspaceId, options?.model, options?.requireCurrent)).agent,
         get: (agentId) => agents.view(agentId),
         liveState: (agentId) => agents.liveState(agentId),
         setWorkingFor: (agentId, source, label) => agents.setWorkingFor(agentId, source, label),

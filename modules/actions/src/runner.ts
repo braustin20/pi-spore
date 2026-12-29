@@ -84,6 +84,7 @@ interface Live {
   env: Record<string, string>;
   prepare?: ProvidedAction["prepare"];
   checkGate?: () => Promise<void>;
+  requireCurrent?: () => void;
   /** Aborts when the run is cancelled, so a provided action stops waiting. */
   abort: AbortController;
   child?: ChildProcess;
@@ -210,6 +211,7 @@ export class ActionRunner {
     key?: string,
     prepare?: ProvidedAction["prepare"],
     checkGate?: () => Promise<void>,
+    requireCurrent?: () => void,
   ): { run: ActionRun; done: Promise<ActionRun> } {
     const id = this.options.newId();
     const logPath = join(this.options.logsDir, workspace.id, `${id}.log`);
@@ -223,6 +225,7 @@ export class ActionRunner {
       env,
       ...(prepare ? { prepare } : {}),
       ...(checkGate ? { checkGate } : {}),
+      ...(requireCurrent && { requireCurrent }),
       abort: new AbortController(),
       cancelled: false,
       listeners: new Set(),
@@ -459,6 +462,7 @@ export class ActionRunner {
         .then(
           (prepared) => {
             if (live.cancelled) return settle({ status: "cancelled" });
+            live.requireCurrent?.();
             launch(prepared.argv, prepared.argv.join(" "), prepared);
           },
           (error: Error) => {
@@ -482,6 +486,7 @@ export class ActionRunner {
   private async dequeue(id: string, live: Live) {
     try {
       if (live.checkGate) await live.checkGate();
+      live.requireCurrent?.();
     } catch (error) {
       // No process ran. The stage must recheck before it can recover this key.
       if (!live.cancelled)

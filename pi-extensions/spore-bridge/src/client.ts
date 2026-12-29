@@ -12,6 +12,8 @@ const RUN_ROLES = ["coordinator", "lane"] as const;
 export interface BridgeEnv {
   url: string;
   token: string;
+  /** The server owns foreground cleanup when prompt cancellation also revokes the token. */
+  serverCancelsForeground?: true;
   /** The pi-spore server's own pid, so the bash guard can refuse to stop it. */
   serverPid: number;
   /**
@@ -131,6 +133,10 @@ export class BridgeClient {
     private readonly env: BridgeEnv,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
+
+  get serverCancelsForeground() {
+    return this.env.serverCancelsForeground;
+  }
 
   /**
    * GET, or POST with a JSON body. A POST with `receipt` sends it as the Idempotency-Key, so a replayed tool call

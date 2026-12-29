@@ -131,7 +131,7 @@ async function runAction(
       onUpdate?.(`${name}: ${run.status}`);
     }
   } catch (error) {
-    if (signal?.aborted) {
+    if (signal?.aborted && !client.serverCancelsForeground) {
       // The model stopped waiting; the run must not go on without anyone reading it.
       await client.call(RunAnswer, `runs/${run.id}/cancel`, { body: {} }).catch(() => undefined);
     }
@@ -389,7 +389,10 @@ export function registerWorkbench(
     async execute(toolCallId, params, signal, onUpdate) {
       if (params.background) {
         const { run } = await client.call(RunAnswer, "runs", {
-          body: { action: params.name },
+          body: {
+            action: params.name,
+            ...(client.serverCancelsForeground && { background: true }),
+          },
           receipt: toolCallId,
           ...(signal ? { signal } : {}),
         });

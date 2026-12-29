@@ -1720,7 +1720,10 @@ export const pipelinesModule: ServerModule = {
       return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
 
-    const cleanRevision = async (workspaceId: string): Promise<PrRevision> => {
+    const cleanRevision = async (
+      workspaceId: string,
+      requireCurrent?: () => void,
+    ): Promise<PrRevision> => {
       const { workspace, project, ops, location } = await changesOf(workspaceId);
       const { line } = workspace;
       const base = workspace.base ?? (await ops?.defaultBase(project));
@@ -1729,6 +1732,7 @@ export const pipelinesModule: ServerModule = {
         uncommittedFiles(workspaceId),
       ]);
       const headId = await ops?.head(location);
+      requireCurrent?.();
       if (dirty.length) invalidateReview(workspaceId);
       if (!line || !base || !headId || checkout?.current !== line || dirty.length)
         throw new Error(
@@ -2136,8 +2140,12 @@ export const pipelinesModule: ServerModule = {
         const checked = await verifyPr(run, review, {
           acceptance: { caller, ...(acceptance && { input: acceptance }) },
         });
-        if (!sameRevision(await cleanRevision(workspaceId), current) || !currentEvidence(run))
+        if (
+          !sameRevision(await cleanRevision(workspaceId, caller.requireCurrent), current) ||
+          !currentEvidence(run)
+        )
           throw new Error("The workspace changed during review verification");
+        caller.requireCurrent?.();
         if ("evidence" in checked) {
           const { evidence, changedDecision } = checked;
           applyDecision(run, evidence.decision, changedDecision, review, evidence.digest);
@@ -2177,7 +2185,7 @@ export const pipelinesModule: ServerModule = {
         );
       try {
         await verifySnapshot(run);
-        const rev = await cleanRevision(run.workspace_id);
+        const rev = await cleanRevision(run.workspace_id, caller.requireCurrent);
         if (!review || !sameRevision(review, rev))
           throw new Error("Missing review of the final lane revision");
         await checkPrAuthors(run, review);
@@ -2187,12 +2195,13 @@ export const pipelinesModule: ServerModule = {
         });
         if (
           !("evaluated" in result) ||
-          !sameRevision(review, await cleanRevision(run.workspace_id))
+          !sameRevision(review, await cleanRevision(run.workspace_id, caller.requireCurrent))
         )
           throw unavailable();
         requireNewest(run);
         if (!isDeepStrictEqual(requireRun(run.id), run)) throw unavailable();
         const { evaluated } = result;
+        caller.requireCurrent?.();
         applyDecision(run, evaluated.decision, evaluated.changedDecision);
         return evaluated.decision;
       } catch (error) {
@@ -3479,7 +3488,12 @@ export const pipelinesModule: ServerModule = {
       const { run: first } = requireOpenTurn(caller);
       // Retention deletes only closed chats, so a gone asking chat counts as closed.
       const closed = unlessGone(() => agents.isClosed(first.asking_agent_id)) ?? true;
-      const worker = closed ? await agents.activeWorker(caller.workspaceId) : undefined;
+      const worker = closed
+        ? await agents.activeWorker(
+            caller.workspaceId,
+            caller.requireCurrent && { requireCurrent: caller.requireCurrent },
+          )
+        : undefined;
       const asked = host.store.transaction(() => {
         // The awaits above may have let the turn close.
         const { run, turn } = requireOpenTurn(caller);
@@ -4133,7 +4147,11 @@ export const pipelinesModule: ServerModule = {
           )
           .every(({ id }) => covered.has(id));
       };
-      const caller = { workspaceId, agentId: askingAgentId };
+      const caller = {
+        workspaceId,
+        agentId: askingAgentId,
+        ...(request.requireCurrent && { requireCurrent: request.requireCurrent }),
+      };
       const candidate =
         eligible && !conflict && !request.review && source === "agent" && !laneLookup?.(workspaceId)
           ? await tasks.prepare(
@@ -4168,7 +4186,7 @@ export const pipelinesModule: ServerModule = {
             reviewedTests.some((known) => isDeepStrictEqual(test, known)),
           )
         ) {
-          const current = await cleanRevision(workspaceId).catch(() => {
+          const current = await cleanRevision(workspaceId, request.requireCurrent).catch(() => {
             throw new ApiError(
               409,
               "pr_review_required",
@@ -4676,6 +4694,7 @@ export const pipelinesModule: ServerModule = {
             });
             return;
           }
+          acceptance?.caller.requireCurrent?.();
           applyDecision(
             run,
             checked.evidence.decision,

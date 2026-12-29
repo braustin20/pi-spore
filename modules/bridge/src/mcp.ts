@@ -80,7 +80,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
       stale();
 
     const requireCurrent = (reported = false) => {
-      if (!current()) stale();
+      if (signal.aborted || !current()) stale();
       const chat = agents.get(agentId);
       const owner = workspaces.get(workspaceId);
       const active = runs.runOf(workspaceId);
@@ -124,12 +124,14 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
       ...caller,
       ...(kind === "side" || (stageRole && stageRole !== "worker") ? { readOnly: true } : {}),
       requireCurrent: () => requireCurrent(terminal !== undefined),
+      promptSignal: signal,
     });
     signal.addEventListener("abort", () => host.agentTokens.revoke(token), { once: true });
     const env: BridgeEnv = {
       url: host.url,
       token,
       serverPid: process.pid,
+      serverCancelsForeground: true,
       chatKind: planner ? "planner" : kind,
       ...(stageRole && { stageRole }),
       ...(runRole && runId && { runRole, runId }),
