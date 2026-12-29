@@ -34,6 +34,7 @@ it.each(["startup", "commit"])(
         containsCredential: () => false,
         dispose,
         mcpServer: { name: "spore", command: "node", args: [], env: [] },
+        beginClose: async () => {},
         end: () => callbacks.exit(true),
         async send(message: unknown) {
           const { id, method } = message as { id: number; method?: string };

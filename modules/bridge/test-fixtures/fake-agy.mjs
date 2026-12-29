@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, lstatSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -208,6 +209,11 @@ if (scenario !== "after-end" && scenario !== "sandbox") {
   });
   writeFileSync(`${sync}/receipt`, packet.revision.to);
   await release;
+}
+if (scenario === "relay-crash") {
+  const gone = once(relay, "close");
+  assert.ok(relay.kill("SIGKILL"));
+  await gone;
 }
 finish();
 const close = await next();

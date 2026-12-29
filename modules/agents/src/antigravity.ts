@@ -309,6 +309,7 @@ function session(
     if (!received || !wire.review) throw new Error("Antigravity ended without a scoped report");
     if ([...calls.values()].some((call) => !call.done))
       throw new Error("Antigravity ended with an unfinished tool");
+    await bounded(peer.beginClose());
     requireValue(
       Type.Object({}, { additionalProperties: false }),
       await request("session/close", { sessionId }),

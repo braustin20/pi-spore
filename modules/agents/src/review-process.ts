@@ -104,12 +104,15 @@ const relay = `const socket = require('node:net').connect(process.env.SPORE_SOCK
 socket.on('error', () => process.exit(1));
 socket.on('close', () => process.exit());
 socket.write(process.env.SPORE_NONCE + '\\n');
-process.stdin.pipe(socket).pipe(process.stdout);`;
+process.stdin.pipe(socket);
+require('node:readline').createInterface({input: socket}).on('line', line => {
+  const target = /^ping:[0-9a-f]{64}$/.test(line) ? socket : process.stdout;
+  target.write(line + '\\n');
+});`;
 
 function lines(stream: Readable, receive: (line: string) => void, fail: (reason: string) => void) {
   let buffer = "";
   stream.setEncoding("utf8");
-  stream.on("error", () => fail("Antigravity transport failed"));
   stream.on("data", (chunk: string) => {
     buffer += chunk;
     if (buffer.length > 1024 * 1024) return fail("Antigravity message too large");
@@ -143,7 +146,11 @@ export async function reviewProcess(
   const nonce = randomBytes(32).toString("hex");
   const server = createServer();
   let client: Socket | undefined;
+  let probe: { line: string; resolve(): void } | undefined;
+  let teardown = false;
+  const disconnected = "Antigravity transport exited unexpectedly: MCP relay disconnected";
   const cleanup = async () => {
+    teardown = true;
     client?.destroy();
     if (server.listening) server.close();
     await rm(dir, { recursive: true, force: true });
@@ -176,6 +183,11 @@ export async function reviewProcess(
             authenticated = true;
             return;
           }
+          if (probe && line === probe.line) {
+            probe.resolve();
+            probe = undefined;
+            return;
+          }
           void callbacks
             .mcp(line)
             .then((reply) => {
@@ -185,6 +197,12 @@ export async function reviewProcess(
         },
         callbacks.fail,
       );
+      const lost = () => {
+        if (!teardown && !signal.aborted) callbacks.fail(disconnected);
+      };
+      socket.on("error", () => callbacks.fail(disconnected));
+      socket.once("end", lost);
+      socket.once("close", lost);
     });
     signal.throwIfAborted();
     const child = spawn(launch.command, [...launch.args, ...flags], {
@@ -197,6 +215,7 @@ export async function reviewProcess(
       callbacks.fail("Cannot launch agy ACP. Check the isolated CLI and bubblewrap installation."),
     );
     child.stdin.on("error", () => callbacks.fail("Antigravity input closed"));
+    child.stdout.on("error", () => callbacks.fail("Antigravity transport failed"));
     lines(child.stdout, callbacks.acp, callbacks.fail);
     const closed = new Promise<void>((resolve) =>
       child.once("close", (code) => {
@@ -219,10 +238,20 @@ export async function reviewProcess(
       send(message: unknown) {
         child.stdin.write(`${JSON.stringify(message)}\n`);
       },
+      async beginClose() {
+        // ACP and MCP are independent streams. An end_turn can overtake an earlier relay EOF.
+        if (!client?.readable || !client.writable) throw new Error(disconnected);
+        const reply = Promise.withResolvers<void>();
+        probe = { line: `ping:${randomBytes(32).toString("hex")}`, resolve: reply.resolve };
+        client.write(`${probe.line}\n`);
+        await reply.promise;
+        teardown = true;
+      },
       end() {
         child.stdin.end();
       },
       async dispose() {
+        teardown = true;
         if (child.pid) {
           try {
             process.kill(-child.pid, "SIGKILL");

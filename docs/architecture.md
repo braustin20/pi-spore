@@ -1058,6 +1058,8 @@ gates pass (ADR 0158, ADR 0265).
     Only an offered `allow_once` for the matching session, prior tool call, server, report and arguments can
     pass. A CLI schema read must identify the report JSON file; no read permission is granted. Each native
     turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt.
+    After `end_turn` the broker requires a fresh echo from the relay before sending `session/close`, since
+    ACP and MCP use separate streams. Losing the relay before that teardown fails the review.
     The workbench validates one provisional submission and dispatches it through the usual report tool only
     after the matching `end_turn`, a correlated `session/close` result of exactly `{}` and clean process exit.
     The report route holds the submission in memory under the prompt's abort signal. A successful HTTP

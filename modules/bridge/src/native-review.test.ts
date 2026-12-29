@@ -206,6 +206,24 @@ it("gives the native reviewer the same report-only rules in MCP and the prompt",
   });
 });
 
+it("blocks a relay-only crash after tool completion even if the CLI finishes normally", async () => {
+  const { state, release } = await review("relay-crash");
+  const pending = await state();
+  expect(pending.blocked).toBeUndefined();
+  expect(pending.turns[1]?.report).toBeUndefined();
+  release();
+  await until(async () => {
+    const run = await state();
+    return !!run.blocked || run.state !== "running";
+  });
+  const run = await state();
+  expect({ state: run.state, report: run.turns[1]?.report }).toEqual({
+    state: "running",
+    report: undefined,
+  });
+  expect(run.blocked).toContain("relay disconnected");
+});
+
 it("rejects an ambiguous native close result even after a valid report and end turn", async () => {
   const { state, release } = await review("bad-close");
   release();
