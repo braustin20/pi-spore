@@ -92,7 +92,8 @@ run = ["node", "--check", "src/result.mjs"]
 run = ["node", "--test", "test/result.test.mjs"]
 ```
 
-Use mandatory project argv actions: `node`, optionally `--check` or `--test`, and simple relative names.
+For direct Node actions, use `node`, optionally `--check` or `--test`, then at least one simple relative
+script path. No path argument may start with `-`, even when the first component is a directory.
 Only `check` and `test` can be requested during coding. All gate actions must fit the same execution policy.
 No shell actions, install commands, built-in actions, local-only gates or host teardown. A missing dependency
 or incompatible command cannot fall back to host execution. Direct Node uses checked-in sources and built-ins.

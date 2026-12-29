@@ -340,6 +340,21 @@ it("reviews an existing Unity revision with isolated gates but no editor or loca
   expect(git("rev-parse", "HEAD")).toBe(head);
 });
 
+it("rejects isolated Node actions without a script or with options disguised as paths", async () => {
+  const { server, id, folder, sync } = await prepare("codex", true);
+  for (const args of [["--check"], ["--test"], ["--check/src.mjs"], ["--check", "-r/src.mjs"]]) {
+    const run = JSON.stringify(["node", ...args]);
+    writeFileSync(
+      join(folder, ".pi-spore/config.toml"),
+      `[actions.check]\nrun=${run}\n[actions.test]\nrun=["node","test.mjs"]`,
+    );
+    const response = await startBugFix(server, id);
+    expect(response.status, run).toBe(422);
+    expect(await response.text()).toContain("Isolated check requires a project argv action");
+  }
+  expect(existsSync(join(sync, "launches"))).toBe(false);
+});
+
 it("refuses unprovisioned npm, changed approved fixtures, stale locks and linked profiles before launch", async () => {
   const { server, id, folder, home, projectId, cwd, git, sync } = await prepare("codex", true);
   const config = '[actions.check]\nrun=["npm","run","check"]\n[actions.test]\nrun=["npm","test"]';

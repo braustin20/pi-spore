@@ -12,18 +12,14 @@ const runner = "/usr/bin/systemd-run";
 function command(action: ActionView) {
   const { run } = action;
   if (action.source !== "default" && !action.shell && Array.isArray(run)) {
-    if (
-      run[0] === "node" &&
-      run[1] &&
-      run
-        .slice(1)
-        .every(
-          (arg, i) =>
-            (i === 0 && ["--test", "--check"].includes(arg)) ||
-            /^(?:[\w-]+\/)*[\w][\w.-]*$/.test(arg),
-        )
-    )
-      return { npm: false, run };
+    if (run[0] === "node") {
+      const paths = run.slice(run[1] === "--check" || run[1] === "--test" ? 2 : 1);
+      if (
+        paths.length &&
+        paths.every((path) => !path.startsWith("-") && /^(?:[\w-]+\/)*\w[\w.-]*$/.test(path))
+      )
+        return { npm: false, run };
+    }
     let i = 0;
     if (run[0] === "env") {
       i++;
