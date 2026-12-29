@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import {
@@ -118,9 +118,11 @@ export type PipelineEntry = Pipeline | FailedPipeline;
 
 const TOP_KEYS = ["id", "stage"];
 const AGENT_KEYS = ["name", "role", "model", "tier"];
-const WORKER_KEYS = [...AGENT_KEYS, "worker"];
+const WORKER_KEYS = [...AGENT_KEYS, "worker", "runtime", "effort", "file"];
 const REVIEWER_KEYS = [
   ...AGENT_KEYS,
+  "runtime",
+  "effort",
   "rounds",
   "fix_passes",
   "early_stop",
@@ -212,6 +214,44 @@ function checkStages(
       if (!allowed.includes(key))
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
+    if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
+    if (stage.runtime === "antigravity") {
+      if (stage.role === "worker") {
+        if (BUILT_INS.some((entry) => entry.id === name) || !stage.file || stage.worker)
+          throw bad(
+            `${where}: a native worker needs a separate user pipeline and an explicit file without reuse`,
+          );
+        if (
+          !/^(?:[\w-]+\/){0,12}[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|py|cs|rs|go|java|md|txt)$/.test(
+            stage.file,
+          ) ||
+          /(?:^|[./_-])(?:agents|claude|hooks?|scripts?|config|settings|setup|build|secrets?|env|credentials?|tokens?|auth|passwords?|keys?|private|vendor|node_modules)(?:[./_-]|$)/i.test(
+            stage.file,
+          )
+        )
+          throw bad(`${where}: expected a safe source file path`);
+        const gates = stages.flatMap((member) => member.gates ?? []);
+        if (
+          !stages.some((member) => member.role === "reviewer") ||
+          !gates.includes("check") ||
+          !gates.includes("test")
+        )
+          throw bad(
+            `${where}: a native worker requires independent review and check and test gates`,
+          );
+      }
+      if (
+        source !== "user" ||
+        !/^antigravity\/[a-z0-9][a-z0-9-]{0,79}$/.test(stage.model ?? "") ||
+        stage.model === "antigravity/auto" ||
+        stage.model === "antigravity/default" ||
+        !stage.effort ||
+        stage.tier
+      )
+        throw bad(
+          `${where}: native review needs a user pipeline, model = "antigravity/<ACP model id>" and effort = "low" without a tier`,
+        );
+    } else if (stage.effort) throw bad(`${where}: effort requires runtime = "antigravity"`);
     if (stage.model !== undefined && stage.tier !== undefined)
       throw bad(`${where}: set model or tier, not both`);
     if (stage.worker === "reuse" && (stage.model !== undefined || stage.tier !== undefined))
@@ -243,7 +283,17 @@ async function readFolder(dir: string, source: PipelineSource): Promise<Pipeline
     const path = join(dir, file);
     const id = file.slice(0, -".toml".length);
     try {
-      entries.push(parsePipeline(await readFile(path), id, source, path));
+      const entry = parsePipeline(await readFile(path), id, source, path);
+      if (
+        entry.stages[0]?.runtime &&
+        ((await realpath(path)) !== path || (await lstat(path)).nlink !== 1)
+      )
+        throw new ApiError(
+          422,
+          "bad_pipeline",
+          "Use a regular, unlinked user pipeline file for a native worker",
+        );
+      entries.push(entry);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       entries.push({ id, source, path, error: error.message });
@@ -253,13 +303,23 @@ async function readFolder(dir: string, source: PipelineSource): Promise<Pipeline
 }
 
 /**
- * Every pipeline a workspace can start, by id. A project file wins over a user file with the same id. A bad
- * file stays in the list with its error, and does not fall back to the built-in one.
+ * A project file wins unless it would shadow a native worker. A bad file never falls back to a built-in.
  */
 export async function loadPipelines(userDir: string, projectDir: string): Promise<PipelineEntry[]> {
   const byId = new Map<string, PipelineEntry>();
   for (const entry of await readFolder(userDir, "user")) byId.set(entry.id, entry);
-  for (const entry of await readFolder(projectDir, "project")) byId.set(entry.id, entry);
+  for (const entry of await readFolder(projectDir, "project")) {
+    const user = byId.get(entry.id);
+    if (user && "stages" in user && user.stages[0]?.runtime)
+      byId.set(entry.id, {
+        id: entry.id,
+        source: entry.source,
+        path: entry.path ?? entry.id,
+        error:
+          "Project pipeline conflicts with a native worker pipeline. Choose a distinct user pipeline id.",
+      });
+    else byId.set(entry.id, entry);
+  }
   for (const { id, text } of BUILT_INS) {
     if (!byId.has(id)) byId.set(id, builtInPipeline(id, text));
   }

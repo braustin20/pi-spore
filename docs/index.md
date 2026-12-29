@@ -28,7 +28,8 @@ section, update this map in the same change.
   durable jobs.
 - [7. VCS providers](architecture.md#7-vcs-providers): the `VcsProvider` interface, Git, plain folders, and
   worktrees.
-- [8. Pipelines](architecture.md#8-pipelines): declared stages, stage agents, gates, linked passes and review evidence.
+- [8. Pipelines](architecture.md#8-pipelines): declared stages, opt-in Antigravity worker and review setup,
+  gates, linked passes and review evidence.
 - [9. Runs and lanes](architecture.md#9-runs-and-lanes): coordinator runs, lanes in waves, the integration branch,
   and merges.
 - [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
@@ -64,7 +65,8 @@ section, update this map in the same change.
 - [0003](decisions/0003-modules.md): Features are in-repo modules with a typed contract. Accepted.
 - [0004](decisions/0004-state-in-sqlite.md): Workbench state in SQLite with durable jobs. Accepted.
 - [0005](decisions/0005-vcs-providers.md): VCS behind a provider interface. Accepted.
-- [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted.
+- [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted;
+  amended by 0274 for native worker pipeline collisions.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
   amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, 0250, 0253 and 0254.
@@ -382,10 +384,14 @@ section, update this map in the same change.
 - [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
   the display name in 0020.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
-  Accepted; supersedes 0002.
+  Accepted; supersedes 0002; amended by 0273 and 0274.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
+- [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270;
+  amended by 0274.
+- [0274](decisions/0274-native-worker.md): Accept one scoped Antigravity worker proposal for server-side checks
+  and commit. Accepted; amends 0006, 0270 and 0273.
 
 ## Hermes operator docs
 

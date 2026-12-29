@@ -6,7 +6,13 @@ import { ProjectQuestionsKey, type TaskPlan } from "@pi-spore/mod-attention/serv
 import { ProjectsKey } from "@pi-spore/mod-projects/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type BridgeCaller, type ServerHost } from "@pi-spore/module-api";
-import type { PipelineRun, PipelineStage, ReviewAcceptance, TestProof } from "@pi-spore/shared";
+import type {
+  PipelineRun,
+  PipelineStage,
+  PipelineTurn,
+  ReviewAcceptance,
+  TestProof,
+} from "@pi-spore/shared";
 import type {
   StartRunRequest,
   TaskBaseAdvance,
@@ -201,15 +207,43 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
   };
 
   /** Returns the agent's session/models, or undefined for a crashed worker that never produced assistant or tool activity. */
-  const session = async (agentId: string, required = true) => {
-    const file = agents
-      .sessionRoles(agents.get(agentId).workspaceId)
-      .find((s) => s.agentId === agentId)?.sessionFile;
+  const session = async (
+    agentId: string,
+    required: boolean,
+    attempt?: { run: PipelineRun; turn: PipelineTurn },
+  ) => {
+    const agent = agents.get(agentId);
     const models = await agents.modelsUsed(agentId);
     if (!models.length && !required) {
       const { lastText, toolCalls } = await agents.handoff(agentId);
       if (!lastText && !toolCalls.length) return undefined;
     }
+    const stage = attempt?.run.stages[attempt.turn.stageIndex];
+    if (agent.runtime === "antigravity" || stage?.runtime) {
+      if (
+        !attempt ||
+        !stage?.runtime ||
+        agent.runtime !== stage.runtime ||
+        agent.workspaceId !== attempt.run.workspaceId ||
+        agent.role !== stage.role ||
+        attempt.turn.role !== stage.role ||
+        attempt.turn.agentId !== agentId
+      )
+        throw unavailable();
+      const actual = agents.nativeSession(agentId, attempt.turn.id);
+      if (
+        !actual ||
+        stage.effort !== actual.effort ||
+        stage.model !== actual.model ||
+        (required && attempt.turn.model !== actual.model) ||
+        !isDeepStrictEqual(models, [actual.model])
+      )
+        throw unavailable();
+      return { agentId, session: actual.session, models, effort: actual.effort };
+    }
+    const file = agents
+      .sessionRoles(agent.workspaceId)
+      .find((s) => s.agentId === agentId)?.sessionFile;
     if (!file || !models.length) throw unavailable();
     return { agentId, session: hash(file), models };
   };
@@ -223,6 +257,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const { grant, integration, plans } = task;
     const direct = grant.directStart === true;
     const authors = new Map<string, boolean>([[caller.agentId, true]]);
+    const attempts = new Map<string, { run: PipelineRun; turn: PipelineTurn }>();
     const manifests: Material["manifests"] = [];
     const proofs: Material["proofs"] = [];
     const passes = history(caller.workspaceId);
@@ -340,6 +375,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       if (run.askingAgentId !== caller.agentId) throw unavailable();
       for (const turn of run.turns) {
         if (turn.role !== "worker") continue;
+        attempts.set(turn.agentId, { run, turn });
         const reported = Boolean(turn.report);
         authors.set(turn.agentId, (authors.get(turn.agentId) ?? false) || reported);
       }
@@ -374,7 +410,9 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       }
     }
     const resolved = await Promise.all(
-      [...authors.entries()].map(([agentId, required]) => session(agentId, required)),
+      [...authors.entries()].map(([agentId, required]) =>
+        session(agentId, required, attempts.get(agentId)),
+      ),
     );
     const sessions = resolved.filter(
       (entry): entry is NonNullable<typeof entry> => entry !== undefined,
@@ -581,7 +619,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
           (t) => t.stage === stage.name && t.kind === "review" && !t.error,
         );
         if (!turn || turn.role !== stage.role) throw unavailable();
-        const actual = await session(turn.agentId, true);
+        const actual = await session(turn.agentId, true, { run: pipeline, turn });
         if (
           !actual ||
           sessions.some((s) => s.session === actual.session || s.agentId === actual.agentId) ||

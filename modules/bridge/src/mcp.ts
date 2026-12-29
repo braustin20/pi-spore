@@ -4,7 +4,13 @@ import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { StageRole } from "@pi-spore/shared";
+import {
+  NATIVE_REVIEW_RULES,
+  NATIVE_WORKER_RULES,
+  NativeReviewReport,
+  NativeWorkerReport,
+  StageRole,
+} from "@pi-spore/shared";
 import {
   BridgeClient,
   type BridgeEnv,
@@ -17,7 +23,8 @@ import Type from "typebox";
 import { Check } from "typebox/value";
 
 const closed = { additionalProperties: false };
-const empty = Type.Object({}, closed);
+const meta = { _meta: Type.Optional(Type.Record(Type.String(), Type.Unknown())) };
+const empty = Type.Object(meta, closed);
 const object = Type.Record(Type.String(), Type.Unknown());
 const Request = Type.Object(
   {
@@ -35,13 +42,17 @@ const Request = Type.Object(
 );
 const Initialize = Type.Object(
   {
+    ...meta,
     protocolVersion: Type.String({ minLength: 1 }),
     capabilities: object,
     clientInfo: Type.Object({ name: Type.String(), version: Type.String() }),
   },
   closed,
 );
-const Call = Type.Object({ name: Type.String(), arguments: Type.Optional(object) }, closed);
+const Call = Type.Object(
+  { ...meta, name: Type.String(), arguments: Type.Optional(object) },
+  closed,
+);
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const error = (id: unknown, code: number, message: string) =>
   JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
@@ -65,6 +76,9 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (!stageRole && !planner && !ordinary) stale();
     const stage = stageRole && pipelines.stageTurn(caller);
     if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
+    const native = agent.runtime === "antigravity";
+    const workerFile = native && stage?.role === "worker" ? stage.workerFile : undefined;
+    if (native && (!stage || (stage.role === "worker" && !workerFile))) stale();
     const run = runs.runOf(workspaceId);
     const lane = runs.laneOf(workspaceId);
     const coordinator = !!run && kind === "worker";
@@ -122,7 +136,9 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     let terminal: string | undefined;
     const token = host.agentTokens.issue({
       ...caller,
-      ...(kind === "side" || (stageRole && stageRole !== "worker") ? { readOnly: true } : {}),
+      ...(native || kind === "side" || (stageRole && stageRole !== "worker")
+        ? { readOnly: true }
+        : {}),
       requireCurrent: () => requireCurrent(terminal !== undefined),
       promptSignal: signal,
     });
@@ -140,18 +156,40 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     registerWorkbench(
       {
         registerTool(tool) {
+          if (native && tool.name !== "report") return;
           if (tool.name === "push_line" || (context.tools && !context.tools.includes(tool.name)))
             return;
-          tools.set(tool.name, { ...tool, parameters: { ...tool.parameters, ...closed } });
+          tools.set(tool.name, {
+            ...tool,
+            parameters: workerFile
+              ? NativeWorkerReport
+              : native
+                ? NativeReviewReport
+                : { ...tool.parameters, ...closed },
+          });
         },
       },
       new BridgeClient(env),
       env,
       evidence,
     );
+    if (native && !tools.has("report")) stale();
     return connection(tools, {
+      native,
+      workerFile,
+      prepareWorker: (proposal, deadline) =>
+        pipelines.prepareNativeWorker(
+          { ...caller, promptSignal: signal, requireCurrent },
+          proposal,
+          deadline,
+        ),
+      prepareReport: () => pipelines.prepareNativeReport(signal),
       instructions: () =>
-        `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
+        workerFile
+          ? NATIVE_WORKER_RULES
+          : native
+            ? NATIVE_REVIEW_RULES
+            : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
       signal,
       turn: stage?.turn,
       containsCredential: (json) => json.includes(token) || (!!evidence && json.includes(evidence)),
@@ -168,6 +206,10 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 }
 
 interface Scope {
+  native: boolean;
+  workerFile: string | undefined;
+  prepareWorker(proposal: NativeWorkerReport, deadline: number): Promise<() => void>;
+  prepareReport(): Promise<() => void>;
   instructions(): string;
   signal: AbortSignal;
   turn: string | undefined;
@@ -180,7 +222,8 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
   const prefix = `mcp:${randomUUID()}:`;
   let state: "new" | "initializing" | "ready" = "new";
   let executing = false;
-  return async (message) => {
+  let pending: ((deadline: number) => Promise<() => void>) | undefined;
+  const wire: Workbench = async (message) => {
     if (typeof message !== "string") return error(null, -32600, "Invalid request");
     let request: unknown;
     try {
@@ -227,7 +270,11 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         return reply({
           tools: [...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
             name,
-            description: [description, ...(promptGuidelines ?? [])].join("\n"),
+            description: scope.workerFile
+              ? "Submit one proposed replacement, then stop."
+              : scope.native
+                ? "Submit the review once, then stop."
+                : [description, ...(promptGuidelines ?? [])].join("\n"),
             inputSchema: parameters,
           })),
         });
@@ -242,9 +289,9 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         (tool.name === "report" && args.turn !== scope.turn)
       )
         return invalid();
-      if (executing) return error(id, -32000, "Wait for the current call");
-      executing = true;
-      try {
+      if (executing || pending) return error(id, -32000, "Wait for the current call");
+      const execute = async () => {
+        scope.authorize(fingerprint);
         const result = await tool.execute(
           prefix + createHash("sha256").update(JSON.stringify(id)).digest("hex"),
           args,
@@ -252,6 +299,26 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
           undefined,
         );
         scope.complete(tool.name, fingerprint, result.terminate);
+        return result;
+      };
+      if (scope.native) {
+        if (scope.workerFile) {
+          if (!Check(NativeWorkerReport, args) || args.path !== scope.workerFile) return invalid();
+          pending = (deadline) => scope.prepareWorker(args, deadline);
+        } else {
+          pending = async () => {
+            const result = await execute();
+            if (result.isError || !result.terminate) stale();
+            return scope.prepareReport();
+          };
+        }
+        return reply({
+          content: [{ type: "text", text: "Report received pending normal completion. Stop now." }],
+        });
+      }
+      executing = true;
+      try {
+        const result = await execute();
         return reply({
           content: result.content,
           ...(result.isError && { isError: true }),
@@ -266,4 +333,16 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
       return error(id ?? null, -32000, "Workbench unavailable or call refused");
     }
   };
+  if (scope.native && scope.turn)
+    wire.submission = {
+      turn: scope.turn,
+      ...(scope.workerFile && { workerFile: scope.workerFile }),
+      requireCurrent: () => scope.authorize(prefix),
+      async prepare(deadline) {
+        if (!pending || executing) stale();
+        executing = true;
+        return pending(deadline);
+      },
+    };
+  return wire;
 }

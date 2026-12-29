@@ -94,7 +94,9 @@ export class PromptUnconfirmed extends Error {}
 
 export interface Session {
   readonly alive: boolean;
-  ready(): Promise<SessionState>;
+  /** A session deadline can revoke the workbench before process cleanup finishes. */
+  readonly signal?: AbortSignal;
+  ready(workbench?: Workbench): Promise<SessionState>;
   /** Acceptance, not completion. Events, including requests, may arrive before this resolves. */
   prompt(prompt: SessionPrompt): Promise<"started" | "queued" | "handled">;
   cancel(): Promise<void>;

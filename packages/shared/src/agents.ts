@@ -136,6 +136,7 @@ export type SetRoleModelRequest = Static<typeof SetRoleModelRequest>;
 
 /** One Pi conversation of a workspace: a chat. */
 export const Agent = Type.Object({
+  runtime: Type.Optional(Type.String()),
   id: Type.String(),
   workspaceId: Type.String(),
   role: AgentRole,

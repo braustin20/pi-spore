@@ -1,5 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AgentsKey } from "@pi-spore/mod-agents/server";
 import type { TaskPrClaim } from "@pi-spore/mod-github-pr/server";
 import { CardsKey } from "@pi-spore/mod-kanban/server";
@@ -675,6 +676,7 @@ async function taskReviewFixture(
     direct?: boolean;
     initialAnswer?: "yes" | "no" | "feedback";
     reviewFinding?: "minor" | "blocking";
+    native?: "worker" | "reviewer";
     brief?: string;
   } = {},
 ) {
@@ -695,6 +697,16 @@ async function taskReviewFixture(
   const server = await start({
     home,
     exec: gh.exec,
+    ...(options.native && {
+      reviewCommand: {
+        command: process.execPath,
+        args: [
+          fileURLToPath(new URL("../test-fixtures/fake-agy.mjs", import.meta.url)),
+          `task-${options.native}`,
+          scratch,
+        ],
+      },
+    }),
     ...(typeof receiver !== "boolean"
       ? { timer }
       : receiver
@@ -1053,6 +1065,87 @@ async function taskReviewFixture(
     },
   };
 }
+
+it.each(["worker", "reviewer"] as const)(
+  "certifies distinct native Task PR sessions from the %s stage",
+  { timeout: 30000 },
+  async (native) => {
+    const { server, origin, path, home, evidence, propose } = await taskReviewFixture(
+      "ordinary",
+      true,
+      { direct: true, native, brief: "Build the thing" },
+    );
+    git(path, "config", "user.name", "t");
+    git(path, "config", "user.email", "t@t");
+    writeFileSync(join(path, "AGENTS.md"), "Review the boundary\nRequired reading: none");
+    writeFileSync(join(path, "a.txt"), "bad change\n");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "scope");
+    const settings = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
+    const stages =
+      withReview(settings) +
+      '\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nwith_previous = true\n';
+    userPipeline(
+      home,
+      "p",
+      native === "worker"
+        ? stages.replace('tier = "route"', `${settings}\nfile = "a.txt"`)
+        : stages,
+    );
+    const { run } = await json<{ run: PipelineRun }>(
+      await post(
+        server,
+        origin,
+        { name: "Cache", pipeline: "p", brief: "brief.md" },
+        "native-work",
+        "pipelines",
+      ),
+      201,
+    );
+    await until(async () => {
+      const pass = await getRun(server, run.id);
+      return !!pass.blocked || pass.state !== "running";
+    }, 20000);
+    const pass = await getRun(server, run.id);
+    const context = JSON.stringify({
+      blocked: pass.blocked,
+      reports: pass.turns.map((t) => t.report?.summary),
+    });
+    expect(pass.state, context).toBe("passed");
+    const material = await evidence();
+    expect(material?.headId, context).toBe(git(path, "rev-parse", "HEAD"));
+    expect(material?.sessions).toHaveLength(3);
+    expect(new Set(material?.sessions.map((s) => s.session)).size).toBe(3);
+    const actual = material?.sessions.filter((s) => s.models.includes("antigravity/gemini-helium"));
+    expect(actual).toHaveLength(native === "worker" ? 2 : 1);
+    expect(actual?.every((s) => s.effort === "low")).toBe(true);
+    writeFileSync(join(path, "more.txt"), "more work\n");
+    git(path, "add", "more.txt");
+    git(path, "commit", "-qm", "additional work");
+    const { run: cumulative } = await json<{ run: PipelineRun }>(
+      await post(
+        server,
+        origin,
+        { name: "Final", pipeline: "p", brief: "brief.md", taskReview: { tests: [] } },
+        "native-review",
+        "pipelines",
+      ),
+      201,
+    );
+    expect((await untilEnded(server, cumulative.id)).state).toBe("passed");
+    const final = await evidence();
+    expect(final?.headId).toBe(git(path, "rev-parse", "HEAD"));
+    expect(final?.pipeline.workerAgentId).toBeUndefined();
+    expect(final?.sessions.at(-1)?.session).not.toBe(actual?.at(-1)?.session);
+    expect(await evidence(final?.digest)).toBeDefined();
+    expect((await propose()).state).toBe("pending");
+    server.store.run(
+      "UPDATE agents_agents SET resume_ref = 'antigravity:gemini-helium:low' WHERE id = ?",
+      final?.pipeline.turns[0]?.agentId ?? "",
+    );
+    expect(await evidence(final?.digest)).toBeUndefined();
+  },
+);
 
 it("reuses only the exact delegated cumulative review and compares updates to the posted tip", {
   timeout: 20000,

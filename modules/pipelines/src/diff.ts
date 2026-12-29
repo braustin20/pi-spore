@@ -24,6 +24,7 @@ export interface AddedLines {
 export interface DiffRender {
   text: string;
   added?: AddedLines;
+  paths?: string[];
   inventory?: {
     from: string;
     to: string;
@@ -156,6 +157,9 @@ export async function renderDiff(
   };
   if (comparison && committed.complete && uncommitted.complete) {
     const { from, to, files } = comparison;
+    result.paths = files.flatMap((file) =>
+      file.oldPath ? [file.oldPath, file.path] : [file.path],
+    );
     result.inventory = {
       from,
       to,

@@ -84,6 +84,7 @@ export interface ManagerOptions {
   catalog: ModelCatalog;
   saveEndpoint(agentId: string, endpoint: string | null): void;
   runtime: Runtime;
+  native: Runtime;
   events: EventHub;
   log: Logger;
   checkBridge(kind: ChatKind, role: AgentRole): void;
@@ -94,7 +95,7 @@ export interface ManagerOptions {
   openWorkbench?: OpenWorkbench;
   now: () => number;
   workspace(id: string): Workspace;
-  saveRef(agentId: string, ref: string, reserved: boolean): void;
+  saveRef(agentId: string, ref: string, reserved: boolean, runtime: string): void;
   saveInterrupted(agentId: string, interrupted: boolean): void;
   /**
    * A model or thinking level the user picked while the chat had no session file on disk. The next new session
@@ -160,6 +161,7 @@ interface Live {
   since: number;
   error?: string;
   session?: Session;
+  nativeStage?: "fresh" | "spent" | "completed";
   permissions: Map<string, { request: Permission; respond(choiceId: string): void }>;
   cancelling?: boolean;
   /** The bridge token of the running process. */
@@ -274,13 +276,16 @@ export class AgentManager {
   }
 
   /** Registers an agent the store knows about. Idempotent. */
-  track(record: AgentRecord): void {
+  track(record: AgentRecord, created = false): void {
     if (!this.agents.has(record.id)) {
       const ids = this.byWorkspace.get(record.workspaceId) ?? new Set<string>();
       ids.add(record.id);
       this.byWorkspace.set(record.workspaceId, ids);
       this.agents.set(record.id, {
         record,
+        ...(record.runtime === this.options.native.id && {
+          nativeStage: created ? ("fresh" as const) : ("spent" as const),
+        }),
         // Restart is not a runtime failure. A failure would invalidate unrelated reviewed work.
         status: "stopped",
         ...(record.interrupted && {
@@ -306,7 +311,8 @@ export class AgentManager {
   }
 
   private runtime(record: AgentRecord): Runtime {
-    const { runtime } = this.options;
+    const runtime =
+      record.runtime === this.options.native.id ? this.options.native : this.options.runtime;
     if (record.runtime !== runtime.id)
       throw new ApiError(
         409,
@@ -325,6 +331,16 @@ export class AgentManager {
   checkRuntime(id: string) {
     const { record } = this.get(id);
     const runtime = this.runtime(record);
+    if (runtime === this.options.native) {
+      if (
+        record.kind !== "stage" ||
+        !["worker", "reviewer", "adversarial-reviewer"].includes(record.role) ||
+        record.modelEndpoint ||
+        record.forkedFrom
+      )
+        unsupported(runtime, "non-pipeline chats");
+      return runtime;
+    }
     this.options.checkBridge(record.kind, record.role);
     if (record.model || record.modelEndpoint) requireOperation(runtime, "select");
     if (record.modelEndpoint) requireOperation(runtime, "syncCatalog");
@@ -355,6 +371,7 @@ export class AgentManager {
     const deliveryError = this.options.deliveryError(id);
     return {
       id: record.id,
+      ...(record.runtime === this.options.native.id && { runtime: record.runtime }),
       workspaceId: record.workspaceId,
       role: record.role,
       kind: record.kind,
@@ -374,7 +391,7 @@ export class AgentManager {
 
   liveState(id: string): AgentLiveState {
     const live = this.get(id);
-    const model = chatModel(live);
+    const model = live.nativeStage !== undefined && !live.record.ref ? undefined : chatModel(live);
     const routed = routedModel(live.chat);
     const routedId = routed && `${routed.provider}/${routed.id}`;
     return {
@@ -608,27 +625,18 @@ export class AgentManager {
     this.markInterrupted(live, true);
     live.pendingPrompts.push(pending);
     let disposition: Awaited<ReturnType<Session["prompt"]>>;
-    const controller = this.options.openWorkbench && new AbortController();
+    const runtime = this.runtime(live.record);
+    const controller =
+      runtime === this.options.native
+        ? live.workbench
+        : runtime.capabilities?.includes("mcp")
+          ? new AbortController()
+          : undefined;
     try {
-      let workbench: ReturnType<OpenWorkbench> | undefined;
-      if (controller && this.options.openWorkbench) {
-        live.workbench?.abort();
-        live.workbench = controller;
-        const agent = this.view(id);
-        const workspace = this.options.workspace(agent.workspaceId);
-        workbench = this.options.openWorkbench(
-          agent,
-          workspace,
-          this.options.launchContext(agent, workspace),
-          controller.signal,
-          () =>
-            !controller.signal.aborted &&
-            live.session === process &&
-            process.alive &&
-            !live.stopping &&
-            !live.cancelling,
-        );
-      }
+      const workbench =
+        controller && runtime !== this.options.native
+          ? this.connect(live, process, controller)
+          : undefined;
       disposition = await process.prompt({
         text,
         images,
@@ -725,7 +733,7 @@ export class AgentManager {
 
   private establishHistory(record: AgentRecord) {
     if (!record.reserved || !record.ref) return;
-    this.options.saveRef(record.id, record.ref, false);
+    this.options.saveRef(record.id, record.ref, false, record.runtime);
     record.reserved = false;
   }
 
@@ -739,8 +747,13 @@ export class AgentManager {
    * agent too.
    */
   async modelsUsed(id: string): Promise<string[]> {
+    const { record } = this.get(id);
+    if (record.runtime === this.options.native.id) {
+      const model = (await this.history(record, "read"))?.model;
+      return model ? [`${model.provider}/${model.id}`] : [];
+    }
     const used = new Set<string>();
-    for (const message of await this.writtenMessages(this.get(id).record)) {
+    for (const message of await this.writtenMessages(record)) {
       if (
         message.role === "assistant" &&
         typeof message.provider === "string" &&
@@ -757,6 +770,8 @@ export class AgentManager {
     const { status, error, record } = live;
     if (status === "failed") return error === undefined ? undefined : { error };
     if (status === "busy" || status === "starting" || status === "waiting") return undefined;
+    if (live.nativeStage === "spent" && status === "stopped" && !live.starting)
+      return { error: "Antigravity stage interrupted." };
     const refused = this.options.deliveryError(id);
     if (refused !== undefined) return { error: refused };
     // A prompt Pi took but has not started is a new run, so the last one's failure no longer counts. A refused
@@ -968,10 +983,12 @@ export class AgentManager {
     this.clearIdle(live);
     const process =
       live.session ?? (live.starting ? await live.starting.catch(() => undefined) : undefined);
-    if (!process?.alive) return;
+    // A failed native session revokes access immediately, before its process group and broker drain.
+    if (!process || (!process.alive && !live.nativeStage)) return;
     live.stopping = true;
     live.workbench?.abort();
     await process.stop();
+    if (live.nativeStage) await live.starting?.catch(() => undefined);
   }
 
   async stopAll(): Promise<void> {
@@ -1267,6 +1284,10 @@ export class AgentManager {
     let session: Session | undefined;
     let early: Parameters<Emit>[] | undefined = [];
     try {
+      if (runtime === this.options.native) {
+        if (live.nativeStage !== "fresh" || record.ref) unsupported(runtime, "native stage replay");
+        live.nativeStage = "spent";
+      }
       const previous = await this.history(record, "resume");
       await this.loadHistory(live, true);
       const context = this.options.launchContext(this.view(record.id), workspace);
@@ -1328,7 +1349,7 @@ export class AgentManager {
         {
           agent: this.view(record.id),
           workspace,
-          context: this.options.openWorkbench ? {} : context,
+          context: runtime.capabilities?.includes("mcp") ? {} : context,
           defaults: pick ? {} : defaults,
           ...(resume && { resume }),
           ...(fork && { fork }),
@@ -1352,7 +1373,11 @@ export class AgentManager {
         await this.applyModel(live, session, pick);
         checkAlive();
       }
-      const state = await session.ready();
+      const state = await session.ready(
+        runtime === this.options.native
+          ? this.connect(live, session, new AbortController())
+          : undefined,
+      );
       checkAlive();
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))
         throw new Error("Runtime did not restore the selected model");
@@ -1363,7 +1388,7 @@ export class AgentManager {
       if (state.reserved && (resume || fork))
         throw new Error("Runtime did not restore saved history");
       if (state.ref !== record.ref || record.reserved !== !!state.reserved) {
-        this.options.saveRef(record.id, state.ref, !!state.reserved);
+        this.options.saveRef(record.id, state.ref, !!state.reserved, runtime.id);
         record.ref = state.ref;
         record.reserved = !!state.reserved;
       }
@@ -1387,7 +1412,7 @@ export class AgentManager {
       early = undefined;
       if (session && live.session === session) {
         live.stopping = true;
-        if (session.alive) await session.stop("startup-failed");
+        if (session.alive || live.nativeStage) await session.stop("startup-failed");
         if (live.session === session) this.onExit(live, "Session exited during launch");
       }
       this.revoke(live);
@@ -1395,6 +1420,26 @@ export class AgentManager {
       if (session) throw new ApiError(503, "agent_start_failed", (error as Error).message);
       throw error;
     }
+  }
+
+  private connect(live: Live, session: Session, controller: AbortController) {
+    if (!this.options.openWorkbench) throw new Error("Missing workbench");
+    live.workbench?.abort();
+    live.workbench = controller;
+    const agent = this.view(live.record.id);
+    const workspace = this.options.workspace(agent.workspaceId);
+    return this.options.openWorkbench(
+      agent,
+      workspace,
+      this.options.launchContext(agent, workspace),
+      session.signal ? AbortSignal.any([controller.signal, session.signal]) : controller.signal,
+      () =>
+        !controller.signal.aborted &&
+        live.session === session &&
+        session.alive &&
+        !live.stopping &&
+        !live.cancelling,
+    );
   }
 
   private revoke(live: Live) {
@@ -1587,6 +1632,11 @@ export class AgentManager {
             : undefined;
       live.continued = false;
       this.setStatus(live, "idle", undefined, settled);
+      if (live.nativeStage) {
+        if (event.outcome === "completed") live.nativeStage = "completed";
+        void this.stop(live.record.id);
+        return;
+      }
       void this.refreshStats(live);
       this.armIdle(live);
     } else if (event.kind === "step") {
@@ -1718,7 +1768,7 @@ export class AgentManager {
 
   private async refreshStats(live: Live): Promise<void> {
     const session = live.session;
-    const stats = this.options.runtime.operations?.stats;
+    const stats = session && this.runtime(live.record).operations?.stats;
     if (!session?.alive || !stats) return;
     try {
       const usage = await stats(session);

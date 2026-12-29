@@ -182,7 +182,16 @@ export interface PeerDeliveryHooks {
 }
 
 /** A local MCP connection: one JSON-RPC message in, one response (none for a notification). */
-export type Workbench = (message: string) => Promise<string | undefined>;
+export interface Workbench {
+  (message: string): Promise<string | undefined>;
+  /** Native stages hold one submission until the session finishes normally. */
+  submission?: {
+    turn: string;
+    workerFile?: string;
+    requireCurrent(): void;
+    prepare(deadline: number): Promise<() => void>;
+  };
+}
 
 export type OpenWorkbench = (
   agent: Agent,
@@ -241,7 +250,13 @@ export interface Agents {
    */
   createStage(
     workspaceId: string,
-    stage: { role: StageRole; title: string; model?: string },
+    stage: {
+      role: StageRole;
+      title: string;
+      model?: string;
+      runtime?: "antigravity";
+      effort?: "low";
+    },
   ): Agent;
   /** The model and thinking level a role gets from the user's pi-subagents settings. */
   roleDefaults(role: string): Promise<RoleDefaults>;
@@ -320,6 +335,10 @@ export interface Agents {
   sessionRoles(
     workspaceId: string,
   ): { sessionFile: string; role: AgentRole; agentId: string; kind: ChatKind }[];
+  nativeSession(
+    agentId: string,
+    turn: string,
+  ): { session: string; model: string; effort: "low" } | undefined;
   /** Every agent (chat) of the workspace, closed ones too, oldest first. */
   inWorkspace(workspaceId: string): Agent[];
   /**

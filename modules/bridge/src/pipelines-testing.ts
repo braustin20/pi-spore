@@ -83,10 +83,12 @@ export async function start(
     receiveTaskPr?: GithubPrModuleOptions["receiveTaskPr"];
     roleDefaults?: AgentsModuleOptions["roleDefaults"];
     runtime?: AgentsModuleOptions["runtime"];
+    reviewCommand?: AgentsModuleOptions["reviewCommand"];
   } = {},
 ) {
   const agents = createAgentsModule({
     ...(options.runtime && { runtime: options.runtime }),
+    ...(options.reviewCommand && { reviewCommand: options.reviewCommand }),
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: options.roleDefaults ?? (async () => ({})),
