@@ -215,7 +215,10 @@ function checkStages(
     if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
     if (stage.unity_mcp)
       throw bad(`${where}: Unity MCP has no approved revision-bound editor target. Use Pi.`);
-    if (stage.context7 && !stage.access) throw bad(`${where}: Context7 requires isolated access`);
+    if (stage.context7)
+      throw bad(
+        `${where}: Context7 requires isolated MCP argument restrictions unavailable in these CLIs. Use Pi.`,
+      );
     if (
       stage.access &&
       (!stage.runtime || stage.file || BUILT_INS.some((entry) => entry.id === name))

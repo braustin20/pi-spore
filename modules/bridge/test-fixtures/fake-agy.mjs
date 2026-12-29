@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 const argv = process.argv.slice(2);
 const [scenario, sync, ...flags] = argv[0] === "acp" ? ["sandbox", "", ...argv] : argv;
 const isolated = scenario === "isolated";
+if (isolated) writeFileSync(`${sync}/launches`, "agy\n", { flag: "a" });
 const ambient = [];
 if (scenario === "sandbox") {
   for (const root of ["/lib", "/lib64", "/usr/lib", "/usr/lib64"]) {
@@ -32,7 +33,7 @@ assert.deepEqual(flags, [
   "--include-default-customizations=false",
   "--disable-telemetry",
 ]);
-assert.deepEqual(readdirSync("."), []);
+assert.deepEqual(readdirSync("."), isolated ? ["skills"] : []);
 assert.equal(process.env.PI_SPORE_TOKEN, undefined);
 const send = (data, stream = process.stdout) =>
   stream.write(`${JSON.stringify({ jsonrpc: "2.0", ...data })}\n`);
@@ -169,8 +170,30 @@ const workspace = async (args) => {
   return result.content[0].text;
 };
 const update = (update) => send({ method: "session/update", params: { sessionId, update } });
+if (isolated) {
+  const path = "/review/skills/project-wiki/SKILL.md";
+  assert.ok(text.includes(path));
+  const toolCallId = "skill";
+  const rawInput = {
+    TargetFile: existsSync(`${sync}/unauthorized`) ? "/home/reviewer/auth.json" : path,
+  };
+  update({ sessionUpdate: "tool_call", toolCallId, kind: "read", status: "in_progress", rawInput });
+  send({
+    id: ++serial,
+    method: "session/request_permission",
+    params: {
+      sessionId,
+      toolCall: { toolCallId, rawInput },
+      options: [{ kind: "allow_once", optionId: "once" }],
+    },
+  });
+  assert.equal((await next()).result.outcome.optionId, "once");
+  assert.match(readFileSync(path.slice("/review/".length), "utf8"), /name: project-wiki/);
+  update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+  writeFileSync(`${sync}/skill`, path);
+}
 const args = isolated
-  ? await (await import("./isolated-stage.mjs")).exercise(
+  ? await (await import("../../../test-fixtures/isolated-stage.mjs")).exercise(
       { sync, worker, packet, text, turn, schema: tools[0].inputSchema },
       workspace,
     )

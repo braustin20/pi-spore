@@ -190,7 +190,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
         ? {
             worker: coding,
             binding: isolatedBinding(stage.turn, selection),
-            schema: workspaceTool(coding, !!selection.context7),
+            schema: workspaceTool(coding),
             async open(deadline: number) {
               requireCurrent();
               session = await pipelines.openIsolated(
@@ -198,6 +198,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
                 deadline,
               );
             },
+            check: () => session?.check() ?? stale(),
             async operate(value: unknown) {
               requireCurrent();
               if (!session || (selection && JSON.stringify(value)?.includes(token))) return stale();
@@ -376,6 +377,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
           pending = (deadline) => scope.prepareWorker(args, deadline);
         } else {
           pending = async () => {
+            await scope.isolated?.check();
             const result = await execute();
             if (result.isError || !result.terminate) stale();
             return scope.prepareReport();

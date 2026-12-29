@@ -7,7 +7,8 @@ section, update this map in the same change.
 
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design, [default Ink theme](design.md#default-theme-ink), type, shape, layout, components, and accessibility.
-- [native-coding.md](native-coding.md): opt-in isolated Antigravity and Codex stages, setup, evidence and limits.
+- [native-coding.md](native-coding.md): isolated Antigravity and Codex stages, per-CLI skill setup, unsupported
+  MCP resources, offline actions and review evidence.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): shared loopback and CLI, remote setup, private transfer, HTTP examples,
   firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,

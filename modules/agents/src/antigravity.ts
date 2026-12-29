@@ -8,6 +8,7 @@ import {
 import Type, { type Static, type TSchema } from "typebox";
 import { Check } from "typebox/value";
 import type { Workbench } from "./contract.js";
+import { wikiPath } from "./native-skill.js";
 import { finishNative, inlineBudget, isolatedBudget, nativeState } from "./native-stage.js";
 import { type ReviewCommand, reviewProcess } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
@@ -16,6 +17,8 @@ export type { ReviewCommand };
 
 const reference = /^antigravity:([a-z0-9-]+):low(?::([a-f0-9]{64}):([a-f0-9]{64}))?$/;
 
+const skill = `/review/${wikiPath}`;
+const skillRead = Type.Object({ TargetFile: Type.Literal(skill) }, { additionalProperties: false });
 const object = Type.Record(Type.String(), Type.Unknown());
 const key = Type.String({ minLength: 1, maxLength: 256 });
 const id = Type.Union([key, Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })]);
@@ -52,7 +55,7 @@ const update = Type.Object({
 });
 const permission = Type.Object({
   sessionId: key,
-  toolCall: Type.Object({ toolCallId: key, rawInput: object }),
+  toolCall: Type.Object({ toolCallId: key, rawInput: object, kind: Type.Optional(key) }),
   options: Type.Array(Type.Object({ kind: key, optionId: key })),
 });
 const operation = Type.Object(
@@ -108,6 +111,7 @@ function session(
   let executing = false;
   let invoked = false;
   const permissions = new Set<string | number>();
+  const permittedReads = new Set<string>();
   let worker = false;
   let workerFile: string | undefined;
   let prompted = false;
@@ -176,13 +180,32 @@ function session(
       owner !== sessionId ||
       pending?.method !== "session/prompt" ||
       !preceding ||
-      preceding.kind !== "execute" ||
       preceding.done ||
       !choice ||
       once.length !== 1 ||
       new Set(options.map((option) => option.optionId)).size !== options.length
     )
       throw new Error(denied);
+    if (preceding.kind === "read") {
+      if (
+        !wire.submission?.isolated ||
+        (toolCall.kind !== undefined && toolCall.kind !== "read") ||
+        permittedReads.has(toolCall.toolCallId) ||
+        !Check(skillRead, toolCall.rawInput) ||
+        !isDeepStrictEqual(preceding.raw, toolCall.rawInput)
+      )
+        throw new Error(denied);
+      wire.submission.requireCurrent();
+      permissions.add(requestId);
+      permittedReads.add(toolCall.toolCallId);
+      peer.send({
+        jsonrpc: "2.0",
+        id: requestId,
+        result: { outcome: { outcome: "selected", optionId: choice.optionId } },
+      });
+      return;
+    }
+    if (preceding.kind !== "execute") throw new Error(denied);
     const { Arguments, ToolName: name } = requireValue(operation, toolCall.rawInput, denied);
     const value = typeof Arguments === "string" ? parse(Arguments) : Arguments;
     const isolated = wire.submission?.isolated;
@@ -277,8 +300,12 @@ function session(
         throw new Error("Unauthorized Antigravity execution");
       if (kind === "execute" && event.status === "completed") approved = undefined;
       const raw = event.rawInput ?? prior?.raw;
-      // Schema discovery can appear as an unprompted read. Never answer a read permission.
-      if (kind === "read" && event.status === "completed") {
+      // Schema discovery can appear as an unprompted read, but only the skill can get permission.
+      if (
+        kind === "read" &&
+        event.status === "completed" &&
+        !(wire.submission?.isolated && Check(skillRead, raw))
+      ) {
         const input = requireValue(object, raw, "Unidentified Antigravity read");
         const paths = Object.values(input).filter((value) => typeof value === "string");
         if (
@@ -443,6 +470,7 @@ function session(
           },
         },
         signal,
+        !!isolated,
       ).then(async (process) => {
         peer = process;
         if (signal.aborted) await dispose();
@@ -483,6 +511,7 @@ function session(
         !text.includes(`Turn: ${wire.submission.turn}\n`)
       )
         throw new Error("Wrong Antigravity stage turn");
+      await wire.submission.isolated?.check();
       wire.submission.requireCurrent();
       prompted = true;
       emit({ kind: "started" });
@@ -493,6 +522,7 @@ function session(
           content: [{ type: "text", text: worker ? "Implementing " : "Reviewing " }],
         },
       });
+      if (wire.submission.isolated) text = `Read the project-wiki skill at ${skill}.\n${text}`;
       void finish(request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })).catch(
         (error) => fail((error as Error).message),
       );

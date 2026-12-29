@@ -1,11 +1,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PipelineRun } from "@pi-spore/shared";
+import { ActionsKey } from "@pi-spore/mod-actions/server";
+import type { ServerModule } from "@pi-spore/module-api";
+import type { ActionRun, PipelineRun } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   getRun,
+  said,
   scratch,
   servers,
   setUp,
@@ -24,7 +34,54 @@ afterEach(async () => {
   await tearDown();
 });
 
-async function prepare(runtime: string) {
+const fakeActions: ServerModule = {
+  id: "offline-actions",
+  requires: ["actions"],
+  core: false,
+  setup(host) {
+    const actions = host.use(ActionsKey);
+    const runs = new Map<string, ActionRun>();
+    vi.spyOn(actions, "checkIsolation").mockResolvedValue(undefined);
+    vi.spyOn(actions, "start").mockImplementation(async (workspaceId, action, trigger, options) => {
+      const files = options?.isolated;
+      if (!files || !options.expectedHash || !["check", "test"].includes(action))
+        throw new Error("Expected pinned isolated action");
+      await options.checkGate?.();
+      options.requireCurrent?.();
+      const failed =
+        action === "test" && !["fixed", "corrected"].includes(files.get("a.txt") ?? "");
+      const id = host.newId();
+      const now = host.now();
+      const run: ActionRun = {
+        id,
+        workspaceId,
+        action,
+        trigger,
+        status: failed ? "failed" : "succeeded",
+        exitCode: failed ? 1 : 0,
+        logPath: "fixture",
+        createdAt: now,
+        startedAt: now,
+        endedAt: now,
+      };
+      runs.set(id, run);
+      return run;
+    });
+    vi.spyOn(actions, "get").mockImplementation((id) => {
+      const run = runs.get(id);
+      if (!run) throw new Error("Missing action");
+      return run;
+    });
+    vi.spyOn(actions, "wait").mockImplementation(async (id) => actions.get(id));
+    vi.spyOn(actions, "readLog").mockImplementation(async (id) => {
+      const run = actions.get(id);
+      const text = run.exitCode ? "wrong result" : "ok";
+      return { run, text, start: 0, end: text.length, size: text.length };
+    });
+  },
+};
+
+async function prepare(runtime: string, real = false) {
   const codex = runtime === "codex";
   const sync = join(scratch, "protocol");
   mkdirSync(sync);
@@ -36,10 +93,12 @@ async function prepare(runtime: string) {
   );
   const command = { command: process.execPath, args: [fixture, "isolated", sync] };
   const home = join(scratch, "home");
-  const server = await start({
+  const launch = {
     home,
+    extraModules: real ? [] : [fakeActions],
     ...(codex ? { codexCommand: command } : { reviewCommand: command }),
-  });
+  };
+  const server = await start(launch);
   const { projectId, folder } = await workspace(server, "offline", {
     git: true,
     config: `[actions.check]
@@ -82,8 +141,7 @@ run=["node","test.mjs"]`,
   const stage = `runtime = "${runtime}"
 model = "${codex ? "codex/gpt-5.4" : "antigravity/gemini-helium"}"
 effort = "${codex ? "high" : "low"}"
-access = "isolated"
-context7 = { libraryId = "/demo/library", query = "usage" }`;
+access = "isolated"`;
   const pipeline = `${withReview(stage).replace('tier = "route"', stage)}
 [[stage]]
 name="gates"
@@ -104,22 +162,8 @@ fail_first="artifact"`;
   );
   const original = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    if (url !== "https://mcp.context7.com/mcp") return original(url, init);
-    const { id, params } = JSON.parse(String(init?.body));
-    if (!id) return new Response(null, { status: 202 });
-    if (id === 2)
-      expect(params).toEqual({
-        name: "query-docs",
-        arguments: { libraryId: "/demo/library", query: "usage" },
-      });
-    return Response.json({
-      jsonrpc: "2.0",
-      id,
-      result:
-        id === 1
-          ? { protocolVersion: "2025-06-18", capabilities: { tools: {} } }
-          : { content: [{ type: "text", text: "offline reference" }] },
-    });
+    if (url === "https://mcp.context7.com/mcp") throw new Error("Unexpected Context7 request");
+    return original(url, init);
   });
   userPipeline(home, "p", pipeline);
   const begin = async (previousRunId?: string) => {
@@ -146,7 +190,10 @@ fail_first="artifact"`;
     server,
     id,
     home,
-    config,
+    launch,
+    folder,
+    cwd,
+    skill: join(dir, "skills/project-wiki/SKILL.md"),
     pipeline,
     begin,
     sync,
@@ -176,20 +223,136 @@ const supported = () =>
     "/usr/bin/true",
   ]).status === 0;
 
+async function answer(fixture: Awaited<ReturnType<typeof prepare>>) {
+  const { begin, server, agent, id } = fixture;
+  const first = await begin();
+  const pending = await first.wait();
+  expect(
+    existsSync(join(fixture.sync, "skill")),
+    "CLI received the mounted project-wiki skill",
+  ).toBe(true);
+  expect(pending.blocked).toBeUndefined();
+  const questionId = pending.turns[0]?.question?.id;
+  expect(questionId).toBeTruthy();
+  await json(
+    await asAgent(server, agent.id, id)("POST", "stage-answers", { questionId, answer: "fixed" }),
+  );
+  return first;
+}
+
+it("runs proposed tests and final checks in real offline read-only sandboxes", {
+  timeout: 60000,
+}, async (context) => {
+  if (!supported()) return context.skip("Needs user scopes and bubblewrap");
+  const first = await answer(await prepare("codex", true));
+  expect(await first.wait()).toMatchObject({
+    state: "changes_requested",
+    tests: [{ regression: true }],
+  });
+});
+
+it("revokes an in-flight question answer when a copy rule protects a snapshot source", {
+  timeout: 30000,
+}, async () => {
+  const { begin, server, agent, id, folder, sync } = await prepare("antigravity");
+  const first = await begin();
+  const questionId = (await first.wait()).turns[0]?.question?.id;
+  expect(questionId).toBeTruthy();
+  writeFileSync(join(folder, ".pi-spore/config.local.toml"), '[worktree]\ncopy = ["a.txt"]');
+  await json(
+    await asAgent(server, agent.id, id)("POST", "stage-answers", { questionId, answer: "fixed" }),
+  );
+  const stopped = await first.wait();
+  expect(existsSync(join(sync, "answered"))).toBe(false);
+  expect(stopped.blocked).toBeTruthy();
+});
+
+it("rejects a final reviewer verdict after snapshot Git settings change", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex");
+  const { git, sync } = fixture;
+  const hold = join(sync, "hold-verdict");
+  writeFileSync(hold, "");
+  const first = await answer(fixture);
+  await until(() => existsSync(join(sync, "ready")), 20000);
+  git("config", "core.hooksPath", "hooks");
+  unlinkSync(hold);
+  const stopped = await first.wait();
+  expect(stopped.turns.at(-1)?.report).toBeUndefined();
+  expect(stopped.blocked).toBeTruthy();
+});
+
+it("reviews an existing Unity revision with isolated gates but no editor or local author", {
+  timeout: 30000,
+}, async () => {
+  const { server, id, agent, sync, cwd, git } = await prepare("antigravity");
+  writeFileSync(join(scratch, "gh.json"), JSON.stringify({ prs: [] }));
+  const origin = join(scratch, "origin.git");
+  git("clone", "--bare", "-q", ".", origin);
+  git("remote", "add", "origin", origin);
+  mkdirSync(join(cwd, "ProjectSettings"));
+  writeFileSync(join(cwd, "ProjectSettings/ProjectVersion.txt"), "editor version");
+  writeFileSync(join(cwd, "a.txt"), "fixed");
+  writeFileSync(join(cwd, "test.mjs"), "");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  git("config", "--unset", "user.email");
+  git("config", "--unset", "user.name");
+  const head = git("rev-parse", "HEAD");
+  expect(await (await startBugFix(server, id)).text()).toContain("Unity editors");
+  writeFileSync(join(sync, "review-only"), "");
+  const call = asAgent(server, agent.id, id);
+  await json(
+    await call("POST", "artifacts", {
+      scope: "workspace",
+      path: "brief.md",
+      content: "Review change",
+    }),
+  );
+  const { approval } = await json<{ approval: { id: string } }>(
+    await call("POST", "workspace/pr", { title: "Change", body: "Check this" }),
+    201,
+  );
+  await json(await server.request("POST", `/api/attention/approvals/${approval.id}/decline`, {}));
+  await until(() => said(server, agent.id).some((m) => m.startsWith("assistant:")));
+  server.advance(1);
+  const { run } = await json<{ run: PipelineRun }>(
+    await call("POST", "pipelines", { pipeline: "p", brief: "brief.md", review: { tests: [] } }),
+    201,
+  );
+  await until(async () => {
+    const value = await getRun(server, run.id);
+    return !!value.blocked || value.state !== "running";
+  }, 20000);
+  const done = await getRun(server, run.id);
+  expect(done.blocked ?? done.message ?? done.state).toBe("passed");
+  expect(done.turns.map((t) => t.role)).toEqual(["reviewer"]);
+  expect(done.gateRuns[0]?.state).toBe("passed");
+  expect(git("rev-parse", "HEAD")).toBe(head);
+});
+
 for (const runtime of ["antigravity", "codex"]) {
+  it(`rejects Context7 for ${runtime} even with a dedicated endpoint`, async () => {
+    const { server, id, pipeline, home } = await prepare(runtime);
+    userPipeline(
+      home,
+      "p",
+      pipeline.replace(
+        'access = "isolated"',
+        'access = "isolated"\ncontext7 = { libraryId = "/demo/library", query = "usage" }',
+      ),
+    );
+    const response = await startBugFix(server, id);
+    expect(response.status).toBe(422);
+    expect(await response.text()).toContain("Context7");
+  });
   it(`isolates ${runtime} coding, questions, proofs, corrections and exact review`, {
     timeout: 60000,
-  }, async (context) => {
-    if (!supported()) return context.skip("Needs user scopes and bubblewrap");
-    const { server, id, begin, sync, agent, git, home, pipeline } = await prepare(runtime);
-    const first = await begin();
-    const pending = await first.wait();
-    expect(pending.blocked).toBeUndefined();
-    const questionId = pending.turns[0]?.question?.id;
-    expect(questionId).toBeTruthy();
-    await json(
-      await asAgent(server, agent.id, id)("POST", "stage-answers", { questionId, answer: "fixed" }),
-    );
+  }, async () => {
+    const fixture = await prepare(runtime);
+    const { server, id, begin, sync, git, home, pipeline } = fixture;
+    const first = await answer(fixture);
     const pass = await first.wait();
     expect(pass.blocked).toBeUndefined();
     expect(pass.state).toBe("changes_requested");
@@ -197,7 +360,7 @@ for (const runtime of ["antigravity", "codex"]) {
     expect(git("diff", "--name-status", "main", "HEAD")).toBe(
       "M\ta.txt\nD\tobsolete.txt\nA\ttest.mjs",
     );
-    userPipeline(home, "p", pipeline.replace('query = "usage"', 'query = "different"'));
+    userPipeline(home, "p", pipeline.replace('name = "review"', 'name = "another"'));
     expect(
       (
         await server.request("POST", `/api/pipelines/workspaces/${id}/runs`, {
@@ -230,42 +393,60 @@ for (const runtime of ["antigravity", "codex"]) {
   });
   it(`denies unapproved ${runtime} resources, commands and writes and cannot replay interrupted work`, {
     timeout: 60000,
-  }, async (context) => {
-    const { server, id, home, config, pipeline, begin, sync, git } = await prepare(runtime);
+  }, async () => {
+    const { server, id, home, skill, pipeline, begin, sync, git, launch, cwd } =
+      await prepare(runtime);
     userPipeline(home, "p", pipeline.replace('access = "isolated"', "unity_mcp = true"));
     expect(await (await startBugFix(server, id)).text()).toContain("Unity MCP");
     userPipeline(home, "p", pipeline);
-    const content = readFileSync(config, "utf8");
-    writeFileSync(config, content.replace("mcp.context7.com", "other.invalid"));
-    expect(await (await startBugFix(server, id)).text()).toContain("Context7");
-    writeFileSync(config, content);
-    if (!supported()) return context.skip("Needs user scopes and bubblewrap");
+    const content = readFileSync(skill, "utf8");
+    writeFileSync(skill, "not canonical");
+    expect(await (await startBugFix(server, id)).text()).toContain("project-wiki");
+    writeFileSync(skill, content);
     git("config", "core.hooksPath", "hooks");
     expect(await (await startBugFix(server, id)).text()).toContain("standard local Git settings");
     git("config", "--unset", "core.hooksPath");
-    for (const marker of ["command", "escape", "cancel", "interrupt"]) {
+    for (const marker of ["unauthorized", "command", "escape", "cancel", "interrupt"]) {
       const path = join(sync, marker);
       writeFileSync(path, "");
       const active = await begin();
       const pass = await active.wait();
       if (marker !== "interrupt") {
-        if (marker === "cancel") expect(pass.turns[0]?.question).toBeDefined();
-        else expect(pass.blocked).toMatch(/refused|denied/);
+        if (marker === "cancel") {
+          expect(pass.turns[0]?.question).toBeDefined();
+          expect(readFileSync(join(sync, "proposals"), "utf8")).toBe("edited\n");
+        } else
+          expect(pass.blocked).toMatch(
+            marker === "unauthorized" && runtime === "codex"
+              ? /did not confirm its dedicated project-wiki/
+              : /refused|denied/,
+          );
         await json(await server.request("POST", `/api/pipelines/runs/${pass.id}/cancel`));
         unlinkSync(path);
       } else {
         expect(pass.turns[0]?.question).toBeDefined();
-        const first = servers.pop();
-        first?.server.services.jobs.stop();
-        await first?.agents.manager().stopAll();
-        first?.server.close();
-        const restarted = await start({ home, firstId: 1000 });
-        await until(async () => !!(await getRun(restarted, pass.id)).blocked);
-        expect(
-          (await restarted.request("POST", `/api/pipelines/runs/${pass.id}/retry`)).status,
-        ).toBe(409);
+        const launches = () => readFileSync(join(sync, "launches"), "utf8");
+        const before = launches();
+        expect(before).toBe((runtime === "codex" ? "--version\napp-server\n" : "agy\n").repeat(5));
+        expect(readFileSync(join(sync, "proposals"), "utf8")).toBe("edited\nedited\n");
+        for (const firstId of [1000, 2000]) {
+          const first = servers.pop();
+          first?.server.services.jobs.stop();
+          await first?.agents.manager().stopAll();
+          first?.server.close();
+          if (firstId === 2000) writeFileSync(join(cwd, "a.txt"), "unsettled");
+          const restarted = await start({ ...launch, firstId });
+          await until(async () => !!(await getRun(restarted, pass.id)).blocked);
+          expect(
+            (await restarted.request("POST", `/api/pipelines/runs/${pass.id}/retry`)).status,
+          ).toBe(409);
+          expect(launches()).toBe(before);
+          if (firstId === 1000) expect(git("status", "--porcelain")).toBe("");
+        }
+        expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("unsettled");
+        expect(readFileSync(join(sync, "proposals"), "utf8")).toBe("edited\nedited\n");
       }
-      expect(git("status", "--porcelain")).toBe("");
+      expect(git("status", "--porcelain")).toBe(marker === "interrupt" ? "M a.txt" : "");
       expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "main"));
     }
   });

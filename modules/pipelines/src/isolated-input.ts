@@ -78,12 +78,13 @@ function file(
       !readFileSync(fd).equals(Buffer.from(expected))
     )
       throw unsafe();
+    const identity = fstatSync(fd, { bigint: true });
     if (change) {
       unlinkSync(target);
       if (change.next !== undefined)
         writeFileSync(target, change.next, { flag: "wx", mode: 0o644 });
     }
-    return `${stat.dev}:${stat.ino}`;
+    return `${identity.dev}:${identity.ino}:${identity.ctimeNs}`;
   } finally {
     for (const fd of fds.reverse()) closeSync(fd);
   }
@@ -92,7 +93,7 @@ function file(
 export async function isolatedInput(
   services: NativeServices,
   workspaceId: string,
-  stage: PipelineStage,
+  stage: PipelineStage | "gates",
   brief: string,
   gates: string[],
   attempt?: WorkerAttempt,
@@ -104,13 +105,16 @@ export async function isolatedInput(
     attempt,
     true,
   );
-  const worker = stage.role === "worker";
-  if (
-    worker &&
-    (project.traits.some((trait) => trait.id === "unity") ||
-      lstatSync(join(cwd, "ProjectSettings", "ProjectVersion.txt"), { throwIfNoEntry: false }))
-  )
-    throw new Error("Unity editors can execute proposed changes outside isolation. Use Pi.");
+  const worker = stage !== "gates" && stage.role === "worker";
+  const checkCoding = (current: typeof project) => {
+    if (
+      worker &&
+      (current.traits.some((trait) => trait.id === "unity") ||
+        lstatSync(join(cwd, "ProjectSettings", "ProjectVersion.txt"), { throwIfNoEntry: false }))
+    )
+      throw new Error("Unity editors can execute proposed changes outside isolation. Use Pi.");
+  };
+  checkCoding(project);
   if (containsCredentialPattern(brief)) throw unsafe();
   const allowed = (path: string) => {
     if (!Check(pathSchema, path) || privateName.test(path)) return false;
@@ -128,10 +132,25 @@ export async function isolatedInput(
     return true;
   };
   const paths = (raw: string) => raw.split("\0").filter(Boolean);
+  const common = join(project.path, ".git");
+  const stamp = (path: string) => {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat && `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
+  };
+  const configPath = join(common, "config");
+  if (!lstatSync(configPath, { throwIfNoEntry: false })?.isFile()) throw unsafe();
+  const gitSettings = () =>
+    [configPath, join(admin, "commondir"), join(common, "info/exclude"), join(cwd, ".gitignore")]
+      .map(stamp)
+      .join("|");
+  const settingsPin = gitSettings();
   const config = paths(
     await git(["config", "--local", "--no-includes", "--name-only", "--null", "--list"]),
   );
-  const common = join(project.path, ".git");
+  const unsafeGit = () =>
+    ["info/grafts", "info/attributes", "objects/info/alternates", "shallow"].some((path) =>
+      stamp(join(common, path)),
+    );
   if (
     config.some(
       (key) =>
@@ -143,9 +162,7 @@ export async function isolatedInput(
       `${cwd}\n${common}` ||
     (await git(["rev-parse", "--is-shallow-repository"])) !== "false" ||
     (await git(["for-each-ref", "--format=%(objectname)", "refs/replace/"])) ||
-    ["info/grafts", "info/attributes", "objects/info/alternates"].some((path) =>
-      lstatSync(join(common, path), { throwIfNoEntry: false }),
-    )
+    unsafeGit()
   )
     throw new Error(
       "Isolated stages need standard local Git settings and complete history without custom hooks, filters, alternate objects or replacements",
@@ -158,6 +175,9 @@ export async function isolatedInput(
   const baseId = await object(["rev-parse", "--verify", `${base}^{commit}`]);
   const verify = async (expected = head) => {
     if (
+      settingsPin !== gitSettings() ||
+      unsafeGit() ||
+      (await git(["for-each-ref", "--format=%(objectname)", "refs/replace/"])) ||
       (await object(["rev-parse", "--verify", "HEAD"])) !== expected ||
       (await object(["rev-parse", "--verify", `${base}^{commit}`])) !== baseId ||
       (await git(["symbolic-ref", "--no-recurse", "HEAD"])) !== ref ||
@@ -205,6 +225,7 @@ export async function isolatedInput(
     if (!allowed(path) || ignored.has(path) || !oid || mode !== "100644") {
       if (
         worker ||
+        stage === "gates" ||
         instruction.test(path) ||
         ["docs/index.md", "docs/architecture.md"].includes(path)
       )
@@ -279,15 +300,18 @@ export async function isolatedInput(
     if (worker) identities.set(path, file(cwd, path, text));
   }
   if (offset !== batch.length) throw unsafe();
-  const definitions = worker ? await actions.list(workspaceId) : [];
-  if (definitions.some((action) => action.name === "teardown"))
-    throw new Error("Isolated coding cannot protect a host teardown action from proposed code");
-  const checks = gates.map((name) => {
-    const action = definitions.find((a) => a.name === name);
-    if (!action || action.localOnly)
-      throw new Error(`Missing mandatory isolated project action ${name}`);
-    return { name, hash: actions.hash(action), action };
-  });
+  const readChecks = async () => {
+    const definitions = gates.length ? await actions.list(workspaceId) : [];
+    if (worker && definitions.some((action) => action.name === "teardown"))
+      throw new Error("Isolated coding cannot protect a host teardown action from proposed code");
+    return gates.map((name) => {
+      const action = definitions.find((a) => a.name === name);
+      if (!action || action.localOnly)
+        throw new Error(`Missing mandatory isolated project action ${name}`);
+      return { name, hash: actions.hash(action), action };
+    });
+  };
+  const checks = await readChecks();
   await clean();
   const original = new Map(files);
   let size = total;
@@ -299,8 +323,6 @@ export async function isolatedInput(
     reading: [...files.keys()].filter(
       (path) => instruction.test(path) || ["docs/index.md", "docs/architecture.md"].includes(path),
     ),
-    skill: "project-wiki",
-    context7: stage.context7,
   });
   const pin = digest([
     packet,
@@ -309,11 +331,41 @@ export async function isolatedInput(
     ref,
     base,
     admin,
+    settingsPin,
     protection,
     checks,
     [...identities],
     [...blobs],
   ]);
+  const checkPolicy = async () => {
+    const current = await services.projects.get(project.id);
+    checkCoding(current);
+    if (
+      current.path !== project.path ||
+      digest(await readChecks()) !== digest(checks) ||
+      digest(await services.workspaces.checkoutProtection(current, workspaceId)) !==
+        digest(protection) ||
+      settingsPin !== gitSettings() ||
+      unsafeGit()
+    )
+      throw unsafe();
+    guard();
+  };
+  // HEAD and base pin immutable blobs and rename history. Recheck the mutable inputs, not the history walk.
+  const revalidate = async () => {
+    await clean();
+    if (
+      await git(
+        ["check-ignore", "--no-index", "--stdin", "-z"],
+        `${[...sources, ...edits].join("\0")}\0`,
+      )
+    )
+      throw unsafe();
+    await checkPolicy();
+    for (const [path, identity] of identities)
+      if (stamp(join(cwd, path)) !== identity) throw unsafe();
+  };
+  await checkPolicy();
   const checkPath = async (path: string) => {
     if (
       !worker ||
@@ -331,7 +383,11 @@ export async function isolatedInput(
     head,
     packet,
     pin,
-    verify,
+    revalidate,
+    async verifyCommit(commit: string) {
+      await clean(commit);
+      await checkPolicy();
+    },
     checks,
     revision,
     edits,
@@ -371,7 +427,7 @@ export async function isolatedInput(
         else blobs.set(path, oid);
         index.push(`${next === undefined ? "0" : "100644"} ${oid}\t${path}\0`);
       }
-      await clean();
+      await revalidate();
       guard();
       for (const path of edits) file(cwd, path, original.get(path), { next: files.get(path) });
       await git(["update-index", "-z", "--index-info"], index.join(""));
@@ -390,6 +446,7 @@ export async function isolatedInput(
         "Implement isolated workspace change",
       ]);
       await verify();
+      await checkPolicy();
       for (const path of edits) file(cwd, path, files.get(path));
       await git(["update-ref", "--no-deref", ref, commit, head]);
       await clean(commit);

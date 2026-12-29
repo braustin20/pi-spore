@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { setImmediate } from "node:timers/promises";
@@ -22,9 +22,10 @@ if (scenario === "holder") {
   }
   process.exit(0);
 }
-assert.deepEqual(readdirSync("."), []);
+assert.deepEqual(readdirSync("."), isolated && command !== "--version" ? ["skills"] : []);
 assert.equal(process.env.PI_SPORE_TOKEN, undefined);
 assert.equal(process.env.HOME, undefined);
+if (isolated) writeFileSync(`${sync}/launches`, `${command}\n`, { flag: "a" });
 if (command === "--version") {
   console.log(`codex-cli ${scenario === "codex-version" ? "0.178.0" : "0.179.0"}`);
   process.exit(0);
@@ -118,6 +119,28 @@ send({
     nextCursor: null,
   },
 });
+const skill = {
+  type: "skill",
+  name: "project-wiki",
+  path: "/home/stage/.codex/skills/project-wiki/SKILL.md",
+};
+if (isolated) {
+  const list = await next("skills/list");
+  assert.deepEqual(list.params, { cwds: ["/review"], forceReload: true });
+  const path = existsSync(`${sync}/unauthorized`) ? "/review/wrong/SKILL.md" : skill.path;
+  send({
+    id: list.id,
+    result: {
+      data: [
+        {
+          cwd: "/review",
+          errors: [],
+          skills: [{ name: skill.name, path, scope: "user", enabled: true }],
+        },
+      ],
+    },
+  });
+}
 const start = await next("thread/start");
 const policy = {
   model,
@@ -177,7 +200,14 @@ const prompt = await next("turn/start");
 const { input, outputSchema } = prompt.params;
 assert.deepEqual(prompt.params, { threadId, model, effort, input, outputSchema });
 const [{ text }] = input;
-assert.deepEqual(input, [{ type: "text", text, text_elements: [] }]);
+assert.deepEqual(input, [{ type: "text", text, text_elements: [] }, ...(isolated ? [skill] : [])]);
+if (isolated) {
+  assert.match(
+    readFileSync(skill.path.slice("/home/stage/.codex/".length), "utf8"),
+    /name: project-wiki/,
+  );
+  writeFileSync(`${sync}/skill`, skill.path);
+}
 const worker = text.includes("Worker packet (JSON):\n");
 assert.equal(outputSchema.additionalProperties, false);
 assert.equal(!!outputSchema.properties.verdict, !worker);
@@ -200,7 +230,7 @@ const base = {
 let result;
 if (isolated) {
   let serial = 100;
-  result = await (await import("../../bridge/test-fixtures/isolated-stage.mjs")).exercise(
+  result = await (await import("../../../test-fixtures/isolated-stage.mjs")).exercise(
     {
       sync,
       worker,

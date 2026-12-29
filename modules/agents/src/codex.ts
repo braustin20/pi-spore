@@ -13,12 +13,26 @@ import {
 } from "./codex-protocol.js";
 import { implementation, proposal, report, review, submit } from "./codex-report.js";
 import type { Workbench } from "./contract.js";
+import { wikiPath } from "./native-skill.js";
 import { finishNative, inlineBudget, isolatedBudget, nativeState } from "./native-stage.js";
 import type { ReviewCommand } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
 
 const login = "Codex requires a current CLI-managed ChatGPT file login";
 const timedOut = "Codex stage timed out";
+const skill = { type: "skill", name: "project-wiki", path: `${codexHome}/${wikiPath}` };
+const skillList = Type.Object({
+  data: Type.Tuple([
+    Type.Object({
+      cwd: Type.Literal(policy.cwd),
+      errors: Type.Array(Type.Unknown(), { maxItems: 0 }),
+      skills: Type.Array(
+        Type.Object({ name: key, path: Type.String(), enabled: Type.Boolean(), scope: key }),
+        { maxItems: 256 },
+      ),
+    }),
+  ]),
+});
 const bundledBubblewrap = Type.Object(
   {
     details: Type.Null(),
@@ -240,7 +254,7 @@ function session(
         signal.throwIfAborted();
         turn.enableWorkspace();
       }
-      peer = await codexProcess(root, command, signal, receive, fail);
+      peer = await codexProcess(root, command, signal, receive, fail, !!isolated);
       if (signal.aborted) await dispose();
       expect(
         Type.Object({
@@ -273,6 +287,24 @@ function session(
         login,
       );
       await discover();
+      if (isolated) {
+        const unavailable = "Codex did not confirm its dedicated project-wiki skill";
+        const {
+          data: [{ skills }],
+        } = expect(
+          skillList,
+          await request("skills/list", { cwds: [policy.cwd], forceReload: true }),
+          unavailable,
+        );
+        const selected = skills.filter((item) => item.name === skill.name);
+        if (
+          selected.length !== 1 ||
+          !selected[0]?.enabled ||
+          selected[0].scope !== "user" ||
+          selected[0].path !== skill.path
+        )
+          throw new Error(unavailable);
+      }
       starting = true;
       const thread = turn.confirmThread(
         await request("thread/start", {
@@ -320,13 +352,14 @@ function session(
         !text.includes(`Turn: ${scope.turn}\n`)
       )
         throw new Error("Wrong Codex stage turn");
+      await scope.isolated?.check();
       scope.requireCurrent();
       prompted = true;
       const response = request("turn/start", {
         threadId,
         model,
         effort,
-        input: [{ type: "text", text, text_elements: [] }],
+        input: [{ type: "text", text, text_elements: [] }, ...(scope.isolated ? [skill] : [])],
         outputSchema: scope.isolated?.worker
           ? implementation
           : scope.workerFile

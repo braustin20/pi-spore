@@ -80,7 +80,6 @@ import {
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 import { isolatedInput } from "./isolated-input.js";
-import { contextDocs, isolatedResources } from "./isolated-resources.js";
 import { isolatedSession } from "./isolated-session.js";
 import { projectInstructions } from "./native-review.js";
 import { type WorkerAttempt, workerInput } from "./native-worker.js";
@@ -1417,7 +1416,7 @@ export const pipelinesModule: ServerModule = {
       isolatedInput(
         nativeServices,
         run.workspace_id,
-        stageOf(run, 0),
+        prOf(run)?.only ? "gates" : stageOf(run, 0),
         run.brief,
         stagesOf(run).flatMap((s) => s.gates ?? []),
         attempt,
@@ -2043,6 +2042,15 @@ export const pipelinesModule: ServerModule = {
       return diff;
     };
 
+    const verifyIsolatedReviews = async (run: RunRow, review: PrReview) => {
+      for (const [index, stage] of stagesOf(run).entries()) {
+        if (!stage.access || !isReviewer(stage) || !review.stages.includes(stage.name)) continue;
+        const input = await isolatedInput(nativeServices, run.workspace_id, stage, run.brief, []);
+        if (review.isolatedPins?.[index] !== input.pin || input.head !== run.head_id)
+          throw new Error("Isolated review snapshot admission changed. Start a new pass.");
+      }
+    };
+
     const verifyNative = async (run: RunRow) => {
       const review = prOf(run);
       if (
@@ -2078,6 +2086,7 @@ export const pipelinesModule: ServerModule = {
       reviewDigest(await renderChanges(run, undefined, review), review);
       if (!sameRevision(review, await cleanRevision(run.workspace_id)))
         throw new Error("Native review revision changed");
+      await verifyIsolatedReviews(run, review);
     };
 
     const snapshotOf = (run: RunRow): GateSnapshot | null =>
@@ -2215,6 +2224,7 @@ export const pipelinesModule: ServerModule = {
       }
       const diff = await renderChanges(run, undefined, review);
       const { inventory, mergeBase } = reviewDigest(diff, review, legacy);
+      await verifyIsolatedReviews(run, review);
       const laneApproval = options?.laneApproval === true && effectiveRun.state === "passed";
       if (
         !snapshot ||
@@ -2742,10 +2752,14 @@ export const pipelinesModule: ServerModule = {
           throw new Error(
             "Native review needs a clean, complete, non-empty Git comparison without omissions",
           );
-        for (const { stage } of members) {
+        for (const { stage, index } of members) {
           if (!stage.access) continue;
           const input = await isolatedInput(nativeServices, run.workspace_id, stage, run.brief, []);
           if (input.head !== checked.headId) throw unavailable();
+          checked.isolatedPins ??= {};
+          if (checked.isolatedPins[index] && checked.isolatedPins[index] !== input.pin)
+            throw unavailable();
+          checked.isolatedPins[index] = input.pin;
           const proofs = [];
           for (const test of tests) {
             if (!test.regression) continue;
@@ -3905,20 +3919,16 @@ export const pipelinesModule: ServerModule = {
           if (review?.task)
             await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, input.head);
         } else {
-          if (input.head !== run.head_id) throw unavailable();
+          if (input.head !== run.head_id || input.pin !== review?.isolatedPins?.[turn.stage_index])
+            throw unavailable();
           await verifyNative(run);
         }
         current();
       };
       await validate();
-      const skill = isolatedResources(host.home.root, stage);
-      const docs = stage.context7 ? await contextDocs(stage.context7, signal) : undefined;
-      current();
       ready = true;
       return isolatedSession(input, attempt, stage, actions, workspaceId, {
         turn: turn.id,
-        skill,
-        ...(docs && { docs }),
         bugFix: !!run.bug_fix && !contributingTests(run).some((test) => test.regression),
         check: async () => {
           await requireNativePipeline(run);
@@ -3958,7 +3968,7 @@ export const pipelinesModule: ServerModule = {
           await requireNativePipeline(run);
           if (!isDeepStrictEqual({ ...snapshot, head }, await gateSnapshot(run, true)))
             throw unavailable();
-          await input.verify(head);
+          await input.verifyCommit(head);
           return () => {
             current();
             host.store.transaction(() => {
@@ -4742,8 +4752,8 @@ export const pipelinesModule: ServerModule = {
             "Isolated stages need an ordinary workspace and the same pinned user pipeline for corrections",
           );
         try {
-          for (const stage of entry.stages)
-            if (stage.access) isolatedResources(host.home.root, stage);
+          for (const stage of entry.stages.slice(only ? 1 : 0))
+            if (stage.access && stage.runtime) agents.checkProjectWiki(stage.runtime);
         } catch (error) {
           throw new ApiError(422, "native_resource_unavailable", (error as Error).message);
         }
@@ -5106,7 +5116,7 @@ export const pipelinesModule: ServerModule = {
           const input = await isolatedInput(
             nativeServices,
             workspaceId,
-            entry.stages[0],
+            only ? "gates" : entry.stages[0],
             request.brief,
             entry.stages.flatMap((s) => s.gates ?? []),
           );

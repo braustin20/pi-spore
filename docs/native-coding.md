@@ -46,41 +46,30 @@ still require the current scope, matching session evidence and a separate public
 
 Use `antigravity-review/isolated` for Antigravity and `codex-stage/isolated` for Codex under the server home.
 In **each** selected runtime directory install `skills/project-wiki/SKILL.md` as a regular, unlinked copy of
-`pi-skills/project-wiki/SKILL.md` from this distribution. It must match exactly. The prompt lists the skill;
-`workspace` with `op=skill` reads it. No global customization, profile import or automatic skill installation.
+`pi-skills/project-wiki/SKILL.md` from this distribution. It must match byte for byte. Do not link the file
+or its parent directories. The adapter stages just the verified bytes for one launch, not the containing
+profile. There is no automatic installation, shared skill registry or `workspace` operation for skills.
 
-For an optional, public Context7 reference, put this **under the selected stage** in the user pipeline:
+- Antigravity gets `/review/skills/project-wiki/SKILL.md` in its read-only working directory. The ACP prompt
+  names that file. The only file read permission the adapter can grant is `allow_once` for that exact
+  `TargetFile`, matching the preceding read in the current session. No client filesystem is offered.
+- Codex gets a read-only file at `$CODEX_HOME/skills/project-wiki/SKILL.md` in its disposable home. The
+  adapter checks `skills/list` for one enabled user skill with the right name and path, then selects it
+  explicitly with a `skill` input on `turn/start`. A missing or ambiguous entry stops launch.
 
-```toml
-context7 = { libraryId = "/demo/library", query = "usage" }
-```
-
-Replace the example with a real public ID and query. Provision the corresponding runtime's dedicated MCP
-configuration. For Codex use `codex-stage/isolated/config.toml`:
-
-```toml
-[mcp_servers.context7]
-url = "https://mcp.context7.com/mcp"
-```
-
-For Antigravity use `antigravity-review/isolated/mcp_config.json`:
-
-```json
-{"mcpServers":{"context7":{"serverUrl":"https://mcp.context7.com/mcp"}}}
-```
-
-These are restricted inputs, not profiles to mount. Only that one entry is accepted. The server validates the
-runtime-specific declaration and mediates a stateless HTTPS MCP `query-docs` call before starting the CLI.
-Only the fixed library and query leave for Context7, never agent-selected text or a checkout. `op=context7`
-pages the result. No redirects, authentication, arbitrary endpoints, commands, other tools or session cookies.
-A requested reference that fails or needs a different protocol stops the stage. Without a declaration in the
-pipeline there is no Context7 tool access or request.
+**Context7 is unsupported on both runtimes.** A `context7` request is rejected even with a dedicated MCP
+configuration. A server URL is not a restriction to one tool and a fixed public library and query.
+Antigravity's MCP setup does not establish that outbound argument restriction. Codex's isolated dynamic
+tool mode excludes MCP. Do not add a profile, a proxy command or a bearer token. The workbench does not
+contact Context7 on the model's behalf.
 
 `unity_mcp = true` is rejected. The external relay's project path cannot establish permission and an exact
 revision-bound editor target. Unity can also run newly written scripts on import, outside the sandbox.
 Isolated workers therefore reject Unity projects. This mode never opens, closes or controls an editor and
 never substitutes a different gate. Read-only snapshot review does not require an editor. It still needs an
-eligible comparison and text inputs. Use Pi and the existing Unity approvals for editor workflows.
+eligible comparison and text inputs. A review-only run skips the worker and its Git author and Unity checks.
+If the skipped worker specifies isolated access, the gates still require compatible isolated Node actions.
+Use Pi and the existing Unity approvals for editor workflows.
 
 ## Workspace and action requirements
 
@@ -121,8 +110,8 @@ These restrictions do not change how ordinary project actions or Pi stages run.
   Use simple paths, regular non-executable sources and no hidden files except the excluded root `.gitignore`
   and `.pi-spore/config.toml`. Maximum 4096 files, 4 MiB per file and 32 MiB total. Instructions and
   `docs/index.md` and `docs/architecture.md`, when present, are pointers, not inline required-reading lists.
-- `workspace` supports `list`, literal `search`, `read`, `git` (base, head, changed and proposed paths) and
-  provisioned references. Follow `next` with `offset` for another 16,384 UTF-16 units. The worker can also
+- `workspace` supports `list`, literal `search`, `read` and `git` (base, head, changed and proposed paths).
+  Follow `next` with `offset` for another 16,384 UTF-16 units. The worker can also
   `write` full text, `delete`, `run` and `ask` its orchestrator. Use existing source directories and up to 64
   changes, 256 KiB per write. No instruction, settings, hooks or sensitive paths. Use only the listed tools,
   sequentially. A refusal stops the attempt. One hour covers readiness, questions, commands and settlement;
@@ -132,6 +121,10 @@ These restrictions do not change how ordinary project actions or Pi stages run.
   Report each test by name and a `regression` boolean. Spore writes the last failed test run and successful
   final test run (action IDs, snapshot hashes, exit codes and log tails) to a workspace artifact. Reviewers
   must reject unrelated, missing or inadequate evidence. A linked pass may retain existing proofs.
+- Keep Git settings, ignore rules, copy protection, action definitions and the checkout unchanged. The server
+  checks admission before dispatch and on both sides of workspace calls, including delayed answers. It
+  compares the full review snapshot pin again before accepting a verdict and reusing evidence. Start a new
+  pass if the inputs changed.
 - Review includes the complete committed comparison, inventory, digest, reported tests and regression logs.
   Missing, omitted or oversized comparisons cannot certify a revision. Keep the packet under 512 KiB. The
   reviewer cannot edit, run code or answer approvals. Neither CLI updates Git. Only a live, confirmed worker
@@ -147,10 +140,13 @@ Offline, in networkless namespaces with empty homes: `agy` 1.6.4 `acp --help` ad
 per-session processes and customization controls. `agy mcp add --help` advertises stdio and HTTP. `codex-cli`
 0.179.0 `app-server --help` and `mcp add --help` advertise stdio, schema generation and HTTP configuration.
 The generated experimental app-server schemas and TypeScript describe `isolatedDynamicTools`, `dynamicTools`,
-`item/tool/call` and the call result and item records. Inline Codex stages still use the non-experimental
+`item/tool/call`, `skills/list` and the `skill` input with `name` and `path`. `isolatedDynamicTools` starts
+an ephemeral thread without inherited instructions, MCP or built-in tools. Neither CLI's inspected MCP
+help establishes a way to pin outgoing arguments. Inline Codex stages still use the non-experimental
 report protocol. Isolated Codex stages opt into the experimental workspace function and use a structured
 final answer. Antigravity uses a separate `allow_once` per correlated MCP operation.
 
-Tests use simulated CLI streams and Context7 responses, real Git and the real offline action sandbox where
-available. They are not evidence of live login, model availability, permission/event order, provider policy,
-CLI profile discovery, live Context7 compatibility or Unity access. No live inference or editor trial is implied.
+Both workflows use simulated CLI streams, staged skill files, real Git and deterministic action results.
+A separate test runs real offline Node actions where bubblewrap and systemd are available. These tests do
+not verify live login, model availability, event ordering, provider policy, CLI skill resolution or model use
+of the skill. No live inference, external MCP request or editor trial is implied.

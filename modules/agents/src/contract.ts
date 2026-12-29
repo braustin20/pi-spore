@@ -196,6 +196,7 @@ export interface Workbench {
       worker: boolean;
       schema: ReturnType<typeof workspaceTool>;
       open(deadline: number): Promise<void>;
+      check(): Promise<void>;
       operate(value: unknown): Promise<string>;
     };
     requireCurrent(): void;
@@ -345,6 +346,7 @@ export interface Agents {
   sessionRoles(
     workspaceId: string,
   ): { sessionFile: string; role: AgentRole; agentId: string; kind: ChatKind }[];
+  checkProjectWiki(runtime: NativeRuntime): void;
   nativeSession(
     agentId: string,
     turn: string,

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import Type from "typebox";
 import { Check } from "typebox/value";
+import { projectWiki, wikiPath } from "./native-skill.js";
 import { nativeMounts, type ReviewCommand } from "./review-process.js";
 
 export const version = "0.179.0";
@@ -36,7 +37,7 @@ const disabled = [
 const launchError =
   "Cannot launch isolated Codex. Check bubblewrap, system libraries and CLI installation.";
 
-async function sandbox(root: string, signal: AbortSignal) {
+async function sandbox(root: string, signal: AbortSignal, skill?: string) {
   const dir = join(root, "codex-stage");
   const binary = join(dir, "codex");
   const auth = join(dir, "login", "auth.json");
@@ -89,6 +90,7 @@ async function sandbox(root: string, signal: AbortSignal) {
     args: [
       ...mounts,
       ...(signedIn ? ["--ro-bind", auth, `${codexHome}/auth.json`] : []),
+      ...(signedIn && skill ? ["--ro-bind", skill, `${codexHome}/${wikiPath}`] : []),
       "--",
       "/bin/codex",
     ],
@@ -101,11 +103,14 @@ export async function codexProcess(
   signal: AbortSignal,
   receive: (line: string) => void,
   fail: (reason: string) => void,
+  isolated = false,
 ) {
-  const launch = command ? () => command : await sandbox(root, signal);
   const cwd = await mkdtemp(join(tmpdir(), "spore-codex-"));
   const cleanup = () => rm(cwd, { recursive: true, force: true });
   try {
+    const launch = command
+      ? () => command
+      : await sandbox(root, signal, isolated ? join(cwd, wikiPath) : undefined);
     const probe = launch(false);
     const result = await promisify(execFile)(probe.command, [...probe.args, "--version"], {
       cwd,
@@ -119,6 +124,7 @@ export async function codexProcess(
     if (!Check(Type.Literal(`codex-cli ${version}`), result.stdout.trim()))
       throw new Error(`Unsupported Codex CLI. Install codex-cli ${version}`);
     signal.throwIfAborted();
+    if (isolated) projectWiki(root, "codex", cwd);
     const app = launch(true);
     const child = spawn(
       app.command,

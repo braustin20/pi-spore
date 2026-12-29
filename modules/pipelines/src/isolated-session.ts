@@ -31,8 +31,6 @@ export function isolatedSession(
   workspaceId: string,
   options: {
     turn: string;
-    skill: string;
-    docs?: string;
     bugFix: boolean;
     ask(question: string): Promise<string>;
     check(): Promise<void>;
@@ -41,7 +39,7 @@ export function isolatedSession(
   },
 ) {
   const worker = stage.role === "worker";
-  const schema = workspaceTool(worker, !!stage.context7);
+  const schema = workspaceTool(worker);
   const { files, edits } = input;
   let busy = false,
     closed = false,
@@ -53,7 +51,7 @@ export function isolatedSession(
   const check = async () => {
     attempt.current();
     await options.check();
-    await input.verify();
+    await input.revalidate();
     attempt.current();
   };
   async function run(name: string) {
@@ -99,11 +97,6 @@ export function isolatedSession(
         );
       case "git":
         return page(JSON.stringify({ ...input.revision, proposed: [...edits] }), offset);
-      case "skill":
-        return page(options.skill, offset);
-      case "context7":
-        if (options.docs) return page(options.docs, offset);
-        break;
       case "read": {
         const text = path && files.get(path);
         if (text !== undefined) return page(text, offset);
@@ -145,6 +138,7 @@ export function isolatedSession(
     throw refused();
   };
   return {
+    check,
     async operate(value: unknown) {
       if (closed || busy || ++calls > 512) throw refused();
       busy = true;

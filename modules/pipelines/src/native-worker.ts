@@ -124,6 +124,7 @@ export async function nativeCheckout(
     const current = workspaces.get(workspaceId);
     if (
       current.state !== "active" ||
+      current.projectId !== project.id ||
       current.path !== cwd ||
       current.line !== line ||
       current.base !== base ||

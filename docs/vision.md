@@ -20,7 +20,8 @@ not built in v1.
   user pipeline can explicitly select Antigravity or Codex for a one-shot reviewer or scoped implementation
   worker. Each stage is independent. Pin runtime, model, effort, access and requested resources without fallback.
   Snapshot exploration and multi-file proposals require a separate opt-in. Neither native runtime gets the
-  checkout or a host shell. Unsupported capabilities fail closed.
+  checkout or a host shell. Each CLI uses its own verified project-wiki skill for isolated work. Unsupported
+  capabilities fail closed. A change in file protection revokes snapshot access even at the same revision.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata
   auto-start, claude-bridge, pi-subagents, pi-mcp-adapter) work unchanged in pi-spore. Extensions the user excludes

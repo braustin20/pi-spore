@@ -22,8 +22,15 @@ Use the existing one-shot CLI namespaces and independently provisioned runtime r
 attempt-scoped workspace operation at a time, via ACP's private MCP relay or Codex's experimental isolated
 dynamic tools. Neither receives a worktree, a general tool registry or a credential for the workbench.
 Read only sanitized committed text and, for workers, the in-memory proposal. Serve instructions by path.
-Restrict external documentation to a fixed public query in the user pipeline. Refuse Unity MCP: the existing
-relay does not prove an approved, revision-bound editor target. Refuse isolated coding on Unity projects.
+Give each CLI its own verified, read-only project-wiki file. Use an exact ACP read pointer for Antigravity
+and an explicit app-server skill input for Codex. Do not run a central skill or MCP service. Require a fixed
+public query for external documentation. Neither isolated CLI can enforce that restriction for Context7,
+so reject it. Refuse Unity MCP: the existing relay does not prove an approved, revision-bound editor target.
+Refuse isolated coding on Unity projects, not read-only review of eligible revisions.
+
+Pin review snapshot admission separately from the comparison digest. Recheck mutable inputs around operations
+and revalidate the pin before accepting a verdict. A change in copy protection can revoke access even when
+the commit is unchanged.
 
 Use separate networkless Linux namespaces and resource limits for each project action on a disposable
 snapshot. This includes the server's own pre-commit checks and the pipeline's gates. Do not reuse host

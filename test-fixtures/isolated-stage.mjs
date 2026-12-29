@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, watch, writeFileSync } from "node:fs";
 
 export async function exercise({ sync, worker, packet, text, turn, schema }, call) {
   assert.equal(packet.instructions, undefined);
@@ -9,9 +9,9 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   assert.equal(text.includes("long reference"), false);
   const modes = schema.properties.op.enum;
   for (const op of ["run", "ask", "write", "delete"]) assert.equal(modes.includes(op), worker);
+  assert.equal(modes.includes("skill"), false);
+  assert.equal(modes.includes("context7"), false);
   const read = async (op, args = {}) => JSON.parse(await call({ op, ...args }));
-  assert.match((await read("skill")).text, /project-wiki/);
-  assert.match((await read("context7")).text, /offline reference/);
   assert.match((await read("read", { path: "AGENTS.md" })).text, /Follow/);
   const path = "docs/architecture.md";
   const page = await read("read", { path });
@@ -23,12 +23,27 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   if (!worker) {
     assert.equal(packet.revision.to, git.head);
     assert.match(packet.diff, /\+fixed|\+corrected/);
+    if (existsSync(`${sync}/review-only`)) {
+      assert.equal((await read("read", { path: "a.txt" })).text, "fixed");
+      return { turn, summary: "Checked the change", verdict: "approve", findings: [] };
+    }
     assert.match(packet.diff, /deleted file/);
     assert.match(packet.proofs[0].text, /exit 1[\s\S]*exit 0/);
     assert.equal(
       (await read("read", { path: "a.txt" })).text,
       packet.diff.includes("+corrected") ? "corrected" : "fixed",
     );
+    if (existsSync(`${sync}/hold-verdict`)) {
+      await new Promise((resolve) => {
+        const watcher = watch(sync, () => {
+          if (!existsSync(`${sync}/hold-verdict`)) {
+            watcher.close();
+            resolve();
+          }
+        });
+        writeFileSync(`${sync}/ready`, git.head);
+      });
+    }
     writeFileSync(`${sync}/reviewed`, git.head);
     if (existsSync(`${sync}/readonly`)) await call({ op: "delete", path: "a.txt" });
     const revise = !packet.diff.includes("+corrected");
@@ -55,7 +70,14 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   const correction = git.changed.includes("test.mjs");
   if (correction) assert.match(text, /Try again/);
   else {
+    if (existsSync(`${sync}/cancel`) || existsSync(`${sync}/interrupt`)) {
+      await call({ op: "write", path: "a.txt", text: "pending" });
+      await call({ op: "delete", path: "obsolete.txt" });
+      assert.equal((await read("read", { path: "a.txt" })).text, "pending");
+      writeFileSync(`${sync}/proposals`, "edited\n", { flag: "a" });
+    }
     assert.equal(await call({ op: "ask", question: "Which result?" }), "fixed");
+    writeFileSync(`${sync}/answered`, "yes");
     await call({
       op: "write",
       path: "test.mjs",

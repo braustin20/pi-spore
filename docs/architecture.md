@@ -1036,10 +1036,14 @@ gates pass (ADR 0158, ADR 0265).
   for that visible model. The Pi providers run inside Pi and do not use either native adapter or login.
   - **Isolated coding and exploration.** See [setup, examples and limits](native-coding.md). Explicit
     `access = "isolated"` replaces `file` on a native worker or adds read-only investigation to a native
-    reviewer. `isolated-input.ts` builds the committed snapshot. `isolated-session.ts` serves bounded
-    operations and records proofs. `modules/actions/src/isolated.ts` runs project commands in separate
+    reviewer. `isolated-input.ts` builds the committed snapshot. `isolated-session.ts` rechecks the checkout,
+    Git settings, copy protections and applicable actions before and after bounded operations. It records
+    proofs. Review pins in `pr_review` bind snapshot admission as well as the separate comparison digest.
+    `modules/agents/src/native-skill.ts` verifies each runtime's own project-wiki file and stages only its
+    bytes. Context7 and Unity MCP requests fail closed. `modules/actions/src/isolated.ts` runs commands in separate
     networkless sandboxes, including pre-commit checks and downstream gates for isolated coding. These
-    actions neither use nor produce host verification stamps. One hour covers launch through settlement.
+    actions neither use nor produce host verification stamps. A review-only run skips the worker's author
+    and Unity checks but retains its gate isolation. One hour covers launch through settlement.
     The installation, model, completion, evidence and recovery rules below still apply. The inline packet,
     declared reading, report-only tools, host checks and three-minute limits below describe **stages without
     isolated access**.
@@ -1071,8 +1075,9 @@ gates pass (ADR 0158, ADR 0265).
     before enabling; a stage can incur charges.
   - **Codex transport.** `codex-process.ts` checks `--version` inside bubblewrap without the login, then
     runs `app-server --stdio --strict-config` with a clean environment and empty read-only `/review`.
-    Only the CLI, its individual ELF dependencies, CA, resolver files and isolated login are mounted from
-    the host. No project, user config, MCP servers, Node relay, shell or Git. Network access is shared,
+    The mounts are the CLI, its individual ELF dependencies, CA, resolver files and isolated login. Isolated
+    stages also mount the verified skill file read-only under `CODEX_HOME`. Check `skills/list` and select
+    it with a `skill` input. No project, user config, MCP servers, Node relay, shell or Git. Network access is shared,
     not filtered. Trust the CLI with its own credentials. Disable shell execution, image tools, apps,
     plugins, hooks, browser and computer use, subagents and daemon startup. Disable web search, set
     `approvalPolicy = never` and require a read-only sandbox without tool network access. Deny client
@@ -1112,7 +1117,8 @@ gates pass (ADR 0158, ADR 0265).
     before enabling. The production login path has not been verified against a live account.
   - `review-process.ts` starts `agy acp --sandbox --process-per-session --include-default-customizations=false
     --disable-telemetry` with an empty environment apart from sandbox settings, isolated processes, temporary
-    HOME overlay, empty read-only cwd, runtime libraries, CA and resolver files, Node for the relay and a
+    HOME overlay, read-only cwd (empty except for the skill in isolated stages), runtime libraries,
+    CA and resolver files, Node for the relay and a
     private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
     There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The inline agent
     receives the brief and committed project instructions. A reviewer also gets tests and review context
@@ -1135,7 +1141,8 @@ gates pass (ADR 0158, ADR 0265).
     `thought_level` separately and checks both and `mode=default` before prompting. The stage shows the
     runtime and confirmed model. Live activity is summarized without raw tool inputs, thoughts or stderr.
     Only an offered `allow_once` for the matching session, prior tool call, server, operation and arguments can
-    pass. A CLI schema read must identify the report or enabled workspace JSON file; no read permission is granted. Each native
+    pass. A CLI schema read must identify the report or enabled workspace JSON file. Only a correlated read
+    of `/review/skills/project-wiki/SKILL.md` in an isolated stage can get `allow_once`. Each native
     review turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once
     per attempt.
     After `end_turn` the broker requires a fresh echo from the relay before sending `session/close`, since

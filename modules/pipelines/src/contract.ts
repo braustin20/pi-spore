@@ -257,6 +257,7 @@ export interface Pipelines {
     caller: BridgeCaller,
     deadline: number,
   ): Promise<{
+    check(): Promise<void>;
     operate(value: unknown): Promise<string>;
     prepare(report: CodingReport): Promise<() => void>;
   }>;
