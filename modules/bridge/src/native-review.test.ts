@@ -222,6 +222,95 @@ it.each(["path", "verdict", "crash", "stale", "link", "fail", "cancel"])(
   },
 );
 
+function interceptGit(sync: string, intercept: string) {
+  const real = process.env.PATH?.split(":")
+    .map((dir) => join(dir, "git"))
+    .find(existsSync);
+  if (!real) throw new Error("Expected Git");
+  writeFileSync(
+    join(sync, "git"),
+    `#!${process.execPath}
+const args = process.argv.slice(2);
+const fs = require('node:fs');
+const marker = ${JSON.stringify(join(sync, "slow"))};
+const run = () => process.execve(${JSON.stringify(real)}, ['git', ...args], process.env);
+${intercept}
+else run();
+`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv("PATH", `${sync}:${process.env.PATH}`);
+  return join(sync, "slow");
+}
+
+it("cancels a stalled Git ref update without reporting or advancing the branch", {
+  timeout: 30000,
+}, async () => {
+  const { state, git, sync, release, server } = await review("worker-stalled");
+  const initial = git("rev-parse", "HEAD");
+  const marker = interceptGit(
+    sync,
+    `if (args.includes('update-ref')) {
+    fs.writeFileSync(marker, String(process.pid));
+    fs.watch(marker, run);
+  }`,
+  );
+  try {
+    release();
+    await until(() => existsSync(marker) && readFileSync(marker, "utf8").length > 0, 20000);
+    const pid = Number(readFileSync(marker, "utf8"));
+    const running = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(running(), "The workbench must remain responsive during update-ref").toBe(true);
+    const run = await state();
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`));
+    await until(() => !running());
+    expect((await state()).turns[0]?.report).toBeUndefined();
+    expect(git("rev-parse", "HEAD")).toBe(initial);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("refuses a late native commit when Git consumes the settlement deadline", {
+  timeout: 30000,
+}, async () => {
+  const { state, git, sync, release } = await review("worker-deadline");
+  const initial = git("rev-parse", "HEAD");
+  // The clock jumps inside commit-tree. Even if the timer callback is still queued, Git returns too late.
+  const marker = interceptGit(
+    sync,
+    `if (args.includes('commit-tree')) { fs.writeFileSync(marker, 'expired'); run(); }`,
+  );
+  const now = performance.now.bind(performance);
+  const time = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => now() + (existsSync(marker) ? 180001 : 0));
+  try {
+    release();
+    await until(async () => {
+      const pass = await state();
+      return !!pass.blocked || !!pass.turns[0]?.report;
+    }, 20000);
+    expect(existsSync(marker)).toBe(true);
+    const run = await state();
+    expect({
+      head: git("rev-parse", "HEAD") === initial ? "unchanged" : "advanced",
+      report: run.turns[0]?.report?.summary,
+    }).toEqual({ head: "unchanged", report: undefined });
+    expect(run.blocked).toContain("timed out");
+  } finally {
+    time.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
 it("leaves applied work for inspection without replay when interrupted during pre-commit checks", {
   timeout: 30000,
 }, async () => {

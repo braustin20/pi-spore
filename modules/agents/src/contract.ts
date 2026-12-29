@@ -189,7 +189,7 @@ export interface Workbench {
     turn: string;
     workerFile?: string;
     requireCurrent(): void;
-    prepare(): Promise<() => void>;
+    prepare(deadline: number): Promise<() => void>;
   };
 }
 
@@ -335,6 +335,10 @@ export interface Agents {
   sessionRoles(
     workspaceId: string,
   ): { sessionFile: string; role: AgentRole; agentId: string; kind: ChatKind }[];
+  nativeSession(
+    agentId: string,
+    turn: string,
+  ): { session: string; model: string; effort: "low" } | undefined;
   /** Every agent (chat) of the workspace, closed ones too, oldest first. */
   inWorkspace(workspaceId: string): Agent[];
   /**

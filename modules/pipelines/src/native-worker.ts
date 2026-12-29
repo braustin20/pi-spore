@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -76,6 +76,17 @@ function source(
   }
 }
 
+export interface WorkerAttempt {
+  signal: AbortSignal;
+  deadline: number;
+  current(): void;
+}
+
+function matchesFile(path: string, expected: string) {
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.size <= 8192 && readFileSync(path, "utf8").trimEnd() === expected;
+}
+
 export async function workerInput(
   {
     projects,
@@ -86,6 +97,7 @@ export async function workerInput(
   workspaceId: string,
   path: string,
   brief: string,
+  attempt?: WorkerAttempt,
 ) {
   const workspace = workspaces.get(workspaceId);
   const { path: cwd, line, base } = workspace;
@@ -102,9 +114,39 @@ export async function workerInput(
     !/^[\w][\w./-]*$/.test(base)
   )
     throw unsafe();
-  const git = (args: string[], input?: string) => {
-    try {
-      return execFileSync(
+  const ref = `refs/heads/${line}`;
+  let admin: string | undefined;
+  const guard = () => {
+    attempt?.signal.throwIfAborted();
+    attempt?.current();
+    const current = workspaces.get(workspaceId);
+    if (
+      current.state !== "active" ||
+      current.path !== cwd ||
+      current.line !== line ||
+      current.base !== base ||
+      realpathSync(cwd) !== cwd ||
+      evidence.identity(cwd) !== protection.identity
+    )
+      throw unsafe();
+    if (
+      admin !== undefined &&
+      (dirname(admin) !== join(project.path, ".git", "worktrees") ||
+        realpathSync(admin) !== admin ||
+        !matchesFile(join(cwd, ".git"), `gitdir: ${admin}`) ||
+        !matchesFile(join(admin, "gitdir"), join(cwd, ".git")) ||
+        !matchesFile(join(admin, "HEAD"), `ref: ${ref}`))
+    )
+      throw unsafe();
+  };
+  const git = async (args: string[], input?: string) => {
+    guard();
+    const timeout = attempt
+      ? Math.min(5000, Math.floor(attempt.deadline - performance.now()))
+      : 5000;
+    if (!(timeout > 0)) throw unsafe();
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = execFile(
         "git",
         [
           "--no-replace-objects",
@@ -120,11 +162,11 @@ export async function workerInput(
         ],
         {
           cwd,
-          input: input ?? "",
           encoding: "utf8",
-          timeout: 5000,
+          timeout,
+          signal: attempt?.signal,
+          killSignal: "SIGKILL",
           maxBuffer: 8 * 1024 * 1024,
-          stdio: ["pipe", "pipe", "ignore"],
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,
@@ -132,22 +174,29 @@ export async function workerInput(
             GIT_OPTIONAL_LOCKS: "0",
           },
         },
-      ).replace(/\n$/, "");
-    } catch {
-      throw unsafe();
-    }
+        (error, stdout) => (error ? reject(unsafe()) : resolve(stdout.replace(/\n$/, ""))),
+      );
+      child.stdin?.on("error", () => {
+        if (input !== undefined) reject(unsafe());
+      });
+      child.stdin?.end(input);
+    });
+    guard();
+    return output;
   };
-  const object = (args: string[], input?: string) => {
-    const value = git(args, input);
+  const object = async (args: string[], input?: string) => {
+    const value = await git(args, input);
     if (!Check(oid, value)) throw unsafe();
     return value;
   };
   const read = async (name: string) => {
+    guard();
     const file = await evidence.inspect(project, workspace, protection, {
       workspaceId,
       scope: "source",
       path: name,
     });
+    guard();
     if (!("text" in file) || containsCredentialPattern(file.text)) throw unsafe();
     return file;
   };
@@ -169,26 +218,18 @@ export async function workerInput(
       throw new Error(`Native worker needs mandatory project action ${name}`);
     return { name, expectedHash: actions.hash(action) };
   });
-  const ref = `refs/heads/${line}`;
-  const baseId = object(["rev-parse", "--verify", `${base}^{commit}`]);
-  const admin = git(["rev-parse", "--absolute-git-dir"]);
-  const blob = object(["hash-object", "--stdin"], text);
+  const baseId = await object(["rev-parse", "--verify", `${base}^{commit}`]);
+  admin = await git(["rev-parse", "--absolute-git-dir"]);
+  const blob = await object(["hash-object", "--stdin"], text);
   const identity = source(cwd, path, text);
   const pin = hash(
     JSON.stringify([packet, checks, ref, base, baseId, admin, protection, identity]),
   );
-  const verify = (expectedHead: string, expectedText: string, dirty: boolean) => {
-    const current = workspaces.get(workspaceId);
+  const location = (expectedText: string) => {
+    guard();
+    const dir = admin;
     if (
-      current.state !== "active" ||
-      current.path !== cwd ||
-      current.line !== line ||
-      current.base !== base ||
-      realpathSync(cwd) !== cwd ||
-      evidence.identity(cwd) !== protection.identity ||
-      dirname(admin) !== join(project.path, ".git", "worktrees") ||
-      realpathSync(admin) !== admin ||
-      git(["rev-parse", "--absolute-git-dir"]) !== admin ||
+      !dir ||
       [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
@@ -197,33 +238,47 @@ export async function workerInput(
         "rebase-merge",
         "sequencer",
         "index.lock",
-      ].some((name) => lstatSync(join(admin, name), { throwIfNoEntry: false })) ||
-      git(["symbolic-ref", "--no-recurse", "HEAD"]) !== ref ||
-      object(["rev-parse", "--verify", "HEAD"]) !== expectedHead ||
-      object(["rev-parse", "--verify", `${base}^{commit}`]) !== baseId ||
-      git(["check-attr", "filter", "--", path]) !== `${path}: filter: unspecified` ||
-      git(["ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--", path]) !== "" ||
-      git(["ls-files", "-v", "-z"])
+      ].some((name) => lstatSync(join(dir, name), { throwIfNoEntry: false })) ||
+      source(cwd, path, expectedText) !== identity
+    )
+      throw unsafe();
+  };
+  const verify = async (
+    expectedHead: string,
+    expectedText: string,
+    state: "clean" | "edited" | "staged",
+  ) => {
+    const status = state === "clean" ? "" : `${state === "edited" ? " M" : "M "} ${path}\0`;
+    if (
+      (await git(["rev-parse", "--absolute-git-dir"])) !== admin ||
+      (await git(["symbolic-ref", "--no-recurse", "HEAD"])) !== ref ||
+      (await git(["check-attr", "filter", "--", path])) !== `${path}: filter: unspecified` ||
+      (await git(["ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--", path])) !==
+        "" ||
+      (await git(["ls-files", "-v", "-z"]))
         .split("\0")
         .some((entry) => entry && !entry.startsWith("H ")) ||
-      git([
+      (await git(["ls-tree", head, "--", path])) !== `100644 blob ${blob}\t${path}` ||
+      (await git([
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
         "--ignore-submodules=none",
-      ]) !== (dirty ? ` M ${path}\0` : "") ||
-      git(["ls-tree", head, "--", path]) !== `100644 blob ${blob}\t${path}` ||
-      source(cwd, path, expectedText) !== identity
+      ])) !== status ||
+      (await object(["rev-parse", "--verify", `${base}^{commit}`])) !== baseId ||
+      (await object(["rev-parse", "--verify", "HEAD"])) !== expectedHead
     )
       throw unsafe();
+    location(expectedText);
   };
-  verify(head, text, false);
+  await verify(head, text, "clean");
   return {
     pin,
     packet,
     head,
-    async apply(proposal: NativeWorkerReport, signal: AbortSignal, current: () => void) {
+    async apply(proposal: NativeWorkerReport) {
+      if (!attempt) throw unsafe();
       const next = proposal.text;
       if (
         proposal.path !== path ||
@@ -234,44 +289,40 @@ export async function workerInput(
         containsCredentialPattern(next)
       )
         throw unsafe();
-      verify(head, text, false);
-      current();
+      await verify(head, text, "clean");
+      guard();
       source(cwd, path, text, { identity, next });
       for (const { name, expectedHash } of checks) {
         const started = await actions.start(workspaceId, name, "pipeline", {
           key: `native:${proposal.turn}:${name}`,
           expectedHash,
-          signal,
-          requireCurrent: current,
-          checkGate: async () => verify(head, next, true),
+          signal: attempt.signal,
+          requireCurrent: guard,
+          checkGate: () => verify(head, next, "edited"),
         });
         if ((await actions.wait(started.id)).status !== "succeeded")
           throw new Error(`Pre-commit ${name} failed`);
       }
       const checked = await read(path);
       if (checked.head !== head || checked.text !== next) throw unsafe();
-      return () => {
-        verify(head, next, true);
-        current();
+      return async () => {
+        await verify(head, next, "edited");
         // Build from the checked bytes, not from a pathspec or a checkout-supplied clean filter.
-        const replacement = object(["hash-object", "-w", "--stdin"], next);
-        git(["update-index", "--cacheinfo", `100644,${replacement},${path}`]);
-        const tree = object(["write-tree"]);
+        const replacement = await object(["hash-object", "-w", "--stdin"], next);
+        await verify(head, next, "edited");
+        await git(["update-index", "--cacheinfo", `100644,${replacement},${path}`]);
+        location(next);
+        const tree = await object(["write-tree"]);
         if (
-          git(["diff-tree", "--no-renames", "--no-abbrev", "-r", head, tree]) !==
+          (await git(["diff-tree", "--no-renames", "--no-abbrev", "-r", head, tree])) !==
           `:100644 100644 ${blob} ${replacement} M\t${path}`
         )
           throw unsafe();
-        const commit = object(["commit-tree", tree, "-p", head, "-m", `Update ${path}`]);
-        current();
-        if (
-          git(["symbolic-ref", "--no-recurse", "HEAD"]) !== ref ||
-          git(["rev-parse", "--absolute-git-dir"]) !== admin ||
-          source(cwd, path, next) !== identity
-        )
-          throw unsafe();
-        git(["update-ref", "--no-deref", ref, commit, head]);
-        verify(commit, next, false);
+        location(next);
+        const commit = await object(["commit-tree", tree, "-p", head, "-m", `Update ${path}`]);
+        await verify(head, next, "staged");
+        await git(["update-ref", "--no-deref", ref, commit, head]);
+        await verify(commit, next, "clean");
         return commit;
       };
     },

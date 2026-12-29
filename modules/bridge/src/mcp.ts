@@ -177,10 +177,11 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     return connection(tools, {
       native,
       workerFile,
-      prepareWorker: (proposal) =>
+      prepareWorker: (proposal, deadline) =>
         pipelines.prepareNativeWorker(
           { ...caller, promptSignal: signal, requireCurrent },
           proposal,
+          deadline,
         ),
       prepareReport: () => pipelines.prepareNativeReport(signal),
       instructions: () =>
@@ -207,7 +208,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 interface Scope {
   native: boolean;
   workerFile: string | undefined;
-  prepareWorker(proposal: NativeWorkerReport): Promise<() => void>;
+  prepareWorker(proposal: NativeWorkerReport, deadline: number): Promise<() => void>;
   prepareReport(): Promise<() => void>;
   instructions(): string;
   signal: AbortSignal;
@@ -221,7 +222,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
   const prefix = `mcp:${randomUUID()}:`;
   let state: "new" | "initializing" | "ready" = "new";
   let executing = false;
-  let pending: (() => Promise<() => void>) | undefined;
+  let pending: ((deadline: number) => Promise<() => void>) | undefined;
   const wire: Workbench = async (message) => {
     if (typeof message !== "string") return error(null, -32600, "Invalid request");
     let request: unknown;
@@ -303,7 +304,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
       if (scope.native) {
         if (scope.workerFile) {
           if (!Check(NativeWorkerReport, args) || args.path !== scope.workerFile) return invalid();
-          pending = () => scope.prepareWorker(args);
+          pending = (deadline) => scope.prepareWorker(args, deadline);
         } else {
           pending = async () => {
             const result = await execute();
@@ -337,10 +338,10 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
       turn: scope.turn,
       ...(scope.workerFile && { workerFile: scope.workerFile }),
       requireCurrent: () => scope.authorize(prefix),
-      async prepare() {
+      async prepare(deadline) {
         if (!pending || executing) stale();
         executing = true;
-        return pending();
+        return pending(deadline);
       },
     };
   return wire;

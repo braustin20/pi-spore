@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   containsCredentialPattern,
@@ -11,6 +12,16 @@ import { type ReviewCommand, reviewProcess } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
 
 export type { ReviewCommand };
+
+const fingerprint = (...fields: string[]) =>
+  createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+const reference = /^antigravity:([a-z0-9-]+):low(?::([a-f0-9]{64}):([a-f0-9]{64}))?$/;
+
+export function nativeSession(ref: string, turn: string) {
+  const [, id, session, binding] = reference.exec(ref) ?? [];
+  if (!id || !session || binding !== fingerprint(session, turn, id, "low")) return;
+  return { session, model: `antigravity/${id}`, effort: "low" as const };
+}
 
 const object = Type.Record(Type.String(), Type.Unknown());
 const key = Type.String({ minLength: 1, maxLength: 256 });
@@ -114,10 +125,11 @@ function session(
   const exited = Promise.withResolvers<void>();
   const calls = new Map<string, { kind: string; raw?: unknown; done: boolean }>();
   const expected = { model, thought_level: "low", mode: "default" };
-  const timer = setTimeout(
-    () => fail(workerFile ? "Antigravity worker timed out" : "Antigravity review timed out"),
-    180_000,
-  );
+  const limitMs = 180_000;
+  const deadline = performance.now() + limitMs;
+  const timeout = () =>
+    workerFile ? "Antigravity worker timed out" : "Antigravity review timed out";
+  const timer = setTimeout(() => fail(timeout()), limitMs);
   timer.unref();
   function dispose() {
     disposed ??= peer.dispose();
@@ -340,12 +352,14 @@ function session(
     try {
       if (workerFile)
         emit({ kind: "text", chunk: " Checking proposal and running project checks." });
-      const commit = await bounded(wire.submission.prepare());
+      const commit = await bounded(wire.submission.prepare(deadline));
       signal.throwIfAborted();
+      if (performance.now() >= deadline) throw new Error(timeout());
       // No await between recording the report and ending this attempt.
       commit();
       completed = true;
     } catch {
+      if (performance.now() >= deadline) throw new Error(timeout());
       throw new Error(
         workerFile
           ? "Antigravity worker stopped: unsafe or stale proposal, failed check/test or Git error. Inspect Actions and the working tree, index and HEAD."
@@ -372,7 +386,7 @@ function session(
   return {
     signal,
     get alive() {
-      return !failure;
+      return !failure && performance.now() < deadline;
     },
     async ready(workbench) {
       if (!workbench?.submission) throw new Error("Missing scoped native workbench");
@@ -418,8 +432,10 @@ function session(
       settingEffort = true;
       verify(await set("thought_level", expected.thought_level), expected);
       confirmed = true;
+      // ACP session IDs are local to a fresh CLI process, not globally unique or safe to expose.
+      const identity = fingerprint("antigravity", randomUUID(), sessionId);
       return {
-        ref: `antigravity:${model}:low`,
+        ref: `antigravity:${model}:low:${identity}:${fingerprint(identity, workbench.submission.turn, model, expected.thought_level)}`,
         model: { provider: "antigravity", id: model },
         thinkingLevel: "low",
       };
@@ -470,7 +486,7 @@ export function antigravity(root: string, command?: ReviewCommand): Runtime {
       return session(defaults.modelId, root, command, emit);
     },
     async history(ref, purpose) {
-      const id = /^antigravity:([a-z0-9-]+):low$/.exec(ref)?.[1];
+      const id = reference.exec(ref)?.[1];
       if (!id || purpose === "resume" || purpose === "fork")
         throw new Error("Cannot resume an Antigravity stage");
       return {

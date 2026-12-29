@@ -130,7 +130,10 @@ if (worker) {
   assert.equal(tools[0].inputSchema.properties.verdict, undefined);
   assert.match(packet.head, /^[0-9a-f]{40}$/);
 } else {
-  assert.match(packet.diff, scenario === "worker-native" ? /\+fixed change/ : /\+bad change/);
+  assert.match(
+    packet.diff,
+    ["worker-native", "task-worker"].includes(scenario) ? /\+fixed change/ : /\+bad change/,
+  );
   assert.match(packet.revision.to, /^[0-9a-f]{40}$/);
   if (scenario === "worker-native") writeFileSync(`${sync}/reviewed`, packet.revision.to);
 }
@@ -226,6 +229,7 @@ if (scenario === "duplicate") {
 if (
   scenario !== "after-end" &&
   scenario !== "sandbox" &&
+  !scenario.startsWith("task-") &&
   (worker || scenario !== "worker-native")
 ) {
   const release = new Promise((resolve) => {

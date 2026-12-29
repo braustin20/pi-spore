@@ -28,7 +28,7 @@ import {
   TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
-import { antigravity, type ReviewCommand } from "./antigravity.js";
+import { antigravity, nativeSession, type ReviewCommand } from "./antigravity.js";
 import { chatEvidence } from "./chat-evidence.js";
 import {
   type AgentChangeListener,
@@ -754,6 +754,18 @@ export function createAgentsModule(
         tasks: registerTaskLists(host),
         isClosed: (agentId) => agents.isClosed(agentId),
         inWorkspace: (workspaceId) => agents.chats(workspaceId),
+        nativeSession(agentId, turn) {
+          const row = host.store.get<Row>("SELECT * FROM agents_agents WHERE id = ?", agentId);
+          if (
+            !row?.resume_ref ||
+            row.kind !== "stage" ||
+            row.runtime !== "antigravity" ||
+            row.session_file !== null
+          )
+            return;
+          const actual = nativeSession(row.resume_ref, turn);
+          if (actual && actual.model === row.model && actual.effort === row.thinking) return actual;
+        },
         sessionRoles: (workspaceId) =>
           host.store
             .all<Row>(

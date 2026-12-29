@@ -75,7 +75,7 @@ import {
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 import { projectInstructions } from "./native-review.js";
-import { workerInput } from "./native-worker.js";
+import { type WorkerAttempt, workerInput } from "./native-worker.js";
 import {
   conflictPrompt,
   refuseInactiveConflict,
@@ -1411,7 +1411,7 @@ export const pipelinesModule: ServerModule = {
       )
         throw new Error("Native pipeline definition changed. Start a new pass.");
     };
-    const pinnedWorker = async (run: RunRow) => {
+    const pinnedWorker = async (run: RunRow, attempt?: WorkerAttempt) => {
       const stage = stageOf(run, 0);
       if (
         !run.native_start ||
@@ -1424,7 +1424,20 @@ export const pipelinesModule: ServerModule = {
         run.head_id
       )
         throw new Error("Expected a fresh pinned native worker");
-      const input = await workerInput(nativeServices, run.workspace_id, stage.file, run.brief);
+      const input = await workerInput(
+        nativeServices,
+        run.workspace_id,
+        stage.file,
+        run.brief,
+        attempt,
+      );
+      const review = prOf(run);
+      if (review?.task)
+        await tasks.verify(
+          { workspaceId: run.workspace_id, agentId: review.agentId },
+          review.task,
+          input.head,
+        );
       await requireNativePipeline(run);
       if (input.pin !== run.native_start)
         throw new Error("Native worker inputs changed. Start a new pass.");
@@ -3522,11 +3535,18 @@ export const pipelinesModule: ServerModule = {
     );
 
     // A transport receipt must not wake the job. Only the same live prompt can finish this submission.
-    const prepareNativeWorker: Pipelines["prepareNativeWorker"] = async (caller, proposal) => {
+    const prepareNativeWorker: Pipelines["prepareNativeWorker"] = async (
+      caller,
+      proposal,
+      deadline,
+    ) => {
       const { run, turn } = requireOpenTurn(caller);
       const signal = caller.promptSignal;
       const model = stageOf(run, 0).model;
+      const session = agents.nativeSession(caller.agentId, turn.id);
       if (
+        !session ||
+        session.model !== model ||
         !signal ||
         !caller.requireCurrent ||
         !model ||
@@ -3543,31 +3563,36 @@ export const pipelinesModule: ServerModule = {
         signal.throwIfAborted();
         caller.requireCurrent?.();
         const latest = requireRun(run.id);
+        const review = prOf(run);
+        if (review?.task)
+          tasks.current({ workspaceId: run.workspace_id, agentId: review.agentId }, review.task);
         if (
           latest.state !== "running" ||
           latest.paused_at !== null ||
           latest.stage_index !== 0 ||
+          latest.pr_review !== run.pr_review ||
           latest.worker_agent_id !== caller.agentId ||
           latest.native_start !== run.native_start ||
           latest.head_id ||
           latest.review_invalid ||
+          performance.now() >= deadline ||
+          agents.nativeSession(caller.agentId, turn.id)?.session !== session.session ||
           !ordinaryAsking(latest.asking_agent_id, latest.workspace_id) ||
           liveModelOf(caller.agentId) !== model
         )
           throw new Error("Stale native worker attempt");
       };
       current();
-      const input = await pinnedWorker(run);
+      const input = await pinnedWorker(run, { signal, current, deadline });
       const snapshot = await gateSnapshot(run, true);
       if (!snapshot || snapshot.head !== input.head)
         throw new Error("Missing native gate definitions");
-      const commit = await input.apply(proposal, signal, current);
+      const commit = await input.apply(proposal);
       await requireNativePipeline(run);
       if (!isDeepStrictEqual(snapshot, await gateSnapshot(run, true)))
         throw new Error("Native gate definitions changed");
+      const head = await commit();
       return () => {
-        current();
-        const head = commit();
         current();
         host.store.transaction(() => {
           host.store.run(

@@ -39,9 +39,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   worker or reviewer stage in a user pipeline selects the native Antigravity adapter (section 8). A model
   name never selects a runtime. Orchestration stays on Pi.
 - **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
-  `resume_ref` holds only opaque non-Pi references. For a native stage it records confirmed configuration,
-  not a resumable session. A different runtime,
-  mixed references or an incompatible session header prevents launch, including a fork from that source.
+  `resume_ref` holds only opaque non-Pi references. For a native stage it records confirmed configuration
+  and a one-shot session identity, not a resumable session. A different runtime, mixed references or an
+  incompatible session header prevents launch, including a fork from that source.
   Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
   `session_reserved`. A successful history read or the first user or assistant message clears it. A missing file
   without that mark, including a missing pre-upgrade file, blocks resume rather than starting a new chat.
@@ -1031,6 +1031,12 @@ gates pass (ADR 0158, ADR 0265).
     Use Pi for lanes, conflict repair, bug fixes, multiple files, new files, or work needing investigation.
     Pi can review native work and vice versa. Two native stages always use separate sessions. Neither can
     change the other's report or approve publication.
+  - **Task PR evidence.** A native worker can contribute to a Task PR. A native reviewer can certify the
+    resulting comparison or a later cumulative `taskReview`. The same independence and approval rules apply.
+    ACP session IDs can repeat across processes. After confirming model and effort, the adapter hashes the
+    session ID with a fresh nonce and binds that identity to the turn and confirmed settings. Certification
+    checks the persisted reference, agent, workspace, stage, turn and actual model and effort. An older
+    configuration-only reference cannot certify work. Pi still requires its own session file.
   - Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
     user namespaces and `--tmp-overlay` support. Use standalone Node and the trusted official `agy` binary
     (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`. `review-libraries.ts` reads ELF
@@ -1104,7 +1110,10 @@ gates pass (ADR 0158, ADR 0265).
     attempt, pin and worktree. It compares the file through no-follow descriptors, writes the proposed bytes
     and runs `check` then `test`. These are trusted **host actions**, not sandboxed CLI tools. They can run
     proposed code before review. Opt in only for trusted projects and files where that is acceptable.
-    Keep the worktree exclusive. The same three-minute deadline includes pre-commit checks.
+    Keep the worktree exclusive. The same three-minute deadline includes pre-commit checks and Git.
+    Worker Git commands run asynchronously. During settlement each has at most five seconds or the remaining
+    budget, whichever is shorter. Cancellation signals the child and invalidates the attempt. A ref update
+    that already took effect is never undone automatically.
     The server verifies the only change is still the proposal, constructs the exact single-file tree without
     commit hooks and updates only the assigned branch if its old head matches. Use Pi if signed commits or
     hooks are required. It stores the resulting head and gate snapshot with the report. Independent review

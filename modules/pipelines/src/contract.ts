@@ -114,7 +114,7 @@ export interface TaskPrEvidence extends TaskPrContext {
   comparison: string;
   pipeline: PipelineRun;
   gates: Record<string, { hash: string; repeatable: boolean; localOnly?: true }>;
-  sessions: { agentId: string; session: string; models: string[] }[];
+  sessions: { agentId: string; session: string; models: string[]; effort?: "low" }[];
   manifests: {
     runId: string;
     workspaceId: string;
@@ -248,7 +248,11 @@ export interface Pipelines {
     keyed?: boolean,
   ): Promise<{ turn: PipelineTurn }>;
   prepareNativeReport(signal: AbortSignal): Promise<() => void>;
-  prepareNativeWorker(caller: BridgeCaller, proposal: NativeWorkerReport): Promise<() => void>;
+  prepareNativeWorker(
+    caller: BridgeCaller,
+    proposal: NativeWorkerReport,
+    deadline: number,
+  ): Promise<() => void>;
   /**
    * A stage agent outside a lane asks the chat that started its run, and the pipeline's `await` step waits
    * for the answer. Read-only callers may ask. Throws 403 `not_a_stage` when the caller is not a stage agent; 403
