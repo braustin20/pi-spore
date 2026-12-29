@@ -408,6 +408,7 @@ export class Gh {
       pr.checks.length
     )
       return "Incomplete check results";
+    if (result.mergeStateStatus === "UNKNOWN") return "calculating";
     const pending = pr.checks.some((c) => c.state === "pending");
     if (result.mergeStateStatus === "UNSTABLE" && pending) return;
     if (result.mergeStateStatus === "BLOCKED" && (pr.review === "review_required" || pending))

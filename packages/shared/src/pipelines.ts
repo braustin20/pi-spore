@@ -388,6 +388,12 @@ export const PipelineRunState = Type.Union([
 export type PipelineRunState = Static<typeof PipelineRunState>;
 
 /** One gate round of one gate member: `running` from when its round opens until its gates end. */
+const ReusedAction = Type.Object({
+  runId: Type.String(),
+  startedAt: Type.Integer(),
+  endedAt: Type.Integer(),
+});
+
 export const PipelineGateRun = Type.Object({
   stage: Type.String(),
   round: Type.Integer(),
@@ -400,6 +406,7 @@ export const PipelineGateRun = Type.Object({
         runId: Type.String(),
         retry: Type.Boolean(),
         recheck: Type.Optional(Type.Literal(true)),
+        reused: Type.Optional(ReusedAction),
         status: ActionRunStatus,
         exitCode: Type.Optional(Type.Integer()),
         log: Type.Optional(Type.String()),
@@ -518,6 +525,7 @@ export const PrReviewEvidence = Type.Object(
           status: ActionRunStatus,
           exitCode: Type.Optional(Type.Integer()),
           localOnly: Type.Optional(Type.Literal(true)),
+          reused: Type.Optional(ReusedAction),
         },
         { additionalProperties: false },
       ),

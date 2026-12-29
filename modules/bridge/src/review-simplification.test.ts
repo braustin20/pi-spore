@@ -10,6 +10,7 @@ import type { BridgeCaller, Exec, ExecOptions, ServerHost } from "@pi-spore/modu
 import { exec } from "@pi-spore/server-core";
 import type { TestServer } from "@pi-spore/server-core/testing";
 import type {
+  ActionRun,
   Approval,
   Card,
   ChatState,
@@ -27,6 +28,7 @@ import {
   LIMIT,
   REGRESSION,
   REVISE,
+  ran,
   said,
   scratch,
   scriptEnv,
@@ -535,6 +537,101 @@ async function branchWorkspace(server: TestServer, name: string, cfg: string) {
 }
 
 describe("end-to-end review and delegation simplification", { timeout: 20_000 }, () => {
+  it.each(["both", "check only", "changed untracked", "later failure", "cancelled"])(
+    "matches worker checks to the clean commit: %s",
+    async (scenario) => {
+      const home = join(scratch, "home");
+      const env = scriptEnv({
+        worker: ["hang"],
+        reviewer: [{ summary: "Reviewed", verdict: "approve" }],
+      });
+      const server = await start({
+        home,
+        env,
+        roleDefaults: async () => ({ provider: "fake", modelId: "strong" }),
+      });
+      writeTiers(home, TIERS);
+      const { workspaceId, agentId, folder } = await branchWorkspace(
+        server,
+        "verified",
+        config({
+          check:
+            scenario === "later failure"
+              ? "pass-first"
+              : scenario === "cancelled"
+                ? "hang-first"
+                : "pass",
+          test: "pass",
+        }),
+      );
+      const { run } = await json<{ run: PipelineRun }>(
+        await server.request("POST", `/api/pipelines/workspaces/${workspaceId}/runs`, {
+          pipeline: "light",
+          brief: "Add helper",
+        }),
+        201,
+      );
+      await until(async () => !!(await getRun(server, run.id)).turns.length);
+      const turn = (await getRun(server, run.id)).turns[0];
+      if (!turn) throw new Error("Missing worker");
+      const worker = asAgent(server, turn.agentId, workspaceId);
+      const verify = async (action: string) => {
+        const { run } = await json<{ run: ActionRun }>(
+          await worker("POST", "runs", { action }),
+          201,
+        );
+        if (scenario === "cancelled") {
+          await until(() => ran().includes(action));
+          await json(await worker("POST", `runs/${run.id}/cancel`, {}));
+        }
+        const result = await json<{ run: ActionRun }>(
+          await worker("GET", `runs/${run.id}?wait=10000`),
+        );
+        return result.run;
+      };
+      writeFileSync(join(folder, "helper.txt"), "tested\n");
+      const check = await verify("check");
+      expect(check.status).toBe(scenario === "cancelled" ? "cancelled" : "succeeded");
+      if (scenario === "both") await verify("test");
+      if (scenario === "later failure") expect((await verify("check")).status).toBe("failed");
+      if (scenario === "changed untracked") writeFileSync(join(folder, "helper.txt"), "untested\n");
+      git(folder, "add", "helper.txt");
+      git(folder, "commit", "-qm", "add helper");
+      await json(await worker("POST", "reports", { turn: turn.id, summary: "Implemented" }));
+      const result = await untilEnded(server, run.id);
+      if (scenario === "later failure") {
+        expect([result.state, ran()]).toEqual(["failed", ["check", "check", "check"]]);
+        return;
+      }
+      expect(result.state).toBe("passed");
+      expect(ran()).toEqual(
+        scenario === "changed untracked" || scenario === "cancelled"
+          ? ["check", "check", "test"]
+          : ["check", "test"],
+      );
+      const attempts = result.gateRuns[0]?.attempts;
+      expect(attempts?.filter((entry) => entry.reused).length).toBe(
+        scenario === "both" ? 2 : scenario === "check only" ? 1 : 0,
+      );
+      if (scenario !== "both") return;
+      const entry = servers.pop();
+      await entry?.agents.manager().stopAll();
+      entry?.server.close();
+      const restarted = await start({ home, env, firstId: 1000 });
+      const call = asAgent(restarted, agentId, workspaceId);
+      const { approval } = await json<{ approval: Approval }>(
+        await call("POST", "workspace/pr", { title: "Add helper", body: "Verified" }),
+        201,
+      );
+      expect((approval.subject as WorkspacePrSubject).evidence?.gates[0]?.reused).toEqual({
+        runId: check.id,
+        startedAt: check.startedAt,
+        endedAt: check.endedAt,
+      });
+      expect(ran()).toEqual(["check", "test"]);
+    },
+  );
+
   it("runs clear work in one pass, reuses valid evidence across title-only decline, and invalidates on new commits", async () => {
     const approve = { summary: "Clean supporting helper", verdict: "approve" };
     const server = await start({
@@ -653,6 +750,11 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
 
     const explanation =
       "Null check is already enforced at the boundary parser; keeping code minimal.";
+    expect(ordDone.gateRuns).toEqual([]);
+    await json(await ordCall("POST", "workspace/pr", { title: "T", body: "B", explanation }), 409);
+    await json(await ordCall("POST", `pipelines/${ordRun.id}/deferred-gates`, {}));
+    expect((await untilEnded(ordinary, ordRun.id)).state).toBe("changes_requested");
+    await json(await ordCall("POST", `pipelines/${ordRun.id}/deferred-gates`, {}), 409);
     const { approval: disputedPr } = await json<{ approval: Approval }>(
       await ordCall("POST", "workspace/pr", { title: "T", body: "B", explanation }),
       201,
@@ -675,7 +777,7 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     const approve = { summary: "Reviewed", verdict: "approve" };
     const { server, origin, workspaceId, path, host } = await taskPrSetup({
       name: "separate-tasks",
-      script: { worker: [DONE, DONE], reviewer: [approve, approve] },
+      script: { worker: [DONE, DONE], reviewer: [approve, approve, approve] },
     });
     writeFileSync(join(path, "a.txt"), "change\n");
     git(path, "commit", "-qam", "change");
@@ -697,6 +799,31 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     const second = await launch("second.md");
     expect(second.state).toBe("passed");
     expect(await reviews.taskPrEvidence(workspaceId, evidence?.digest)).toEqual(evidence);
+    expect(ran()).toEqual(["check", "test", "check", "test"]);
+    const { run } = await json<{ run: PipelineRun }>(
+      await post(
+        server,
+        origin,
+        {
+          pipeline: "light",
+          brief: "second.md",
+          taskReview: { tests: [] },
+          contributingRunIds: [first.id, second.id],
+        },
+        "cumulative",
+        "pipelines",
+      ),
+      201,
+    );
+    const cumulative = await untilEnded(server, run.id);
+    expect(cumulative.id).not.toBe(second.id);
+    expect(cumulative.state).toBe("passed");
+    expect(ran()).toEqual(["check", "test", "check", "test"]);
+    expect(
+      (await reviews.taskPrEvidence(workspaceId))?.pipeline.gateRuns[0]?.attempts?.map(
+        (a) => a.reused?.runId,
+      ),
+    ).toEqual(second.gateRuns[0]?.attempts?.map((a) => a.runId));
   }, 20000);
 
   it("accepts an attributed legacy Task PR revise only with complete pinned evidence", async () => {
@@ -725,6 +852,8 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
       ),
       201,
     );
+    expect((await untilEnded(server, run.id)).state).toBe("changes_requested");
+    await json(await call("POST", `pipelines/${run.id}/deferred-gates`, {}));
     const done = await untilEnded(server, run.id);
     expect(done.state).toBe("changes_requested");
     expect(
@@ -815,6 +944,9 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
     );
     const revDone = await untilEnded(fx.server, revRun.id);
     expect(revDone.state).toBe("changes_requested");
+    const owner = asAgent(fx.server, fx.origin.agentId, fx.workspaceId);
+    await json(await owner("POST", `pipelines/${revRun.id}/deferred-gates`, {}));
+    expect((await untilEnded(fx.server, revRun.id)).state).toBe("changes_requested");
 
     await fx.holdPlanner();
     try {
@@ -922,6 +1054,9 @@ describe("end-to-end review and delegation simplification", { timeout: 20_000 },
         fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.state === "changes_requested",
     );
 
+    const lanePass = fx.host.use(RunsKey).runOf(fx.workspaceId)?.lanes[0]?.pipelineRunId as string;
+    await json(await coord("POST", `pipelines/${lanePass}/deferred-gates`, {}));
+    expect((await untilEnded(fx.server, lanePass)).state).toBe("changes_requested");
     await json(await coord("POST", "lanes/merge", { laneId: lane1.id }), 409);
     await json(
       await coord("POST", "lanes/merge", {

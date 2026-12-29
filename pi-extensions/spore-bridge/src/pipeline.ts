@@ -76,6 +76,35 @@ export function registerPipelineTools(
   if (env.chatKind !== "worker" || env.runRole === "lane" || env.helper) return;
 
   pi.registerTool({
+    name: "run_deferred_gates",
+    label: "Run deferred gates",
+    description:
+      "Run the pending checks on an unchanged revision when disputing review findings. Does not accept the findings or restart reviewers.",
+    executionMode: "sequential",
+    parameters: Type.Object({ run: Type.String({ minLength: 1, description: "Pipeline run id" }) }),
+    async execute(toolCallId, params, signal) {
+      const { run } = await client.call(
+        PipelineRunAnswer,
+        `pipelines/${encodeURIComponent(params.run)}/deferred-gates`,
+        {
+          body: {},
+          receipt: toolCallId,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Gates started for ${run.id}. Wait for the result; do not poll.`,
+          },
+        ],
+        details: { runId: run.id },
+        terminate: !env.runRole,
+      };
+    },
+  });
+  pi.registerTool({
     name: "recheck_gate",
     label: "Recheck test",
     description:

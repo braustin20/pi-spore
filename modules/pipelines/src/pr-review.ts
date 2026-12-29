@@ -183,6 +183,7 @@ export function evaluateReview(
           stage: stage.name,
           action,
           status: attempt.status,
+          ...(attempt.reused && { reused: attempt.reused }),
           ...(attempt.exitCode !== undefined && { exitCode: attempt.exitCode }),
           ...(localOnly && { localOnly: true }),
         });

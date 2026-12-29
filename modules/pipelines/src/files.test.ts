@@ -116,12 +116,11 @@ describe("pipeline files", () => {
       "adversarial",
       "gates",
     ]);
-    // Adversarial and gates run in review's group.
     expect("stages" in entry && entry.stages.map((stage) => stage.with_previous)).toEqual([
       undefined,
       undefined,
       true,
-      true,
+      undefined,
     ]);
     expect(entry).not.toHaveProperty("path");
   });
@@ -135,7 +134,7 @@ describe("pipeline files", () => {
       stages: [
         { name: "fix", role: "worker", worker: "reuse" },
         { name: "review", role: "reviewer" },
-        { name: "gates", with_previous: true, gates: ["check", "test"], fail_first: "artifact" },
+        { name: "gates", gates: ["check", "test"], fail_first: "artifact" },
       ],
     });
     expect(entry).not.toHaveProperty("path");
@@ -150,7 +149,7 @@ describe("pipeline files", () => {
       stages: [
         { name: "implement", role: "worker", tier: "route" },
         { name: "review", role: "reviewer" },
-        { name: "gates", with_previous: true, gates: ["check", "test"], fail_first: "artifact" },
+        { name: "gates", gates: ["check", "test"], fail_first: "artifact" },
       ],
     });
     expect("stages" in entry && entry.stages).toHaveLength(3);

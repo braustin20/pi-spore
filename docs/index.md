@@ -195,7 +195,7 @@ section, update this map in the same change.
 - [0177](decisions/0177-unity-worktree-library-drops-bee.md): A Unity worktree gets a copied Library without
   `Library/Bee`. Accepted.
 - [0178](decisions/0178-parallel-reviews-and-early-gates.md): Read-only stages of a pipeline run together in a
-  parallel group. Accepted; amended by 0242, 0244, 0257 and 0265.
+  parallel group. Accepted; amended by 0242, 0244, 0257, 0265 and 0275.
 - [0179](decisions/0179-stage-agents-ask-the-asking-chat.md): A stage agent asks the chat that started its
   pipeline, and the stage waits for the answer. Accepted; amended by 0253.
 - [0180](decisions/0180-lanes-name-their-card.md): A lane names its card, and pi-spore moves the card with the run.
@@ -375,7 +375,7 @@ section, update this map in the same change.
   (pre-upgrade grants only).
 - [0265](decisions/0265-simplify-delegation-and-review.md): Simplify delegation and review to single-pass evidence.
   Accepted; supersedes 0015, 0209, 0214, 0227 and 0254 for new work; amends 0120, 0140, 0150, 0158, 0162, 0163, 0178,
-  0244, 0250, 0253, 0263 and 0264; amended by 0268 and 0271.
+  0244, 0250, 0253, 0263 and 0264; amended by 0268, 0271 and 0275.
 - [0266](decisions/0266-google-ultra-allowance.md): Route around confirmed Google AI Ultra monthly exhaustion.
   Accepted; amends 0141 and 0208.
 - [0267](decisions/0267-chat-artifact-links.md): Resolve artifact links in the source chat. Accepted.
@@ -386,12 +386,14 @@ section, update this map in the same change.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
   Accepted; supersedes 0002; amended by 0273 and 0274.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
-  complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265.
+  complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265; amended by 0275.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
 - [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270;
   amended by 0274.
 - [0274](decisions/0274-native-worker.md): Accept one scoped Antigravity worker proposal for server-side checks
-  and commit. Accepted; amends 0006, 0270 and 0273.
+  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275.
+- [0275](decisions/0275-deferred-gates-and-action-evidence.md): Defer trailing gates after requested changes and
+  verify individual check and test results. Accepted; amends 0178, 0265, 0271 and 0274.
 
 ## Hermes operator docs
 

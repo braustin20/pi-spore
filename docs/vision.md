@@ -166,8 +166,9 @@ not built in v1.
   3. `adversarial`: an adversarial reviewer, single pass.
   4. `gates`: the project's checks, plus a recorded fail-first proof for each regression test of a bug fix.
 
-  Stages 2 to 4 run together as one parallel group (ADR 0178, ADR 0265). Reviewers and gates run at the same time in
-  one pass. There are no automatic fix loops, polish turns, or round-limit approvals. A red gate fails the pass.
+  The two reviewers run together before the gates. A request for changes defers pinned trailing gates until
+  the owner asks to run them on the unchanged revision (ADR 0275). There are no automatic fix loops, polish turns, or
+  round-limit approvals. A red gate fails the pass.
   Otherwise `revise` means Changes requested, awaiting the owning chat's decision (ADR 0271). A stage joins the group of the stage before it with
   `with_previous = true`; the worker stage never joins a group.
 - R6.4 Every review stage runs a single pass (ADR 0265). Legacy TOML keys (`rounds`, `fix_passes`, `early_stop`,
@@ -185,10 +186,14 @@ not built in v1.
 - R6.9 Reuse independent approval of the accumulated diff and recorded mandatory gate passes on the same clean
   head, base and reviewed scope, even after corrections or PR text edits. Changed or dirty work, a moved base,
   changed scope or incomplete evidence requires fresh full review and mandatory gates on the final revision.
-  Bug-fix proof rules and separate publication approvals still apply.
+  A gate can use a full workbench action verified on identical inputs, including a worker's pre-commit tree
+  matching the reviewed commit. Show its original run, log and timing. Bug-fix proof rules and separate
+  publication approvals still apply.
 - R6.10 Explicit corrections form one logical run. Work and Pipeline show the original task, elapsed time,
   current pass, outcome, revisions and linked review history. Keep all findings, reports, commits, checks and
-  chats. Show outstanding findings and team progress on Work. Never infer links for unrelated or legacy runs.
+  chats. After two unsuccessful implementation corrections require the owner to explain a new approach before
+  another correction, except for immutable legacy plans. Show outstanding findings and team progress on Work. Never
+  infer links for unrelated or legacy runs.
 
 ## R7. Coordinator runs and lanes
 

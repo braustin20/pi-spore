@@ -34,6 +34,13 @@ export interface ProvidedAction {
 export interface Actions {
   list(workspaceId: string): Promise<ActionView[]>;
   hash(action: ActionView): string;
+  reusable(
+    workspaceId: string,
+    name: string,
+    expectedHash: string,
+    head: string,
+    sources: string[],
+  ): Promise<ActionRun | undefined>;
   /** Adds an action for projects with the trait. Throws when the name is taken. */
   provide(action: ProvidedAction): void;
   /** The workspace's newest runs first, up to `limit` (default 50). With `actions`, only runs of those actions count. */
@@ -49,6 +56,8 @@ export interface Actions {
     trigger: ActionTrigger,
     options?: {
       key?: string;
+      /** Trusted pipeline provenance, never supplied by an action request. */
+      verificationRunId?: string;
       expectedHash?: string;
       repeat?: true;
       /** Check the workspace before keyed reuse or launch and again after an exclusive queue wait. */

@@ -56,9 +56,12 @@ evidence—and exercise engineering judgment within the user's publication ceili
   commit before opening or updating a PR.
 - Every pipeline runs one single pass of independent review and gates—no automatic fix loops, Jev early-stop,
   automatic polish turns, mandatory worker finding-response checklists, or `cut_run` / `cut_lane`.
-- A `revise` verdict with green gates means Changes requested, awaiting the owner's decision. A red gate still
-  fails the pass. To correct, use `start_pipeline` with the latest `previousRunId` or `revise_lane`. Keep the
-  original pipeline and scope; use `freshWorker` if needed. Leave unrelated work unlinked. Escalate, stop
+- A `revise` verdict defers trailing gates and returns Changes requested. A red parallel gate still fails the
+  pass. To dispute the review, first use `run_deferred_gates` if requested and wait for mandatory checks.
+  After two unsuccessful corrections, inspect the remaining findings and put a new `Correction strategy: ...`
+  line in the next brief (except for immutable legacy plans). To correct, use `start_pipeline` with the latest
+  `previousRunId` or `revise_lane`. Keep the original pipeline and scope; use `freshWorker` if needed. Leave
+  unrelated work unlinked. Escalate, stop
   (`stop_pipeline` for pending workspace changes or `decline_lane`), or proceed under the existing rules with
   a short attributable explanation (for `revise`) or pre-existing/environmental evidence (for a completed nonzero
   local-only diagnostic). Mandatory checks (`check`, `test`, tracked `.pi-spore/config.toml` actions, project or

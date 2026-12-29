@@ -128,6 +128,16 @@ export function ReviewEvidence({ evidence }: { evidence: PrReviewEvidence }) {
                     : ""}
                 </Chip>
                 {gate.localOnly && <Chip>local diagnostic</Chip>}
+                {gate.reused && (
+                  <a
+                    href={`/api/actions/runs/${gate.reused.runId}/log`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Reused {gate.reused.runId} · {gate.reused.endedAt - gate.reused.startedAt} ms ·
+                    log
+                  </a>
+                )}
               </li>
             ))}
           </ul>

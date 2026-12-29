@@ -243,6 +243,38 @@ describe("a gate stage", () => {
     expect(ran()).toEqual(["check", "test", "lint"]);
   });
 
+  it.each([true, false])(
+    "defers requested changes only with a pinned gate definition: %s",
+    async (defined) => {
+      const server = await start({ env: scriptEnv({ worker: [DONE], reviewer: [REVISE] }) });
+      const { workspaceId, agentId } = await workspace(server, "defer", {
+        git: true,
+        config: config(defined ? { check: "fail", test: "pass" } : { test: "pass" }),
+      });
+      userPipeline(server.paths.root, "p", GATES.replace(IMPLEMENT, withReview()));
+      const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+      await until(async () => {
+        const current = await getRun(server, run.id);
+        return !!current.blocked || current.state !== "running";
+      });
+      const reviewed = await getRun(server, run.id);
+      expect(ran()).toEqual([]);
+      if (!defined) {
+        expect(reviewed.blocked).toContain('no action "check"');
+        return;
+      }
+      expect(reviewed.state).toBe("changes_requested");
+      const path = `pipelines/${run.id}/deferred-gates`;
+      await json(
+        await asAgent(server, reviewed.workerAgentId as string, workspaceId)("POST", path, {}),
+        403,
+      );
+      await json(await asAgent(server, agentId, workspaceId)("POST", path, {}));
+      expect((await untilEnded(server, run.id)).state).toBe("failed");
+      expect(ran()).toEqual(["check"]);
+    },
+  );
+
   it("still needs the proof of a regression test that a later run leaves out", async () => {
     const { module, startThrough } = probe();
     const server = await start({

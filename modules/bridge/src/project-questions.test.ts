@@ -463,6 +463,7 @@ function fakePublication(manual = false) {
     conditional: false,
     changed: {} as Record<string, unknown>,
     reopened: false,
+    calculating: false,
     unresolved: false,
     checks: "SUCCESS",
     requested: false,
@@ -530,11 +531,13 @@ function fakePublication(manual = false) {
               pullRequest: {
                 ...pr,
                 autoMergeRequest: null,
-                mergeStateStatus: gh.requested
-                  ? "BLOCKED"
-                  : gh.checks === "PENDING"
-                    ? "UNSTABLE"
-                    : "CLEAN",
+                mergeStateStatus: gh.calculating
+                  ? "UNKNOWN"
+                  : gh.requested
+                    ? "BLOCKED"
+                    : gh.checks === "PENDING"
+                      ? "UNSTABLE"
+                      : "CLEAN",
                 timelineItems: { totalCount: gh.reopened ? 2 : 0 },
                 reviewThreads: {
                   nodes: [{ isResolved: !gh.unresolved }],
@@ -1803,8 +1806,9 @@ async function pollTask(server: TestServer, { workspaceId }: BridgeCaller) {
   return json<PrStatus>(await server.request("GET", `/api/github-pr/workspaces/${workspaceId}`));
 }
 
-async function openedFixture(integrated = false) {
+async function openedFixture(integrated = false, calculating = false) {
   const gh = fakePublication();
+  if (calculating) gh.changed = { mergeable: "UNKNOWN" };
   gh.conditional = true;
   const fixture = integrated
     ? await integratedTask(gh)
@@ -1827,6 +1831,19 @@ async function openedFixture(integrated = false) {
   };
 }
 
+it("waits for both GitHub readiness calculations before sending one conditional merge", async () => {
+  const { gh, server, origin } = await openedFixture(false, true);
+  gh.checks = "SUCCESS";
+  expect(await pollTask(server, origin)).toMatchObject({ task: { armed: true } });
+  gh.changed = {};
+  gh.calculating = true;
+  expect(await pollTask(server, origin)).toMatchObject({ task: { armed: true } });
+  expect(gh.writes).toHaveLength(2);
+  gh.calculating = false;
+  await pollTask(server, origin);
+  expect(gh.writes).toHaveLength(3);
+});
+
 it("clears the task notice on Home after a manual GitHub merge", async () => {
   const { gh, server, origin, ref } = await openedFixture();
   const hasNotice = async () =>
@@ -1842,6 +1859,7 @@ it("clears the task notice on Home after a manual GitHub merge", async () => {
 it.each([
   "failure",
   "reopened",
+  "conflict",
   "threads",
   "base",
   "head",
@@ -1852,7 +1870,8 @@ it.each([
   const { gh, server, origin, api, advance, revoke, path } = await openedFixture();
   if (reason === "failure") gh.checks = "FAILURE";
   if (reason === "reopened") gh.reopened = true;
-  if (reason === "threads") gh.unresolved = true;
+  if (reason === "conflict") gh.changed = { mergeable: "CONFLICTING" };
+  if (reason === "threads") gh.unresolved = gh.calculating = true;
   if (reason === "base") advance();
   if (reason === "head") gh.changed = { headRefOid: "f".repeat(40) };
   if (reason === "identity") gh.changed = { url: "https://github.com/example/other/pull/7" };
