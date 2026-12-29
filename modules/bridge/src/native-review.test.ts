@@ -28,18 +28,34 @@ beforeEach(setUp);
 afterEach(tearDown);
 const fixture = fileURLToPath(new URL("../test-fixtures/fake-agy.mjs", import.meta.url));
 async function review(scenario: string) {
+  const worker = scenario.startsWith("worker-");
   const sync = join(scratch, scenario);
   mkdirSync(sync);
+  const modes: Record<string, string> = {
+    "worker-red": "pass-first",
+    "worker-fail": "fail",
+    "worker-interrupt": "hang-first",
+  };
   const server = await start({
     home: join(scratch, "home"),
-    env: scriptEnv({ worker: [scenario === "proof" ? REGRESSION : DONE] }),
+    env: scriptEnv(
+      worker
+        ? { reviewer: [{ summary: "Pi checked the patch", verdict: "approve" }] }
+        : { worker: [scenario === "proof" ? REGRESSION : DONE] },
+    ),
     ...(!["absent", "sandbox"].includes(scenario) && {
       reviewCommand: { command: process.execPath, args: [fixture, scenario, sync] },
     }),
   });
   const { projectId } = await workspace(server, "project", {
     git: true,
-    config: scenario === "fresh" ? config({ check: "pass", test: "pass" }) : "",
+    config:
+      worker || scenario === "fresh"
+        ? config({
+            check: "pass",
+            test: modes[scenario] ?? "pass",
+          })
+        : "",
   });
   const {
     workspace: { path: folder, id: workspaceId },
@@ -95,11 +111,22 @@ async function review(scenario: string) {
     for (const name of ["first", "second"]) writeFileSync(join(folder, name), "a".repeat(270000));
   git("add", ".");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "test");
+  if (worker) {
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@t");
+  }
+  const native = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
+  const pipeline = worker
+    ? withReview(scenario === "worker-native" ? native : "").replace(
+        'tier = "route"',
+        `${native}\nfile = "a.txt"`,
+      )
+    : withReview(native);
   userPipeline(
     server.paths.root,
     "p",
-    withReview('runtime = "antigravity"', 'model = "antigravity/gemini-helium"', 'effort = "low"') +
-      (scenario === "fresh"
+    pipeline +
+      (worker || scenario === "fresh"
         ? '\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nwith_previous = true\nfail_first = "artifact"\n'
         : ""),
   );
@@ -124,6 +151,100 @@ async function review(scenario: string) {
     release: () => writeFileSync(join(sync, "release"), ""),
   };
 }
+
+it.each(["pi", "native", "red"])(
+  "commits a scoped native proposal before independent review and gates: %s",
+  { timeout: 30000 },
+  async (scenario) => {
+    const { state, folder, sync, git, release } = await review(`worker-${scenario}`);
+    const before = await state();
+    expect(before.blocked).toBeUndefined();
+    expect(before.turns[0]?.model).toBe("antigravity/gemini-helium");
+    expect(before.turns[0]?.report).toBeUndefined();
+    expect(git("status", "--porcelain")).toBe("");
+    const head = git("rev-parse", "HEAD");
+    expect(ran()).toEqual([]);
+    release();
+    await until(async () => {
+      const run = await state();
+      return !!run.blocked || run.state !== "running";
+    });
+    const run = await state();
+    expect(run.blocked).toBeUndefined();
+    expect(run.state).toBe(scenario === "red" ? "failed" : "passed");
+    expect(run.turns.map((t) => t.report?.summary)).toEqual([
+      "Replaced the line",
+      scenario === "native" ? "Checked the patch" : "Pi checked the patch",
+    ]);
+    expect(run.headId).toBe(git("rev-parse", "HEAD"));
+    expect(git("rev-parse", "HEAD^")).toBe(head);
+    expect(git("diff", "--name-only", head, "HEAD")).toBe("a.txt");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("fixed change\n");
+    if (scenario === "native")
+      expect(readFileSync(join(sync, "reviewed"), "utf8")).toBe(git("rev-parse", "HEAD"));
+    expect(ran()).toEqual(["check", "test", "check", "test"]);
+  },
+);
+
+it.each(["path", "verdict", "crash", "stale", "link", "fail", "cancel"])(
+  "does not commit or replay a rejected native worker: %s",
+  { timeout: 30000 },
+  async (scenario) => {
+    const { state, server, git, folder, release } = await review(`worker-${scenario}`);
+    const before = await state();
+    const head = git("rev-parse", "HEAD");
+    if (scenario === "cancel")
+      await json(await server.request("POST", `/api/pipelines/runs/${before.id}/cancel`));
+    else {
+      if (scenario === "stale") git("commit", "--allow-empty", "-qm", "moved");
+      if (scenario === "link") {
+        git("mv", "a.txt", "b.txt");
+        symlinkSync("b.txt", join(folder, "a.txt"));
+      }
+      release();
+      await until(async () => !!(await state()).blocked);
+      for (const action of ["retry", "fresh"])
+        expect(
+          (await server.request("POST", `/api/pipelines/runs/${before.id}/${action}`)).status,
+        ).toBe(409);
+    }
+    const run = await state();
+    if (["path", "verdict"].includes(scenario)) expect(run.blocked).toContain("permission denied");
+    if (scenario === "crash") expect(run.blocked).toContain("exited unexpectedly");
+    expect(run.turns).toHaveLength(1);
+    expect(run.turns[0]?.report).toBeUndefined();
+    expect(git("rev-parse", scenario === "stale" ? "HEAD^" : "HEAD")).toBe(head);
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe(
+      scenario === "fail" ? "fixed change\n" : "bad change\n",
+    );
+    expect(ran()).toEqual(scenario === "fail" ? ["check", "test"] : []);
+  },
+);
+
+it("leaves applied work for inspection without replay when interrupted during pre-commit checks", {
+  timeout: 30000,
+}, async () => {
+  const { state, folder, release, git } = await review("worker-interrupt");
+  const run = await state();
+  const head = git("rev-parse", "HEAD");
+  release();
+  await until(() => ran().includes("test"));
+  const first = servers.pop();
+  first?.server.services.jobs.stop();
+  await first?.agents.manager().stopAll();
+  first?.server.close();
+  writeFileSync(join(folder, "a.txt"), "manual recovery\n");
+  const second = await start({ home: join(scratch, "home"), firstId: 1000 });
+  await until(async () => !!(await getRun(second, run.id)).blocked);
+  const blocked = await getRun(second, run.id);
+  expect(blocked.blocked).toContain("interrupted");
+  expect(blocked.turns[0]?.report).toBeUndefined();
+  expect((await second.request("POST", `/api/pipelines/runs/${run.id}/retry`)).status).toBe(409);
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("manual recovery\n");
+  expect(ran()).toEqual(["check", "test"]);
+});
 
 it("holds a native MCP receipt until correlated completion on the pinned Git head", async () => {
   const { state, receipt, git, release } = await review("success");

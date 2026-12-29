@@ -358,7 +358,7 @@ export function createAgentsModule(
           host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
         },
         runtime,
-        reviewer: antigravity(host.home.root, options.reviewCommand),
+        native: antigravity(host.home.root, options.reviewCommand),
         events: host.events,
         log: host.log,
         checkBridge,
@@ -699,11 +699,10 @@ export function createAgentsModule(
             if (
               !workbench ||
               stage.runtime !== "antigravity" ||
-              stage.role === "worker" ||
               !stage.model ||
               stage.effort !== "low"
             )
-              throw new Error("Antigravity needs the workbench and a pinned review stage");
+              throw new Error("Antigravity needs the workbench and a pinned pipeline stage");
             row.runtime = stage.runtime;
             row.model = stage.model;
             row.thinking = stage.effort;
@@ -1104,7 +1103,7 @@ export function createAgentsModule(
           throw new ApiError(
             409,
             "stage_prompt_fixed",
-            "Only the pipeline can prompt a native reviewer",
+            "Only the pipeline can prompt a native stage",
           );
         agents.checkPrompt(agent.id, request.message, images.length);
         // Start hooks immediately to revoke stale consent, but don't overtake a planner's file read.

@@ -36,9 +36,10 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   sessions, applies launch and approval policy, scopes bridge tokens, tracks delivery and turn outcomes and
   publishes chat state. `pi-runtime.ts` adapts Pi launches, commands, helpers, probes, events and history.
   `history.ts` keeps the existing browser event format and paged history. Pi is the default. Only an explicit
-  user review stage selects the native Antigravity adapter (section 8). A model name never selects a runtime.
+  worker or reviewer stage in a user pipeline selects the native Antigravity adapter (section 8). A model
+  name never selects a runtime. Orchestration stays on Pi.
 - **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
-  `resume_ref` holds only opaque non-Pi references. For native review it records confirmed configuration,
+  `resume_ref` holds only opaque non-Pi references. For a native stage it records confirmed configuration,
   not a resumable session. A different runtime,
   mixed references or an incompatible session header prevents launch, including a fork from that source.
   Pi can reserve a path before writing its first message. Only a new path confirmed absent at startup gets
@@ -80,7 +81,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
 - **Local workbench MCP.** A runtime can declare `mcp` instead of `bridge`. This does not install a Pi MCP
   server or open a network listener. The manager scopes a new in-process `workbench` function to each prompt.
-  The one-shot native reviewer gets it during `ready` for discovery before the prompt. Pass one JSON-RPC string
+  Each one-shot native stage gets it during `ready` for discovery before the prompt. Pass one JSON-RPC string
   at a time. It returns a response string, or nothing for a notification. Use `initialize` (MCP 2025-11-25
   or an earlier supported revision), `notifications/initialized`, `tools/list` and `tools/call`. `ping` is
   supported. No batch calls, concurrent tool calls, queue, reconnect, resources, sampling or arbitrary HTTP.
@@ -969,7 +970,8 @@ The `pipelines` module (not core, requires `projects`, `workspaces`, `agents`, `
 `actions`) runs declared pipelines on a workspace. A run needs no coordinator run (R6.8).
 
 Pipeline files are TOML (`smol-toml`, as config.toml): `~/.pi-spore/pipelines/<id>.toml` (source `user`) and
-`<project>/.pi-spore/pipelines/<id>.toml` (source `project`). A project file with the same id wins. The file's `id`
+`<project>/.pi-spore/pipelines/<id>.toml` (source `project`). A project file with the same id wins unless
+it would shadow a user pipeline with a native worker. That collision blocks the id. The file's `id`
 must equal its file name. All built-in pipelines run single-pass review and gates (ADR 0265). A built-in `default`
 is used when no file has id `default`:
 
@@ -1007,9 +1009,9 @@ gates pass (ADR 0158, ADR 0265).
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
   Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
   at runtime (ADR 0257, ADR 0265). Pi thinking comes from the role default.
-- **Native Antigravity review** ([ADR 0273](decisions/0273-native-review.md)). For a separate opt-in pipeline,
-  copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
-  keys under the `reviewer` or `adversarial-reviewer` stage only:
+- **Native Antigravity stages** ([ADR 0273](decisions/0273-native-review.md), [ADR 0274](decisions/0274-native-worker.md)).
+  Copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
+  keys under each opted-in `reviewer` or `adversarial-reviewer`. Leave them off for Pi review:
 
   ```toml
   runtime = "antigravity"
@@ -1020,12 +1022,21 @@ gates pass (ADR 0158, ADR 0265).
   Keep the worker, independent review and gates. Select `native` explicitly. Use a native ACP model ID after
   the slash, not a Pi provider, tier or combined model/effort ID. Only `low` is supported. The Pi provider
   pilot runs inside Pi and does not use this runtime, CLI, login or permission path.
+  - **Optional worker.** To have Antigravity implement a small change, replace the worker's `tier` line
+    with the same three keys above and `file = "src/example.ts"`, naming the exact tracked target. Use a
+    regular, unlinked user pipeline file, a non-built-in id and a clean `new` Git worktree in an ordinary
+    workspace. Configure a Git author and project `check` and `test` actions. Include both gates and a
+    `reviewer` stage. Choose this pipeline by id, for example `pipeline: "native"` in `start_pipeline`.
+    Never supply a worker model override. The worker cannot be reused. A correction starts a new session.
+    Use Pi for lanes, conflict repair, bug fixes, multiple files, new files, or work needing investigation.
+    Pi can review native work and vice versa. Two native stages always use separate sessions. Neither can
+    change the other's report or approve publication.
   - Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
     user namespaces and `--tmp-overlay` support. Use standalone Node and the trusted official `agy` binary
     (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`. `review-libraries.ts` reads ELF
     metadata without running the CLI or `ldd`. It mounts only the loader and individual dependencies from
     standard system library paths, not host library directories. Use builds without private libraries,
-    external helpers or extra dynamically loaded plugins. Missing dependencies block review; use Pi instead
+    external helpers or extra dynamically loaded plugins. Missing dependencies block the stage; use Pi instead
     of expanding the mounts. Provide the system CA bundle at `/etc/ssl/certs/ca-certificates.crt`.
     Provision a separate signed-in, file-backed login under `antigravity-review/home`, preserving its paths
     relative to HOME. Keep this tree private. Only regular auth, OAuth, credential or token files are accepted
@@ -1038,9 +1049,10 @@ gates pass (ADR 0158, ADR 0265).
     HOME overlay, empty read-only cwd, runtime libraries, CA and resolver files, Node for the relay and a
     private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
     There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The agent
-    receives the brief, committed project instructions, tests and review context, and the exact clean
-    Git comparison (head, base tips, merge base, digest and patch). Keep private data out of those inputs.
-    A named workspace branch, a complete nonempty comparison and a packet of at most 512 KiB are required.
+    receives the brief and committed project instructions. A reviewer also gets tests and review context
+    and the exact clean Git comparison (head, base tips, merge base, digest and patch). Keep private data
+    out of those inputs. Native review requires a named workspace branch, a complete nonempty comparison
+    and a packet of at most 512 KiB.
     Use Pi for bug fixes, regression proofs, omitted changes, visual checks or arbitrary file investigation.
   - The packet includes every `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md` and `CLAUDE.MD`
     at the pinned head from the root through each changed path's parent, including both sides of renames.
@@ -1051,20 +1063,23 @@ gates pass (ADR 0158, ADR 0265).
     infer references from prose or follow links. Missing declarations or documents block review. Use only
     regular, nonempty UTF-8 blobs, at most 128 KiB each, 64 files total. Lookup covers at most 256 directories
     and 64 KiB of candidate paths per search. Use Pi if these limits or declarations do not fit the project.
-    The prompt and MCP both require a blocking `revise` finding for missing or ambiguous context or checks.
+    The reviewer prompt and MCP both require a blocking `revise` finding for missing or ambiguous context
+    or checks. A worker must stop without submitting in that case.
   - `antigravity.ts` negotiates ACP v1 and one session-local stdio MCP server. It sets `model` and
     `thought_level` separately and checks both and `mode=default` before prompting. The stage shows the
     runtime and confirmed model. Live activity is summarized without raw tool inputs, thoughts or stderr.
     Only an offered `allow_once` for the matching session, prior tool call, server, report and arguments can
     pass. A CLI schema read must identify the report JSON file; no read permission is granted. Each native
-    turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt.
+    review turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once
+    per attempt.
     After `end_turn` the broker requires a fresh echo from the relay before sending `session/close`, since
     ACP and MCP use separate streams. The echo proves liveness only. On normal stdin EOF the relay returns
     a separate private shutdown frame bound to that challenge. The broker accepts it only during requested
     close and waits for clean socket closure, whether it comes before or after the ACP reply. A disconnect
-    without that frame fails the review.
-    The workbench validates one provisional submission and dispatches it through the usual report tool only
-    after the matching `end_turn`, a correlated `session/close` result of exactly `{}` and clean process exit.
+    without that frame fails the stage.
+    For a reviewer, the workbench validates one provisional submission and dispatches it through the usual
+    report tool only after the matching `end_turn`, a correlated `session/close` result of exactly `{}` and
+    clean process exit.
     The report route holds the submission in memory under the prompt's abort signal. A successful HTTP
     response is not a verdict. After the response and revision checks, the runtime synchronously records the
     verdict and wakes the job in the usual report transaction, checking the live grant and attempt again.
@@ -1072,7 +1087,33 @@ gates pass (ADR 0158, ADR 0265).
     an uncommitted submission from a receipt.
     One three-minute deadline runs from startup through report settlement. Timeout or cancellation revokes
     the workbench and aborts pending requests. Failure or restart discards pending work. Use **Fresh agent**,
-    not Retry. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.
+    not Retry, for a reviewer. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.
+  - **Worker inputs.** `native-worker.ts` supplies the full target text and its applicable instructions and
+    reading under the same declaration rules, plus earlier review context for corrections. The packet is
+    limited to 512 KiB. Use a non-executable, regular UTF-8 source file of at most 64 KiB with bytes identical
+    to the committed blob. Only simple paths ending in `ts`, `tsx`, `js`, `jsx`, `py`, `cs`, `rs`, `go`,
+    `java`, `md` or `txt` are accepted. Hidden paths, instructions, hooks, configuration and credential
+    names are restricted. Workspace evidence checks exclude links, ignored and copied paths and unsafe
+    rename sources. Common credential patterns block the worker. This cannot detect all sensitive material;
+    keep it out of the brief, instructions, source, history and reports. Use Pi if checkout evidence is
+    unavailable or too large.
+  - **Worker settlement.** `pipelines_runs.native_start` and the worker turn digest bind the packet, checkout,
+    branch, base tip and action definitions. The only `report` call takes `turn`, `summary`, `tests` (objects
+    with `name`), `path` and full replacement `text`, never a verdict. The server holds it in memory, not
+    in an HTTP receipt. After the same correlated completion and clean shutdown it verifies the live task,
+    attempt, pin and worktree. It compares the file through no-follow descriptors, writes the proposed bytes
+    and runs `check` then `test`. These are trusted **host actions**, not sandboxed CLI tools. They can run
+    proposed code before review. Opt in only for trusted projects and files where that is acceptable.
+    Keep the worktree exclusive. The same three-minute deadline includes pre-commit checks.
+    The server verifies the only change is still the proposal, constructs the exact single-file tree without
+    commit hooks and updates only the assigned branch if its old head matches. Use Pi if signed commits or
+    hooks are required. It stores the resulting head and gate snapshot with the report. Independent review
+    of the accumulated comparison and mandatory gates run on that commit. Pre-commit checks never replace them.
+  - **Worker recovery.** After interruption, failed checks, cancellation or a Git error, inspect Actions,
+    `git status`, the working and staged diffs and `git log` before continuing. The checkout, index or branch
+    may already have changed even without a report. No automatic reset, replay, Retry or Fresh agent for
+    that worker. Cancel the blocked run, reconcile local work manually, then start a new pass on a clean
+    branch. A completed worker report survives restart; only unfinished downstream work remains.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.

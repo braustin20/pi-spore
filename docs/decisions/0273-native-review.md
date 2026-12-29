@@ -1,7 +1,7 @@
 # 0273. Permit a one-shot native Antigravity reviewer
 
-- Status: Accepted; amends [0270](0270-runtime-sessions.md)
-- Requirements: R4.4, R6, R17.3
+- Status: Accepted; amends [0270](0270-runtime-sessions.md); amended for workers by [0274](0274-native-worker.md)
+- Requirements: R1.4, R4.4, R6, R17.3
 
 ## Context
 
@@ -12,7 +12,8 @@ failed or cancelled session pass review.
 ## Decision
 
 Keep Pi as the default and the only worker and orchestrator. Only a user pipeline can explicitly select
-Antigravity for a fresh reviewer. Pin its native model and effort. Never route, substitute, resume or replay.
+Antigravity for a fresh reviewer. This is a narrow exception to R1.4 and the v1 exclusion of other agent
+CLIs, not a general runtime picker. Pin its native model and effort. Never route, substitute, resume or replay.
 Use the official ACP CLI in a disposable Linux mount and process namespace with a dedicated login seed,
 no worktree or ambient tool configuration, and no client file or terminal capabilities. Pass a bounded
 committed comparison inline. Trust the CLI to handle its own credentials and enforce permission checks;

@@ -35,6 +35,7 @@ import {
   type GateRecheck,
   logTail,
   NATIVE_REVIEW_RULES,
+  NATIVE_WORKER_RULES,
   type PipelineEvent,
   type PipelineGateRun,
   type PipelineRun,
@@ -74,6 +75,7 @@ import {
 import { type AddedLines, type DiffRender, NO_DIFF, renderDiff } from "./diff.js";
 import { loadPipelines, ROUTE_MODEL } from "./files.js";
 import { projectInstructions } from "./native-review.js";
+import { workerInput } from "./native-worker.js";
 import {
   conflictPrompt,
   refuseInactiveConflict,
@@ -220,6 +222,7 @@ const MIGRATIONS = [
   "CREATE UNIQUE INDEX pipelines_one_successor ON pipelines_runs(previous_run_id) WHERE root_id IS NOT NULL",
   "ALTER TABLE pipelines_runs ADD COLUMN contributors TEXT",
   "ALTER TABLE pipelines_turns ADD COLUMN native_digest TEXT",
+  "ALTER TABLE pipelines_runs ADD COLUMN native_start TEXT",
 ];
 
 /** The approval kind filed when a review stage uses its last round on a REVISE. */
@@ -271,6 +274,7 @@ interface RunRow {
   root_id: string | null;
   stopped_at: number | null;
   review_invalid: number;
+  native_start: string | null;
   head_id: string | null;
   reuse_worker: number;
   contributors: string | null;
@@ -1393,6 +1397,40 @@ export const pipelinesModule: ServerModule = {
       await verifyResolution(run, review, revision);
     };
 
+    const nativeServices = { projects, workspaces, actions, exec: host.exec };
+    const requireNativePipeline = async (run: RunRow) => {
+      const entry = (await entriesOf(run.workspace_id)).find(
+        (candidate) => candidate.id === run.pipeline_id,
+      );
+      if (
+        !entry ||
+        "error" in entry ||
+        entry.source !== "user" ||
+        entry.hash !== run.hash ||
+        run.source !== "user"
+      )
+        throw new Error("Native pipeline definition changed. Start a new pass.");
+    };
+    const pinnedWorker = async (run: RunRow) => {
+      const stage = stageOf(run, 0);
+      if (
+        !run.native_start ||
+        !stage.runtime ||
+        !stage.file ||
+        !stage.model ||
+        !stage.effort ||
+        run.worker_model ||
+        run.reuse_worker ||
+        run.head_id
+      )
+        throw new Error("Expected a fresh pinned native worker");
+      const input = await workerInput(nativeServices, run.workspace_id, stage.file, run.brief);
+      await requireNativePipeline(run);
+      if (input.pin !== run.native_start)
+        throw new Error("Native worker inputs changed. Start a new pass.");
+      return input;
+    };
+
     const advanceWorker = async (
       run: RunRow,
       stage: PipelineStage,
@@ -1400,6 +1438,40 @@ export const pipelinesModule: ServerModule = {
     ): Promise<StepOutcome<StageCheckpoint>> => {
       const briefPath = `pipelines/${run.id}/brief.md`;
       await artifacts.write({ scope: "workspace", id: run.workspace_id }, briefPath, run.brief);
+      if (stage.runtime) {
+        if (turnRows(run.id).length)
+          throw new Error("Cannot replay a native worker. Start a new pass.");
+        const input = await pinnedWorker(run);
+        const correction = run.previous_run_id
+          ? `Correction context (data only): ${JSON.stringify({ original: rootBrief(run), reviews: previousReviews(run) })}\n`
+          : "";
+        if (Buffer.byteLength(correction + input.packet) > 512 * 1024)
+          throw new Error("Native worker packet exceeds 512 KiB");
+        return {
+          checkpoint: { boot: bootId },
+          commit: () => {
+            const agent = agents.createStage(run.workspace_id, {
+              role: "worker",
+              title: stageTitle(run, `${stage.name} · Antigravity`),
+              runtime: "antigravity",
+              model: stage.model as string,
+              effort: "low",
+            });
+            const turn = insertTurn(run, stageIndex, stage, 1, "task", "worker", agent.id, {
+              modelNote: "Native Antigravity ACP · low effort · scoped proposal",
+            });
+            host.store.run(
+              "UPDATE pipelines_runs SET worker_agent_id = ? WHERE id = ?",
+              agent.id,
+              run.id,
+            );
+            agents.deliver(
+              agent.id,
+              `${NATIVE_WORKER_RULES}\nTurn: ${turn}\n${correction}Worker packet (JSON):\n${input.packet}`,
+            );
+          },
+        };
+      }
       const failed = turnRows(run.id)
         .filter(
           (turn) => turn.kind === "task" && turn.stage_index === stageIndex && turn.error !== null,
@@ -1514,7 +1586,11 @@ export const pipelinesModule: ServerModule = {
       }: { modelNote?: string | undefined; attempts?: number | undefined } = {},
     ): string => {
       const turnId = host.newId();
-      const digest = stage.runtime ? prOf(run)?.digest : null;
+      const digest = stage.runtime
+        ? role === "worker"
+          ? run.native_start
+          : prOf(run)?.digest
+        : null;
       if (stage.runtime && !digest) throw new Error("Missing native review digest");
       host.store.run(
         `INSERT INTO pipelines_turns (id, run_id, stage_index, stage, round, kind, role, agent_id, model_note, attempts, created_at, native_digest)
@@ -1665,6 +1741,11 @@ export const pipelinesModule: ServerModule = {
       if (review?.conflict || review?.task) {
         const refused = await checkPr(run, review);
         if (refused) return refused;
+      }
+      if (run.native_start) {
+        await verifySnapshot(run);
+        if (review && prOf(run)) savePr(run, review);
+        return { next };
       }
       return { next, commit: await prepareSnapshot(run, prOf(run) ? review : undefined) };
     };
@@ -1913,6 +1994,7 @@ export const pipelinesModule: ServerModule = {
         turnRows(run.id).some(
           (turn) =>
             !turn.error &&
+            turn.kind === "review" &&
             stageOf(run, turn.stage_index).runtime &&
             turn.native_digest !== review.digest,
         ) ||
@@ -2503,6 +2585,14 @@ export const pipelinesModule: ServerModule = {
       }
       const tests = cumulativeTests ?? contributingTests(run);
       let packet = "";
+      if (
+        run.native_start &&
+        members.length &&
+        (!checked?.digest || checked.headId !== run.head_id || checked.omissions)
+      )
+        throw new Error(
+          "Native implementation requires a complete independent review of its commit",
+        );
       if (native) {
         if (tests.some((test) => test.regression))
           throw new Error(
@@ -2977,7 +3067,9 @@ export const pipelinesModule: ServerModule = {
           : `the model server ${provider} failed for ${agent}: ${problem}`;
       const choices =
         agents.get(turn.agent_id).runtime === "antigravity"
-          ? "Use Fresh agent for a new Antigravity review."
+          ? turn.role === "worker"
+            ? "Cancel, inspect the worktree, index and HEAD, then start a new pass on a clean branch. No automatic rollback or retry."
+            : "Use Fresh agent for a new Antigravity review."
           : choicesOf(turn.role);
       return `stage ${turn.stage}: ${what}. ${choices}`;
     };
@@ -3430,6 +3522,66 @@ export const pipelinesModule: ServerModule = {
     );
 
     // A transport receipt must not wake the job. Only the same live prompt can finish this submission.
+    const prepareNativeWorker: Pipelines["prepareNativeWorker"] = async (caller, proposal) => {
+      const { run, turn } = requireOpenTurn(caller);
+      const signal = caller.promptSignal;
+      const model = stageOf(run, 0).model;
+      if (
+        !signal ||
+        !caller.requireCurrent ||
+        !model ||
+        !run.native_start ||
+        turn.native_digest !== run.native_start ||
+        turn.id !== proposal.turn ||
+        turn.role !== "worker" ||
+        turn.kind !== "task" ||
+        turn.attempts !== 1 ||
+        turn.stage_index !== 0
+      )
+        throw new Error("Missing scoped native worker");
+      const current = () => {
+        signal.throwIfAborted();
+        caller.requireCurrent?.();
+        const latest = requireRun(run.id);
+        if (
+          latest.state !== "running" ||
+          latest.paused_at !== null ||
+          latest.stage_index !== 0 ||
+          latest.worker_agent_id !== caller.agentId ||
+          latest.native_start !== run.native_start ||
+          latest.head_id ||
+          latest.review_invalid ||
+          !ordinaryAsking(latest.asking_agent_id, latest.workspace_id) ||
+          liveModelOf(caller.agentId) !== model
+        )
+          throw new Error("Stale native worker attempt");
+      };
+      current();
+      const input = await pinnedWorker(run);
+      const snapshot = await gateSnapshot(run, true);
+      if (!snapshot || snapshot.head !== input.head)
+        throw new Error("Missing native gate definitions");
+      const commit = await input.apply(proposal, signal, current);
+      await requireNativePipeline(run);
+      if (!isDeepStrictEqual(snapshot, await gateSnapshot(run, true)))
+        throw new Error("Native gate definitions changed");
+      return () => {
+        current();
+        const head = commit();
+        current();
+        host.store.transaction(() => {
+          host.store.run(
+            "UPDATE pipelines_runs SET head_id = ?, gate_snapshot = ? WHERE id = ?",
+            head,
+            JSON.stringify({ ...snapshot, head }),
+            run.id,
+          );
+          const { turn, summary, tests } = proposal;
+          recordReport(caller, { turn, summary, tests }, true, model, null);
+        });
+      };
+    };
+
     const nativeReports = new WeakMap<AbortSignal, () => Promise<() => void>>();
     const report = async (
       caller: BridgeCaller,
@@ -3454,6 +3606,7 @@ export const pipelinesModule: ServerModule = {
       if (open && stageOf(requireRun(open.run_id), open.stage_index).runtime === "antigravity") {
         const signal = caller.promptSignal;
         if (
+          open.role === "worker" ||
           !caller.requireCurrent ||
           !signal ||
           nativeReports.has(signal) ||
@@ -3550,7 +3703,7 @@ export const pipelinesModule: ServerModule = {
           stageOf(run, row.stage_index).runtime &&
           (run.review_invalid ||
             !row.native_digest ||
-            row.native_digest !== prOf(run)?.digest ||
+            row.native_digest !== (row.role === "worker" ? run.native_start : prOf(run)?.digest) ||
             model !== liveModelOf(row.agent_id))
         )
           throw new ApiError(409, "stale_review", "Native review changed before settlement");
@@ -4148,6 +4301,24 @@ export const pipelinesModule: ServerModule = {
           "native_proof_unsupported",
           "Native review cannot inspect regression proof artifacts. Use Pi review for bug fixes.",
         );
+      const nativeWorker = entry.stages[0]?.runtime && !only ? entry.stages[0] : undefined;
+      if (
+        nativeWorker &&
+        (request.workerModel !== undefined ||
+          laneLookup?.(workspaceId) ||
+          !ordinaryAsking(askingAgentId, workspaceId))
+      )
+        throw new ApiError(
+          422,
+          "bad_pipeline",
+          "Native workers require an ordinary workspace pipeline without a worker model override",
+        );
+      if (previous?.native_start && entry.stages[0]?.worker === "reuse")
+        throw new ApiError(
+          422,
+          "bad_pipeline",
+          "Native workers cannot be reused. Choose a fresh implementation pipeline.",
+        );
       const eligible = supportsReview(entry.stages, !!request.bugFix);
       if (previous) requireCorrectionCoverage(previous, entry.stages, eligible);
       const recoveryAllowed =
@@ -4166,6 +4337,8 @@ export const pipelinesModule: ServerModule = {
       );
       const conflict = verifiedConflict?.target;
       const legacyEvidence = verifiedConflict?.legacy;
+      if (nativeWorker && conflict)
+        throw new ApiError(422, "bad_pipeline", "Use Pi for conflict repair");
       if (
         conflict &&
         (!eligible || only || request.previousRunId || request.testsFrom || entry.id === "revise")
@@ -4227,6 +4400,7 @@ export const pipelinesModule: ServerModule = {
         fixBase = (await ops?.head(location)) ?? null;
       }
       const reuse =
+        !nativeWorker &&
         !only &&
         previous?.worker_agent_id &&
         !request.freshWorker &&
@@ -4465,6 +4639,20 @@ export const pipelinesModule: ServerModule = {
       const legacyProvider = legacyOffer
         ? projects.vcsFor(await projects.get(workspace.projectId))
         : undefined;
+      let nativeStart: string | null = null;
+      if (nativeWorker?.file) {
+        try {
+          nativeStart = (
+            await workerInput(nativeServices, workspaceId, nativeWorker.file, request.brief)
+          ).pin;
+        } catch {
+          throw new ApiError(
+            422,
+            "native_worker_unavailable",
+            "Native worker needs a clean new Git worktree, eligible committed source and declared reading, and mandatory check and test actions. Use Pi otherwise.",
+          );
+        }
+      }
       const runId = host.store.transaction(() => {
         request.requireCurrent?.();
         requireNoActiveRun(workspace.id);
@@ -4598,6 +4786,12 @@ export const pipelinesModule: ServerModule = {
           reuse ? 1 : 0,
           contributors.size ? JSON.stringify([...contributors]) : null,
         );
+        if (nativeStart)
+          host.store.run(
+            "UPDATE pipelines_runs SET native_start = ? WHERE id = ?",
+            nativeStart,
+            id,
+          );
         if (!legacyOffer) {
           recovery?.started(id);
           host.jobs.start(STAGE_JOB, { runId: id, stageIndex }, { key: workspace.id });
@@ -4741,10 +4935,13 @@ export const pipelinesModule: ServerModule = {
           stage: row.stage_index,
           role: row.role,
           attempt: row.attempts,
+          ...(run.native_start &&
+            row.role === "worker" && { workerFile: stageOf(run, 0).file as string }),
           reported: row.report !== null,
         };
       },
       report,
+      prepareNativeWorker,
       async prepareNativeReport(signal) {
         signal.throwIfAborted();
         const prepare = nativeReports.get(signal);
@@ -4920,6 +5117,12 @@ export const pipelinesModule: ServerModule = {
      */
     const retryRun = async (runId: string, column: "retry_error" | "error") => {
       const run = requireRun(runId);
+      if (run.native_start && run.stage_index === 0)
+        throw new ApiError(
+          409,
+          "native_worker_spent",
+          "Cancel, inspect the worktree and start a new pass. Native workers cannot retry.",
+        );
       if (waitingRecheck(run))
         throw new ApiError(409, "recheck_required", "Use Recheck test or Cancel");
       const job = host.jobs

@@ -1,0 +1,279 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  writeSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import type { Actions } from "@pi-spore/mod-actions/server";
+import type { Projects } from "@pi-spore/mod-projects/server";
+import type { Workspaces } from "@pi-spore/mod-workspaces/server";
+import type { Exec } from "@pi-spore/module-api";
+import { containsCredentialPattern, type NativeWorkerReport } from "@pi-spore/shared";
+import Type from "typebox";
+import { Check } from "typebox/value";
+import { projectInstructions } from "./native-review.js";
+
+const oid = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
+const unsafe = () =>
+  new Error(
+    "Native worker needs a clean, unchanged Git worktree on its assigned branch and an eligible tracked text file",
+  );
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+// Walk from a pinned directory descriptor. Never create a file or truncate before comparing its bytes.
+function source(
+  cwd: string,
+  path: string,
+  expected: string,
+  replacement?: { identity: string; next: string },
+) {
+  const parts = path.split("/");
+  if (parts.some((part) => !/^[\w-][\w.-]*$/.test(part))) throw unsafe();
+  const name = parts.pop();
+  const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const descriptors = [openSync(cwd, directory)];
+  const child = (part: string) => `/proc/self/fd/${descriptors.at(-1)}/${part}`;
+  try {
+    for (const part of parts) {
+      descriptors.push(openSync(child(part), directory));
+      if (lstatSync(child(".git"), { throwIfNoEntry: false })) throw unsafe();
+    }
+    if (!name || !lstatSync(child(name)).isFile()) throw unsafe();
+    const fd = openSync(
+      child(name),
+      constants.O_NOFOLLOW |
+        constants.O_NONBLOCK |
+        (replacement === undefined ? constants.O_RDONLY : constants.O_RDWR),
+    );
+    descriptors.push(fd);
+    const stat = fstatSync(fd, { bigint: true });
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1n ||
+      stat.mode & 0o7111n ||
+      stat.size > 65536n ||
+      !readFileSync(fd).equals(Buffer.from(expected))
+    )
+      throw unsafe();
+    const identity = `${stat.dev}:${stat.ino}`;
+    if (replacement !== undefined) {
+      if (replacement.identity !== identity) throw unsafe();
+      const bytes = Buffer.from(replacement.next);
+      if (writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) throw unsafe();
+      ftruncateSync(fd, bytes.length);
+    }
+    return identity;
+  } finally {
+    for (const fd of descriptors.reverse()) closeSync(fd);
+  }
+}
+
+export async function workerInput(
+  {
+    projects,
+    workspaces,
+    actions,
+    exec,
+  }: { projects: Projects; workspaces: Workspaces; actions: Actions; exec: Exec },
+  workspaceId: string,
+  path: string,
+  brief: string,
+) {
+  const workspace = workspaces.get(workspaceId);
+  const { path: cwd, line, base } = workspace;
+  const project = await projects.get(workspace.projectId);
+  const evidence = projects.vcsFor(project).evidence;
+  const protection = await workspaces.checkoutProtection(project, workspaceId);
+  if (
+    workspace.isolation !== "new" ||
+    !evidence ||
+    !protection.identity ||
+    !line ||
+    !base ||
+    line === base ||
+    !/^[\w][\w./-]*$/.test(base)
+  )
+    throw unsafe();
+  const git = (args: string[], input?: string) => {
+    try {
+      return execFileSync(
+        "git",
+        [
+          "--no-replace-objects",
+          "--no-lazy-fetch",
+          "--literal-pathspecs",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.ignoreStat=false",
+          ...args,
+        ],
+        {
+          cwd,
+          input: input ?? "",
+          encoding: "utf8",
+          timeout: 5000,
+          maxBuffer: 8 * 1024 * 1024,
+          stdio: ["pipe", "pipe", "ignore"],
+          env: {
+            PATH: process.env.PATH,
+            HOME: process.env.HOME,
+            GIT_TERMINAL_PROMPT: "0",
+            GIT_OPTIONAL_LOCKS: "0",
+          },
+        },
+      ).replace(/\n$/, "");
+    } catch {
+      throw unsafe();
+    }
+  };
+  const object = (args: string[], input?: string) => {
+    const value = git(args, input);
+    if (!Check(oid, value)) throw unsafe();
+    return value;
+  };
+  const read = async (name: string) => {
+    const file = await evidence.inspect(project, workspace, protection, {
+      workspaceId,
+      scope: "source",
+      path: name,
+    });
+    if (!("text" in file) || containsCredentialPattern(file.text)) throw unsafe();
+    return file;
+  };
+  const { head, text } = await read(path);
+  if (!Check(oid, head) || Buffer.byteLength(text) > 65536 || containsCredentialPattern(brief))
+    throw unsafe();
+  const instructions = await projectInstructions(exec, cwd, head, [path]);
+  for (const file of instructions) {
+    const checked = await read(file.name);
+    if (checked.head !== head || checked.text !== file.text) throw unsafe();
+  }
+  const packet = JSON.stringify({ brief, instructions, head, path, text });
+  if (Buffer.byteLength(packet) > 512 * 1024)
+    throw new Error("Native worker packet exceeds 512 KiB");
+  const definitions = await actions.list(workspaceId);
+  const checks = ["check", "test"].map((name) => {
+    const action = definitions.find((candidate) => candidate.name === name);
+    if (!action || action.localOnly)
+      throw new Error(`Native worker needs mandatory project action ${name}`);
+    return { name, expectedHash: actions.hash(action) };
+  });
+  const ref = `refs/heads/${line}`;
+  const baseId = object(["rev-parse", "--verify", `${base}^{commit}`]);
+  const admin = git(["rev-parse", "--absolute-git-dir"]);
+  const blob = object(["hash-object", "--stdin"], text);
+  const identity = source(cwd, path, text);
+  const pin = hash(
+    JSON.stringify([packet, checks, ref, base, baseId, admin, protection, identity]),
+  );
+  const verify = (expectedHead: string, expectedText: string, dirty: boolean) => {
+    const current = workspaces.get(workspaceId);
+    if (
+      current.state !== "active" ||
+      current.path !== cwd ||
+      current.line !== line ||
+      current.base !== base ||
+      realpathSync(cwd) !== cwd ||
+      evidence.identity(cwd) !== protection.identity ||
+      dirname(admin) !== join(project.path, ".git", "worktrees") ||
+      realpathSync(admin) !== admin ||
+      git(["rev-parse", "--absolute-git-dir"]) !== admin ||
+      [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-apply",
+        "rebase-merge",
+        "sequencer",
+        "index.lock",
+      ].some((name) => lstatSync(join(admin, name), { throwIfNoEntry: false })) ||
+      git(["symbolic-ref", "--no-recurse", "HEAD"]) !== ref ||
+      object(["rev-parse", "--verify", "HEAD"]) !== expectedHead ||
+      object(["rev-parse", "--verify", `${base}^{commit}`]) !== baseId ||
+      git(["check-attr", "filter", "--", path]) !== `${path}: filter: unspecified` ||
+      git(["ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--", path]) !== "" ||
+      git(["ls-files", "-v", "-z"])
+        .split("\0")
+        .some((entry) => entry && !entry.startsWith("H ")) ||
+      git([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      ]) !== (dirty ? ` M ${path}\0` : "") ||
+      git(["ls-tree", head, "--", path]) !== `100644 blob ${blob}\t${path}` ||
+      source(cwd, path, expectedText) !== identity
+    )
+      throw unsafe();
+  };
+  verify(head, text, false);
+  return {
+    pin,
+    packet,
+    head,
+    async apply(proposal: NativeWorkerReport, signal: AbortSignal, current: () => void) {
+      const next = proposal.text;
+      if (
+        proposal.path !== path ||
+        text === next ||
+        !next.trim() ||
+        !next.isWellFormed() ||
+        Buffer.byteLength(next) > 65536 ||
+        containsCredentialPattern(next)
+      )
+        throw unsafe();
+      verify(head, text, false);
+      current();
+      source(cwd, path, text, { identity, next });
+      for (const { name, expectedHash } of checks) {
+        const started = await actions.start(workspaceId, name, "pipeline", {
+          key: `native:${proposal.turn}:${name}`,
+          expectedHash,
+          signal,
+          requireCurrent: current,
+          checkGate: async () => verify(head, next, true),
+        });
+        if ((await actions.wait(started.id)).status !== "succeeded")
+          throw new Error(`Pre-commit ${name} failed`);
+      }
+      const checked = await read(path);
+      if (checked.head !== head || checked.text !== next) throw unsafe();
+      return () => {
+        verify(head, next, true);
+        current();
+        // Build from the checked bytes, not from a pathspec or a checkout-supplied clean filter.
+        const replacement = object(["hash-object", "-w", "--stdin"], next);
+        git(["update-index", "--cacheinfo", `100644,${replacement},${path}`]);
+        const tree = object(["write-tree"]);
+        if (
+          git(["diff-tree", "--no-renames", "--no-abbrev", "-r", head, tree]) !==
+          `:100644 100644 ${blob} ${replacement} M\t${path}`
+        )
+          throw unsafe();
+        const commit = object(["commit-tree", tree, "-p", head, "-m", `Update ${path}`]);
+        current();
+        if (
+          git(["symbolic-ref", "--no-recurse", "HEAD"]) !== ref ||
+          git(["rev-parse", "--absolute-git-dir"]) !== admin ||
+          source(cwd, path, next) !== identity
+        )
+          throw unsafe();
+        git(["update-ref", "--no-deref", ref, commit, head]);
+        verify(commit, next, false);
+        return commit;
+      };
+    },
+  };
+}

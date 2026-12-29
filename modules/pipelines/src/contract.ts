@@ -4,6 +4,7 @@ import type {
   AnswerStageRequest,
   AskStageRequest,
   LatestPipeline,
+  NativeWorkerReport,
   PipelineRun,
   PipelineTurn,
   PrReviewEvidence,
@@ -229,6 +230,7 @@ export interface Pipelines {
         stage: number;
         role: PipelineTurn["role"];
         attempt: number;
+        workerFile?: string;
         reported: boolean;
       }
     | undefined;
@@ -246,6 +248,7 @@ export interface Pipelines {
     keyed?: boolean,
   ): Promise<{ turn: PipelineTurn }>;
   prepareNativeReport(signal: AbortSignal): Promise<() => void>;
+  prepareNativeWorker(caller: BridgeCaller, proposal: NativeWorkerReport): Promise<() => void>;
   /**
    * A stage agent outside a lane asks the chat that started its run, and the pipeline's `await` step waits
    * for the answer. Read-only callers may ask. Throws 403 `not_a_stage` when the caller is not a stage agent; 403

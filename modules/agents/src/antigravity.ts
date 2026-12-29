@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import { NativeReviewReport } from "@pi-spore/shared";
+import {
+  containsCredentialPattern,
+  NativeReviewReport,
+  NativeWorkerReport,
+} from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
 import { Check } from "typebox/value";
 import type { Workbench } from "./contract.js";
@@ -55,7 +59,7 @@ const operation = Type.Object(
   },
   { additionalProperties: false },
 );
-const call = Type.Object({ name: Type.Literal("report"), arguments: NativeReviewReport });
+const call = Type.Object({ name: Type.Literal("report"), arguments: object });
 
 function requireValue<S extends TSchema>(
   schema: S,
@@ -96,7 +100,8 @@ function session(
     | undefined;
   let settingEffort = false;
   let confirmed = false;
-  let approved: NativeReviewReport | undefined;
+  let approved: NativeReviewReport | NativeWorkerReport | undefined;
+  let workerFile: string | undefined;
   let prompted = false;
   let submitted = false;
   let received = false;
@@ -109,7 +114,10 @@ function session(
   const exited = Promise.withResolvers<void>();
   const calls = new Map<string, { kind: string; raw?: unknown; done: boolean }>();
   const expected = { model, thought_level: "low", mode: "default" };
-  const timer = setTimeout(() => fail("Antigravity review timed out"), 180_000);
+  const timer = setTimeout(
+    () => fail(workerFile ? "Antigravity worker timed out" : "Antigravity review timed out"),
+    180_000,
+  );
   timer.unref();
   function dispose() {
     disposed ??= peer.dispose();
@@ -163,16 +171,25 @@ function session(
     )
       throw new Error(denied);
     const { Arguments } = requireValue(operation, toolCall.rawInput, denied);
-    const args = requireValue(
-      NativeReviewReport,
-      typeof Arguments === "string" ? parse(Arguments) : Arguments,
-      denied,
-    );
+    const value = typeof Arguments === "string" ? parse(Arguments) : Arguments;
+    const args = workerFile
+      ? requireValue(NativeWorkerReport, value, denied)
+      : requireValue(NativeReviewReport, value, denied);
+    if (
+      "path" in args &&
+      (preceding.raw == null ||
+        args.path !== workerFile ||
+        !args.text.isWellFormed() ||
+        !args.text.trim() ||
+        Buffer.byteLength(args.text) > 65536 ||
+        containsCredentialPattern(JSON.stringify(args)))
+    )
+      throw new Error(denied);
     if (preceding.raw != null && !isDeepStrictEqual(preceding.raw, toolCall.rawInput))
       throw new Error(denied);
-    if (args.turn !== wire.review?.turn || peer.containsCredential(JSON.stringify(args)))
+    if (args.turn !== wire.submission?.turn || peer.containsCredential(JSON.stringify(args)))
       throw new Error(denied);
-    wire.review.requireCurrent();
+    wire.submission.requireCurrent();
     approved = args;
     preceding.raw = toolCall.rawInput;
     emit({ kind: "text", chunk: " Submitting report." });
@@ -306,7 +323,7 @@ function session(
       await response,
       "Antigravity did not finish normally",
     );
-    if (!received || !wire.review) throw new Error("Antigravity ended without a scoped report");
+    if (!received || !wire.submission) throw new Error("Antigravity ended without a scoped report");
     if ([...calls.values()].some((call) => !call.done))
       throw new Error("Antigravity ended with an unfinished tool");
     await bounded(peer.beginClose());
@@ -321,13 +338,19 @@ function session(
     await dispose();
     if (failure) throw failure;
     try {
-      const commit = await bounded(wire.review.prepare());
+      if (workerFile)
+        emit({ kind: "text", chunk: " Checking proposal and running project checks." });
+      const commit = await bounded(wire.submission.prepare());
       signal.throwIfAborted();
-      // No await between publishing the verdict and ending this attempt.
+      // No await between recording the report and ending this attempt.
       commit();
       completed = true;
     } catch {
-      throw new Error("Antigravity review rejected: stale revision, attempt or report");
+      throw new Error(
+        workerFile
+          ? "Antigravity worker stopped: unsafe or stale proposal, failed check/test or Git error. Inspect Actions and the working tree, index and HEAD."
+          : "Antigravity review rejected: stale revision, attempt or report",
+      );
     }
     clearTimeout(timer);
     emit({
@@ -336,7 +359,12 @@ function session(
         role: "assistant",
         provider: "antigravity",
         model,
-        content: [{ type: "text", text: "Review submitted." }],
+        content: [
+          {
+            type: "text",
+            text: workerFile ? "Implementation committed for review." : "Review submitted.",
+          },
+        ],
       },
     });
     emit({ kind: "finished", outcome: "completed" });
@@ -347,8 +375,9 @@ function session(
       return !failure;
     },
     async ready(workbench) {
-      if (!workbench?.review) throw new Error("Missing scoped review workbench");
+      if (!workbench?.submission) throw new Error("Missing scoped native workbench");
       wire = workbench;
+      workerFile = workbench.submission.workerFile;
       const startup = reviewProcess(
         root,
         command,
@@ -396,14 +425,22 @@ function session(
       };
     },
     async prompt({ text }) {
-      if (prompted || !confirmed || !wire.review || !text.includes(`Turn: ${wire.review.turn}\n`))
-        throw new Error("Wrong Antigravity review turn");
-      wire.review.requireCurrent();
+      if (
+        prompted ||
+        !confirmed ||
+        !wire.submission ||
+        !text.includes(`Turn: ${wire.submission.turn}\n`)
+      )
+        throw new Error("Wrong Antigravity stage turn");
+      wire.submission.requireCurrent();
       prompted = true;
       emit({ kind: "started" });
       emit({
         kind: "stream",
-        message: { role: "assistant", content: [{ type: "text", text: "Reviewing " }] },
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: workerFile ? "Implementing " : "Reviewing " }],
+        },
       });
       void finish(request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })).catch(
         (error) => fail((error as Error).message),
@@ -411,12 +448,12 @@ function session(
       return "started";
     },
     async cancel() {
-      fail("Antigravity review cancelled");
+      fail("Antigravity stage cancelled");
       await disposed;
     },
     async stop() {
       clearTimeout(timer);
-      if (!completed) fail("Antigravity review stopped");
+      if (!completed) fail("Antigravity stage stopped");
       await disposed;
       if (!failure) emit({ kind: "exit", reason: "Stopped" });
     },
@@ -435,7 +472,7 @@ export function antigravity(root: string, command?: ReviewCommand): Runtime {
     async history(ref, purpose) {
       const id = /^antigravity:([a-z0-9-]+):low$/.exec(ref)?.[1];
       if (!id || purpose === "resume" || purpose === "fork")
-        throw new Error("Cannot resume an Antigravity review");
+        throw new Error("Cannot resume an Antigravity stage");
       return {
         messages: [],
         branch: [],

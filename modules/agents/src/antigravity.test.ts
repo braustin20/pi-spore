@@ -26,7 +26,7 @@ it.each(["startup", "commit"])(
     const dispose = vi.fn(async () => {});
     const events: SessionEvent[] = [];
     const review = { turn, requireCurrent: vi.fn(), prepare: vi.fn(() => prepared.promise) };
-    const wire = Object.assign(async () => json({ id: 1, result: {} }), { review });
+    const wire = Object.assign(async () => json({ id: 1, result: {} }), { submission: review });
     vi.spyOn(transport, "reviewProcess").mockImplementation(async (_root, _command, callbacks) => {
       await start.promise;
       return {

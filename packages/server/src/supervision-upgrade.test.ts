@@ -349,7 +349,7 @@ it("retires legacy supervision state cleanly across repeated restarts while pres
     ).count;
   expect(migrationCount("attention")).toBe(14);
   expect(migrationCount("github-pr")).toBe(22);
-  expect(migrationCount("pipelines")).toBe(44);
+  expect(migrationCount("pipelines")).toBe(45);
 
   db.exec(`
       DELETE FROM core_migrations WHERE module = 'supervision-retired';

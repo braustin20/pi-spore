@@ -4,7 +4,13 @@ import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { NATIVE_REVIEW_RULES, NativeReviewReport, StageRole } from "@pi-spore/shared";
+import {
+  NATIVE_REVIEW_RULES,
+  NATIVE_WORKER_RULES,
+  NativeReviewReport,
+  NativeWorkerReport,
+  StageRole,
+} from "@pi-spore/shared";
 import {
   BridgeClient,
   type BridgeEnv,
@@ -71,7 +77,8 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     const stage = stageRole && pipelines.stageTurn(caller);
     if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
     const native = agent.runtime === "antigravity";
-    if (native && (!stage || stage.role === "worker")) stale();
+    const workerFile = native && stage?.role === "worker" ? stage.workerFile : undefined;
+    if (native && (!stage || (stage.role === "worker" && !workerFile))) stale();
     const run = runs.runOf(workspaceId);
     const lane = runs.laneOf(workspaceId);
     const coordinator = !!run && kind === "worker";
@@ -129,7 +136,9 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     let terminal: string | undefined;
     const token = host.agentTokens.issue({
       ...caller,
-      ...(kind === "side" || (stageRole && stageRole !== "worker") ? { readOnly: true } : {}),
+      ...(native || kind === "side" || (stageRole && stageRole !== "worker")
+        ? { readOnly: true }
+        : {}),
       requireCurrent: () => requireCurrent(terminal !== undefined),
       promptSignal: signal,
     });
@@ -152,7 +161,11 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
             return;
           tools.set(tool.name, {
             ...tool,
-            parameters: native ? NativeReviewReport : { ...tool.parameters, ...closed },
+            parameters: workerFile
+              ? NativeWorkerReport
+              : native
+                ? NativeReviewReport
+                : { ...tool.parameters, ...closed },
           });
         },
       },
@@ -163,11 +176,19 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (native && !tools.has("report")) stale();
     return connection(tools, {
       native,
+      workerFile,
+      prepareWorker: (proposal) =>
+        pipelines.prepareNativeWorker(
+          { ...caller, promptSignal: signal, requireCurrent },
+          proposal,
+        ),
       prepareReport: () => pipelines.prepareNativeReport(signal),
       instructions: () =>
-        native
-          ? NATIVE_REVIEW_RULES
-          : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
+        workerFile
+          ? NATIVE_WORKER_RULES
+          : native
+            ? NATIVE_REVIEW_RULES
+            : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
       signal,
       turn: stage?.turn,
       containsCredential: (json) => json.includes(token) || (!!evidence && json.includes(evidence)),
@@ -185,6 +206,8 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 
 interface Scope {
   native: boolean;
+  workerFile: string | undefined;
+  prepareWorker(proposal: NativeWorkerReport): Promise<() => void>;
   prepareReport(): Promise<() => void>;
   instructions(): string;
   signal: AbortSignal;
@@ -198,7 +221,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
   const prefix = `mcp:${randomUUID()}:`;
   let state: "new" | "initializing" | "ready" = "new";
   let executing = false;
-  let pending: (() => Promise<void>) | undefined;
+  let pending: (() => Promise<() => void>) | undefined;
   const wire: Workbench = async (message) => {
     if (typeof message !== "string") return error(null, -32600, "Invalid request");
     let request: unknown;
@@ -246,9 +269,11 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         return reply({
           tools: [...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
             name,
-            description: scope.native
-              ? "Submit the review once, then stop."
-              : [description, ...(promptGuidelines ?? [])].join("\n"),
+            description: scope.workerFile
+              ? "Submit one proposed replacement, then stop."
+              : scope.native
+                ? "Submit the review once, then stop."
+                : [description, ...(promptGuidelines ?? [])].join("\n"),
             inputSchema: parameters,
           })),
         });
@@ -276,10 +301,16 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         return result;
       };
       if (scope.native) {
-        pending = async () => {
-          const result = await execute();
-          if (result.isError || !result.terminate) stale();
-        };
+        if (scope.workerFile) {
+          if (!Check(NativeWorkerReport, args) || args.path !== scope.workerFile) return invalid();
+          pending = () => scope.prepareWorker(args);
+        } else {
+          pending = async () => {
+            const result = await execute();
+            if (result.isError || !result.terminate) stale();
+            return scope.prepareReport();
+          };
+        }
         return reply({
           content: [{ type: "text", text: "Report received pending normal completion. Stop now." }],
         });
@@ -302,14 +333,14 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
     }
   };
   if (scope.native && scope.turn)
-    wire.review = {
+    wire.submission = {
       turn: scope.turn,
+      ...(scope.workerFile && { workerFile: scope.workerFile }),
       requireCurrent: () => scope.authorize(prefix),
       async prepare() {
         if (!pending || executing) stale();
         executing = true;
-        await pending();
-        return scope.prepareReport();
+        return pending();
       },
     };
   return wire;

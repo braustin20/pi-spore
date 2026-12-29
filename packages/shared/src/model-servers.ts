@@ -18,9 +18,11 @@ const looksLikeJwt = (text: string) =>
     );
   });
 
+export const containsCredentialPattern = (text: string) =>
+  secretPatterns.some((pattern) => pattern.test(text)) || looksLikeJwt(text);
+
 const looksLikeSecret = (text: string) =>
-  secretPatterns.some((pattern) => pattern.test(text)) ||
-  looksLikeJwt(text) ||
+  containsCredentialPattern(text) ||
   (text.match(/[A-Za-z0-9+/=_]{32,}/g) ?? []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run));
 
 const closed = { additionalProperties: false };

@@ -100,7 +100,10 @@ for (const [configId, value] of [
 const prompt = await next();
 assert.equal(prompt.method, "session/prompt");
 const text = prompt.params.prompt[0].text;
-const packet = JSON.parse(text.split("Review packet (JSON):\n")[1]);
+const worker = text.includes("Worker packet (JSON):\n");
+const packet = JSON.parse(
+  text.split(worker ? "Worker packet (JSON):\n" : "Review packet (JSON):\n")[1],
+);
 const context = Object.fromEntries(
   [packet.instructions].flat().map(({ name, text }) => [name, text]),
 );
@@ -119,14 +122,36 @@ if (scenario === "policy")
     }),
   );
 assert.equal(packet.brief, "Build the thing");
-assert.match(packet.diff, /\+bad change/);
-assert.match(packet.revision.to, /^[0-9a-f]{40}$/);
-const args = {
-  turn: text.match(/Turn: (\S+)/)[1],
-  summary: ambient.length ? `Unexpected ambient tools: ${ambient.join(", ")}` : "Checked the patch",
-  verdict: "approve",
-  findings: [],
-};
+if (worker) {
+  assert.ok(text.includes(rules));
+  assert.match(rules, /replacement text/);
+  assert.equal(packet.path, "a.txt");
+  assert.equal(packet.text, "bad change\n");
+  assert.equal(tools[0].inputSchema.properties.verdict, undefined);
+  assert.match(packet.head, /^[0-9a-f]{40}$/);
+} else {
+  assert.match(packet.diff, scenario === "worker-native" ? /\+fixed change/ : /\+bad change/);
+  assert.match(packet.revision.to, /^[0-9a-f]{40}$/);
+  if (scenario === "worker-native") writeFileSync(`${sync}/reviewed`, packet.revision.to);
+}
+const turn = text.match(/Turn: (\S+)/)[1];
+const args = worker
+  ? {
+      turn,
+      path: scenario === "worker-path" ? "../escape.txt" : packet.path,
+      text: "fixed change\n",
+      summary: "Replaced the line",
+      tests: [],
+      ...(scenario === "worker-verdict" && { verdict: "approve" }),
+    }
+  : {
+      turn,
+      summary: ambient.length
+        ? `Unexpected ambient tools: ${ambient.join(", ")}`
+        : "Checked the patch",
+      verdict: "approve",
+      findings: [],
+    };
 const update = (update) => send({ method: "session/update", params: { sessionId, update } });
 update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Approved" } });
 const finish = () => send({ id: prompt.id, result: { stopReason: "end_turn" } });
@@ -185,7 +210,7 @@ if (scenario === "changed-args") args.summary = "substitution";
 mcp(3, "tools/call", { name: "report", arguments: args });
 assert.ok((await response()).result.content);
 update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
-if (scenario === "crash") process.exit(2);
+if (scenario === "crash" || scenario === "worker-crash") process.exit(2);
 if (scenario === "fresh" && !existsSync(`${sync}/first`)) {
   writeFileSync(`${sync}/first`, "");
   process.exit(2);
@@ -198,7 +223,11 @@ if (scenario === "duplicate") {
   mcp(4, "tools/call", { name: "report", arguments: args });
   await response();
 }
-if (scenario !== "after-end" && scenario !== "sandbox") {
+if (
+  scenario !== "after-end" &&
+  scenario !== "sandbox" &&
+  (worker || scenario !== "worker-native")
+) {
   const release = new Promise((resolve) => {
     const watcher = watch(sync, (_, name) => {
       if (name === "release") {
@@ -207,7 +236,7 @@ if (scenario !== "after-end" && scenario !== "sandbox") {
       }
     });
   });
-  writeFileSync(`${sync}/receipt`, packet.revision.to);
+  writeFileSync(`${sync}/receipt`, worker ? packet.head : packet.revision.to);
   await release;
 }
 async function crashRelay() {

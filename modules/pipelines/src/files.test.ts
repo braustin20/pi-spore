@@ -59,10 +59,21 @@ const refusal = (text: string, source: "user" | "project" = "user", name = "p") 
 };
 
 describe("pipeline files", () => {
-  it("reserves native runtime selection for explicitly pinned user review stages", () => {
+  it("reserves native runtime selection for explicitly pinned user stages", () => {
     const native = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
     const review = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\n${native}`;
-    expect(refusal(implementOnly("p", native))).toContain("not allowed on a worker");
+    expect(refusal(implementOnly("p", native))).toContain("explicit file");
+    const worker = implementOnly("p", `${native}\nfile = "src/thing.ts"`);
+    expect(refusal(worker)).toContain("independent review");
+    expect(refusal(worker, "project")).toContain("model is not allowed");
+    for (const path of [
+      "../escape.ts",
+      ".git/hooks/post-commit.js",
+      "token.txt",
+      "src/settings.ts",
+      "vite.config.ts",
+    ])
+      expect(refusal(worker.replace("src/thing.ts", path))).toContain("safe source file");
     expect(refusal(review, "project")).toContain("model is not allowed");
     expect(refusal(review.replace("antigravity/", "pi/"))).toContain("native review needs");
     expect(refusal(review.replace('effort = "low"', 'tier = "route"'))).toContain(

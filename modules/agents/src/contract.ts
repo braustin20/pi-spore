@@ -184,8 +184,13 @@ export interface PeerDeliveryHooks {
 /** A local MCP connection: one JSON-RPC message in, one response (none for a notification). */
 export interface Workbench {
   (message: string): Promise<string | undefined>;
-  /** Native review holds one report until the session finishes normally. */
-  review?: { turn: string; requireCurrent(): void; prepare(): Promise<() => void> };
+  /** Native stages hold one submission until the session finishes normally. */
+  submission?: {
+    turn: string;
+    workerFile?: string;
+    requireCurrent(): void;
+    prepare(): Promise<() => void>;
+  };
 }
 
 export type OpenWorkbench = (
