@@ -143,6 +143,7 @@ export async function nativeCheckout(
       throw unsafe();
   };
   const git = async (args: string[], input?: string) => {
+    const binary = isolated && args[0] === "cat-file" && args[1] === "--batch";
     guard();
     const timeout = attempt
       ? Math.min(5000, Math.floor(attempt.deadline - performance.now()))
@@ -165,7 +166,7 @@ export async function nativeCheckout(
         ],
         {
           cwd,
-          encoding: "utf8",
+          encoding: binary ? "latin1" : "utf8",
           timeout,
           signal: attempt?.signal,
           killSignal: "SIGKILL",

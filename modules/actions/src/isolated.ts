@@ -3,47 +3,86 @@ import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { reviewLibraries } from "@pi-spore/module-api/node";
+import { npmTools, reviewLibraries } from "@pi-spore/module-api/node";
 import type { ActionView } from "@pi-spore/shared";
 import type { ProvidedAction } from "./contract.js";
+import { npmInput, verifyArchive } from "./npm-input.js";
 
 const runner = "/usr/bin/systemd-run";
 function command(action: ActionView) {
   const { run } = action;
-  if (
-    action.source === "default" ||
-    action.shell ||
-    !Array.isArray(run) ||
-    run[0] !== "node" ||
-    !run[1] ||
-    run
-      .slice(1)
-      .some(
-        (arg, i) =>
-          !(i === 0 && ["--test", "--check"].includes(arg)) &&
-          !/^(?:[\w-]+\/)*[\w][\w.-]*$/.test(arg),
-      )
-  )
-    throw new Error(
-      `Isolated ${action.name} requires a project argv action: node [--check|--test] file... (offline, no installed dependencies)`,
-    );
-  return run.slice(1);
+  if (action.source !== "default" && !action.shell && Array.isArray(run)) {
+    if (
+      run[0] === "node" &&
+      run[1] &&
+      run
+        .slice(1)
+        .every(
+          (arg, i) =>
+            (i === 0 && ["--test", "--check"].includes(arg)) ||
+            /^(?:[\w-]+\/)*[\w][\w.-]*$/.test(arg),
+        )
+    )
+      return { npm: false, run };
+    let i = 0;
+    if (run[0] === "env") {
+      i++;
+      while (run[i] === "-u" && /^PI_SPORE_[A-Z_]+$/.test(run[i + 1] ?? "")) i += 2;
+      if (i === 1) throw new Error("Isolated env permits only PI_SPORE unsets");
+    }
+    const script = run.slice(i).join(" ");
+    if (
+      action.source === "project file" &&
+      !run.some((arg) => /\s/.test(arg)) &&
+      ((action.name === "check" && script === "npm run check") ||
+        (action.name === "test" && script === "npm test"))
+    )
+      return { npm: true, run };
+  }
+  throw new Error(
+    `Isolated ${action.name} requires a project argv action: node [--check|--test] file..., npm run check or npm test`,
+  );
 }
-async function sandbox(signal: AbortSignal) {
-  return [
+
+// Bootstrap before project code runs. No shell expansion, and npm replaces this process.
+const unpack = `
+process.on('uncaughtException', () => { console.error('Isolated npm preparation failed'); process.exit(125); });
+const fs = require('node:fs');
+const [expected,build,...argv] = process.argv.slice(1);
+const hash = require('node:crypto').createHash('sha256');
+fs.createReadStream('/inputs.tar').on('data', chunk=>hash.update(chunk)).on('end',()=>{
+ if (hash.digest('hex') !== expected) throw Error('Changed npm archive');
+ fs.cpSync('/src','/work',{recursive:true});
+ fs.writeFileSync('/tmp/.gitconfig','[user]\\n name = Sandbox\\n email = sandbox@example.invalid\\n');
+ require('node:child_process').execFileSync('/usr/bin/tar',['-xf','/inputs.tar','-C','/'],{stdio:'inherit'});
+ if (build === 'tsc') {
+   console.log('Building test inputs: tsc -b');
+   require('node:child_process').execFileSync('/work/node_modules/.bin/tsc',['-b'],{stdio:'inherit'});
+ }
+ process.execve('/usr/bin/'+argv[0],argv,process.env);
+});`;
+
+async function sandbox(
+  signal: AbortSignal,
+  home: string,
+  project: string,
+  npm: boolean,
+  pin?: string,
+) {
+  const base = [
     "--user",
     "--scope",
     "--quiet",
     "-p",
-    "TasksMax=64",
+    npm ? "TasksMax=4096" : "TasksMax=64",
     "-p",
-    "MemoryMax=768M",
+    npm ? "MemoryMax=12G" : "MemoryMax=768M",
     "-p",
     "MemorySwapMax=0",
     "-p",
-    "CPUQuota=200%",
+    npm ? "CPUQuota=2400%" : "CPUQuota=200%",
     "-p",
-    "RuntimeMaxSec=320",
+    npm ? "RuntimeMaxSec=620" : "RuntimeMaxSec=320",
     "--",
     "/usr/bin/bwrap",
     "--die-with-parent",
@@ -57,7 +96,7 @@ async function sandbox(signal: AbortSignal) {
     "--dev",
     "/dev",
     "--size",
-    "67108864",
+    npm ? "2147483648" : "67108864",
     "--tmpfs",
     "/tmp",
     "--setenv",
@@ -66,59 +105,143 @@ async function sandbox(signal: AbortSignal) {
     "--setenv",
     "PATH",
     "/bin",
-    ...(await reviewLibraries(process.execPath, signal, false)),
-    "--ro-bind",
-    process.execPath,
-    "/bin/node",
   ];
+  if (!npm)
+    return {
+      args: [
+        ...base,
+        ...(await reviewLibraries(process.execPath, signal, false)),
+        "--ro-bind",
+        process.execPath,
+        "/bin/node",
+      ],
+    };
+  const profile = npmInput(home, project);
+  if (!profile || pin !== profile.pin)
+    throw new Error("Provision the pinned isolated npm profile for this project");
+  const tools = await npmTools(signal);
+  if (tools.hash !== profile.tools) throw new Error("Isolated npm toolchain changed");
+  const path = await verifyArchive(home, project, profile.archive, signal);
+  return {
+    archive: profile.archive,
+    build: profile.build,
+    args: [
+      ...base,
+      ...tools.args,
+      "--dir",
+      "/usr/share/git-core/templates/info",
+      "--proc",
+      "/proc",
+      "--ro-bind",
+      "/dev/null",
+      "/proc/cmdline",
+      "--tmpfs",
+      "/proc/sys",
+      "--symlink",
+      "usr/bin",
+      "/bin",
+      "--symlink",
+      "/npm/bin/npm-cli.js",
+      "/usr/bin/npm",
+      "--symlink",
+      "git",
+      "/usr/bin/git-upload-pack",
+      "--symlink",
+      "git",
+      "/usr/bin/git-receive-pack",
+      "--ro-bind",
+      path,
+      "/inputs.tar",
+      "--size",
+      "2147483648",
+      "--tmpfs",
+      "/work",
+      "--size",
+      "67108864",
+      "--tmpfs",
+      "/npm",
+      "--setenv",
+      "npm_config_offline",
+      "true",
+      "--setenv",
+      "npm_config_update_notifier",
+      "false",
+    ],
+  };
 }
-export async function checkIsolation(actions: ActionView[]) {
-  for (const action of actions) command(action);
-  try {
-    const signal = AbortSignal.timeout(10000);
-    await promisify(execFile)(
-      runner,
-      [...(await sandbox(signal)), "--", "/bin/node", "--version"],
-      { signal, cwd: "/", env: { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } },
-    );
-  } catch {
-    throw new Error(
-      "Isolated checks need Linux bubblewrap with user namespaces, standalone Node, GNU readelf and a systemd user manager with resource controls",
-    );
+export async function checkIsolation(
+  actions: ActionView[],
+  home: string,
+  project: string,
+  pin?: string,
+) {
+  const modes = new Set(actions.map((action) => command(action).npm));
+  for (const npm of modes) {
+    const signal = AbortSignal.timeout(30000);
+    const { args } = await sandbox(signal, home, project, npm, pin);
+    try {
+      await promisify(execFile)(runner, [...args, "--", "/bin/node", "--version"], {
+        signal,
+        cwd: "/",
+        env: { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR },
+      });
+    } catch {
+      throw new Error(
+        "Isolated checks need Linux bubblewrap with user namespaces, standalone Node, GNU readelf and a systemd user manager with resource controls",
+      );
+    }
   }
 }
 export function isolatedAction(
   action: ActionView,
-  files: ReadonlyMap<string, string>,
+  files: ReadonlyMap<string, string | Buffer>,
+  home: string,
+  project: string,
+  pin?: string,
 ): ProvidedAction["prepare"] {
-  const args = command(action);
-  return async ({ signal }) => {
-    const mounts = await sandbox(signal);
+  const { run, npm } = command(action);
+  return async ({ signal, log }) => {
+    const { args, archive, build } = await sandbox(signal, home, project, npm, pin);
     const root = await mkdtemp("/tmp/spore-check-");
     const cleanup = () => rmSync(root, { recursive: true, force: true });
     try {
       for (const [path, text] of files) {
         signal.throwIfAborted();
-        if (!path.split("/").every((part) => /^[\w-][\w.-]*$/.test(part)))
+        if (
+          path !== ".gitignore" &&
+          path !== ".nvmrc" &&
+          !path.split("/").every((part) => /^[\w-][\w.-]*$/.test(part))
+        )
           throw new Error("Unsafe snapshot path");
         const target = join(root, path);
         await mkdir(dirname(target), { recursive: true });
         await writeFile(target, text, { flag: "wx" });
       }
+      if (npm) log(`isolated npm profile ${pin} argv ${JSON.stringify(run)}\n`);
       return {
         argv: [
           runner,
-          ...mounts,
+          ...args,
           "--ro-bind",
           root,
-          "/work",
+          npm ? "/src" : "/work",
           "--chdir",
           "/work",
           "--",
           "/bin/node",
-          ...args,
+          ...(archive
+            ? ["-e", unpack, archive, build && action.name === "test" ? "tsc" : "none", ...run]
+            : run.slice(1)),
         ],
-        timeoutMs: 300000,
+        timeoutMs: npm ? 600000 : 300000,
+        ...(npm && {
+          after: async (code: number | null) => {
+            if (code === 125)
+              throw new Error(
+                "Isolated npm setup failed or command returned reserved exit code 125",
+              );
+          },
+        }),
         isolated: { cleanup },
       };
     } catch (error) {

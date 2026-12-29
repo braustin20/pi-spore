@@ -8,7 +8,7 @@ section, update this map in the same change.
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design, [default Ink theme](design.md#default-theme-ink), type, shape, layout, components, and accessibility.
 - [native-coding.md](native-coding.md): isolated Antigravity and Codex stages, per-CLI skill setup, unsupported
-  MCP resources, offline actions and review evidence.
+  MCP resources, pinned offline npm inputs, action verification and review evidence.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): shared loopback and CLI, remote setup, private transfer, HTTP examples,
   firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,
@@ -399,7 +399,9 @@ section, update this map in the same change.
 - [0276](decisions/0276-native-codex.md): Run one-shot Codex stages with isolated app-server and structured
   output. Accepted; amends 0273 and 0274; amended by 0277.
 - [0277](decisions/0277-isolated-native-coding.md): Mediate opt-in native coding and snapshot review.
-  Accepted; amends 0006, 0270, 0273, 0274, 0275 and 0276.
+  Accepted; amends 0006, 0270, 0273, 0274, 0275 and 0276; amended by 0278.
+- [0278](decisions/0278-isolated-npm-inputs.md): Pin offline npm inputs separately from native stages.
+  Accepted; amends 0277.
 
 ## Hermes operator docs
 

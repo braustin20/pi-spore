@@ -20,6 +20,7 @@ export interface GateActionSnapshot {
 
 export interface GateSnapshot {
   head: string;
+  npmPin?: string;
   actions: Record<string, GateActionSnapshot>;
 }
 

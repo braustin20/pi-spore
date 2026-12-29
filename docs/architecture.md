@@ -1041,8 +1041,12 @@ gates pass (ADR 0158, ADR 0265).
     proofs. Review pins in `pr_review` bind snapshot admission as well as the separate comparison digest.
     `modules/agents/src/native-skill.ts` verifies each runtime's own project-wiki file and stages only its
     bytes. Context7 and Unity MCP requests fail closed. `modules/actions/src/isolated.ts` runs commands in separate
-    networkless sandboxes, including pre-commit checks and downstream gates for isolated coding. These
-    actions neither use nor produce host verification stamps. A review-only run skips the worker's author
+    sandboxes without host networking, including pre-commit checks and downstream gates for isolated coding.
+    Direct Node uses a read-only tree. With a trusted project profile, `npm-input.ts` checks the offline
+    archive, `npmTools` pins the individual executables and libraries, and each npm action unpacks a fresh
+    writable build tree with private loopback. Admission and review pin the profile and approved public
+    fixtures. The gate snapshot includes the profile digest ([ADR 0278](decisions/0278-isolated-npm-inputs.md)).
+    Isolated actions neither use nor produce host verification stamps. A review-only run skips the worker's author
     and Unity checks but retains its gate isolation. One hour covers launch through settlement.
     The installation, model, completion, evidence and recovery rules below still apply. The inline packet,
     declared reading, report-only tools, host checks and three-minute limits below describe **stages without

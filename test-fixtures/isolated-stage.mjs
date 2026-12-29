@@ -12,6 +12,26 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   assert.equal(modes.includes("skill"), false);
   assert.equal(modes.includes("context7"), false);
   const read = async (op, args = {}) => JSON.parse(await call({ op, ...args }));
+  if (existsSync(`${sync}/npm`)) {
+    assert.match((await read("read", { path: "AGENTS.md" })).text, /AGENTS/);
+    assert.match((await read("read", { path: "docs/index.md" })).text, /architecture/);
+    const path = "docs/architecture.md";
+    const { next } = await read("read", { path });
+    assert.ok(next && (await read("read", { path, offset: next })).text);
+    assert.match((await read("list", { path: "modules/actions/" })).text, /runner.ts/);
+    assert.equal(JSON.parse((await read("git")).text).head, packet.head);
+    if (!worker) {
+      assert.match(packet.diff, /example.txt/);
+      assert.equal((await read("read", { path: "example.txt" })).text, "tested\n");
+      return { turn, summary: "Reviewed the change", verdict: "approve", findings: [] };
+    }
+    for (const action of ["check", "test"]) {
+      const result = await read("run", { action });
+      assert.ok(result.ok);
+    }
+    await call({ op: "write", path: "example.txt", text: "tested\n" });
+    return { turn, summary: "Tested the change", tests: [] };
+  }
   assert.match((await read("read", { path: "AGENTS.md" })).text, /Follow/);
   const path = "docs/architecture.md";
   const page = await read("read", { path });

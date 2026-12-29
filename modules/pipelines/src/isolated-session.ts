@@ -58,7 +58,8 @@ export function isolatedSession(
     const definition = input.checks.find((item) => item.name === name);
     if (!worker || !definition || ++commands > 32) throw refused();
     const started = await actions.start(workspaceId, name, "pipeline", {
-      isolated: files,
+      isolated: input.actionFiles(),
+      ...(input.npmPin && { npmPin: input.npmPin }),
       expectedHash: definition.hash,
       signal: attempt.signal,
       requireCurrent: attempt.current,
@@ -76,6 +77,7 @@ export function isolatedSession(
     const { text, start } = await actions.readLog(result.id, undefined);
     if (containsCredentialPattern(text)) throw refused();
     const tree = createHash("sha256")
+      .update(input.npmPin ? input.head + input.npmPin : "")
       .update(JSON.stringify([...files].sort(([a], [b]) => a.localeCompare(b))))
       .digest("hex");
     const log = `${name} ${result.id} (snapshot ${tree}) exit ${result.exitCode}\n${start ? "[tail]\n" : ""}${text}`;
@@ -146,7 +148,10 @@ export function isolatedSession(
         const result = await invoke(value);
         await check();
         output += Buffer.byteLength(result);
-        if (output > 16 * 1024 * 1024 || containsCredentialPattern(result)) throw refused();
+        const vetted =
+          input.npmPin && Check(schema, value) && (value.op === "read" || value.op === "search");
+        if (output > 16 * 1024 * 1024 || (!vetted && containsCredentialPattern(result)))
+          throw refused();
         return result;
       } catch (error) {
         closed = true;

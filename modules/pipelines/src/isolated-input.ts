@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   constants as c,
@@ -29,8 +30,10 @@ const entry = Type.String({
 });
 const privateName =
   /(^|[./_-])(env|secrets?|credentials?|passwords?|tokens?|private|keys?|auth|api[-_]?key|id_rsa|id_ed25519|config\.local|config\.toml|node_modules|vendor)([./_-]|$)|\.(pem|key|p12|pfx|keystore|jks)$/i;
+const publicSource = /\.(?:md|tsx?|m?js|png)$/;
+const validPath = (path: string) =>
+  path === ".nvmrc" || path === ".gitignore" || Check(pathSchema, path);
 const instruction = /(^|\/)(AGENTS(\.override)?|CLAUDE)\.md$/i;
-const hidden = (name: string) => name === ".pi-spore/config.toml" || name === ".gitignore";
 const editable = (path: string) =>
   /\.(?:ts|tsx|js|mjs|jsx|py|cs|rs|go|java|md|txt)$/.test(path) &&
   !instruction.test(path) &&
@@ -40,12 +43,12 @@ const editable = (path: string) =>
 function file(
   root: string,
   path: string,
-  expected: string | undefined,
+  expected: string | Buffer | undefined,
   change?: { next: string | undefined },
 ) {
   const parts = path.split("/");
   const name = parts.pop();
-  if (!name || !Check(pathSchema, path)) throw unsafe();
+  if (!name || !validPath(path)) throw unsafe();
   const flags = c.O_DIRECTORY | c.O_NOFOLLOW | c.O_RDONLY;
   const fds = [openSync(root, flags)];
   const child = (part: string) => `/proc/self/fd/${fds.at(-1)}/${part}`;
@@ -116,8 +119,26 @@ export async function isolatedInput(
   };
   checkCoding(project);
   if (containsCredentialPattern(brief)) throw unsafe();
-  const allowed = (path: string) => {
-    if (!Check(pathSchema, path) || privateName.test(path)) return false;
+  const profile = actions.npmInput(project.id);
+  const hidden = (name: string) =>
+    name === ".pi-spore/config.toml" || (!profile && name === ".gitignore");
+  const approved = (path: string) => publicSource.test(path) && profile?.publicFiles[path];
+  const allowed = (path: string, reviewed = false) => {
+    if (
+      !validPath(path) ||
+      (privateName.test(path) &&
+        !(
+          reviewed &&
+          publicSource.test(path) &&
+          !privateName.test(
+            path.replace(
+              /(^|[./_-])(credentials?|tokens?|private|keys?)(?=[./_-]|$)/gi,
+              "$1public",
+            ),
+          )
+        ))
+    )
+      return false;
     let prefix = "";
     for (const part of path.split("/")) {
       prefix = prefix ? `${prefix}/${part}` : part;
@@ -222,7 +243,7 @@ export async function isolatedInput(
     if (!info || !path || !Check(entry, row)) throw unsafe();
     if (hidden(path)) continue;
     const [mode, , oid, size] = info.split(/ +/);
-    if (!allowed(path) || ignored.has(path) || !oid || mode !== "100644") {
+    if (!allowed(path, !!approved(path)) || ignored.has(path) || !oid || mode !== "100644") {
       if (
         worker ||
         stage === "gates" ||
@@ -251,6 +272,7 @@ export async function isolatedInput(
   );
   // A rename cannot make a private source public, even if it predates this branch.
   const sources = new Set([...blobs.keys(), ...changed]);
+  const reviewedSources = new Set([...blobs.keys()].filter(approved));
   const history = paths(
     await git([
       "log",
@@ -273,17 +295,22 @@ export async function isolatedInput(
     const old = history[i + 1],
       next = history[i + 2];
     if (!old || !next || !/^R[0-9]+$/.test(history[i] ?? "")) throw unsafe();
-    if (sources.has(next)) sources.add(old);
+    if (sources.has(next)) {
+      sources.add(old);
+      if (reviewedSources.has(next)) reviewedSources.add(old);
+    }
   }
   if (
     sources.size > 8192 ||
-    [...sources].some((path) => !allowed(path) || ignored.has(path)) ||
+    [...sources].some((path) => !allowed(path, reviewedSources.has(path)) || ignored.has(path)) ||
     (await git(["check-ignore", "--no-index", "--stdin", "-z"], `${[...sources].join("\0")}\0`))
   )
     throw unsafe();
   const batch = Buffer.from(
     `${await git(["cat-file", "--batch"], `${[...blobs.values()].join("\n")}\n`)}\n`,
+    "latin1",
   );
+  const assets = new Map<string, Buffer>();
   const files = new Map<string, string>();
   const identities = new Map<string, string | undefined>();
   let offset = 0;
@@ -292,14 +319,44 @@ export async function isolatedInput(
     const header = batch.toString("ascii", offset, end);
     const size = Number(header.split(" ")[2]);
     if (!Number.isSafeInteger(size) || size < 0 || header !== `${oid} blob ${size}`) throw unsafe();
-    const text = batch.toString("utf8", end + 1, end + 1 + size);
+    const bytes = batch.subarray(end + 1, end + 1 + size);
     offset = end + size + 2;
-    if (text.includes("\0") || containsCredentialPattern(text) || batch[offset - 1] !== 10)
-      throw unsafe();
-    files.set(path, text);
-    if (worker) identities.set(path, file(cwd, path, text));
+    if (batch[offset - 1] !== 10) throw unsafe();
+    const reviewed = approved(path);
+    if (reviewed && reviewed !== createHash("sha256").update(bytes).digest("hex"))
+      throw new Error("Reapprove changed public isolated inputs");
+    if (
+      reviewed &&
+      path.endsWith(".png") &&
+      bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+    )
+      assets.set(path, bytes);
+    else {
+      if (!isUtf8(bytes) || bytes.includes(0)) throw unsafe();
+      const text = bytes.toString();
+      if (
+        (!reviewed && containsCredentialPattern(text)) ||
+        (path === ".nvmrc" && !/^v?26(?:\.\d+){0,2}\n?$/.test(text))
+      )
+        throw unsafe();
+      if (path === ".gitignore") assets.set(path, bytes);
+      else files.set(path, text);
+    }
+    if (worker) identities.set(path, file(cwd, path, bytes));
   }
   if (offset !== batch.length) throw unsafe();
+  if (
+    profile &&
+    (!files.has("package.json") ||
+      !files.has("package-lock.json") ||
+      profile.inputs !==
+        digest(
+          [...files]
+            .filter(([path]) => /(^|\/)package(-lock)?\.json$/.test(path) || path === ".nvmrc")
+            .sort(),
+        ))
+  )
+    throw new Error("Isolated npm lock or manifests changed");
   const readChecks = async () => {
     const definitions = gates.length ? await actions.list(workspaceId) : [];
     if (worker && definitions.some((action) => action.name === "teardown"))
@@ -333,6 +390,7 @@ export async function isolatedInput(
     admin,
     settingsPin,
     protection,
+    ...(profile ? [profile.pin, profile.identity] : []),
     checks,
     [...identities],
     [...blobs],
@@ -340,8 +398,11 @@ export async function isolatedInput(
   const checkPolicy = async () => {
     const current = await services.projects.get(project.id);
     checkCoding(current);
+    const installed = actions.npmInput(project.id);
     if (
       current.path !== project.path ||
+      profile?.pin !== installed?.pin ||
+      profile?.identity !== installed?.identity ||
       digest(await readChecks()) !== digest(checks) ||
       digest(await services.workspaces.checkoutProtection(current, workspaceId)) !==
         digest(protection) ||
@@ -371,6 +432,7 @@ export async function isolatedInput(
       !worker ||
       !allowed(path) ||
       !editable(path) ||
+      approved(path) ||
       ![...original.keys()].some((name) => dirname(name) === dirname(path)) ||
       (await git(["check-ignore", "--no-index", "--", path])) ||
       (await git(["check-attr", "filter", "--", path])) !== `${path}: filter: unspecified` ||
@@ -380,6 +442,9 @@ export async function isolatedInput(
   };
   return {
     files,
+    projectId: project.id,
+    npmPin: profile?.pin,
+    actionFiles: () => new Map<string, string | Buffer>([...files, ...assets]),
     head,
     packet,
     pin,

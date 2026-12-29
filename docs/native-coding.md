@@ -1,6 +1,6 @@
 # Isolated native stages
 
-Use this for a small, dependency-free Node project with public text sources. The worker explores and edits a
+Use this for public Node sources with direct Node checks or separately provisioned offline npm checks. The worker explores and edits a
 proposal. The server owns every action, file change and commit. The reviewer gets its own read-only session.
 This is not a chat runtime, a router choice or permission to publish. See [ADR 0277](decisions/0277-isolated-native-coding.md).
 
@@ -94,21 +94,75 @@ run = ["node", "--test", "test/result.test.mjs"]
 
 Use mandatory project argv actions: `node`, optionally `--check` or `--test`, and simple relative names.
 Only `check` and `test` can be requested during coding. All gate actions must fit the same execution policy.
-No shell, npm install, external tools, built-in actions, local-only gates or host teardown. Use Node built-ins
-and checked-in sources only. A missing dependency or incompatible command cannot fall back to host execution.
-Each command gets a new read-only `/work` snapshot, Node and its individual libraries, private devices and
+No shell actions, install commands, built-in actions, local-only gates or host teardown. A missing dependency
+or incompatible command cannot fall back to host execution. Direct Node uses checked-in sources and built-ins.
+Each direct command gets a new read-only `/work` snapshot, Node and its individual libraries, private devices and
 64 MiB temporary storage. No host network, process tree, inherited project environment, Git database, CLI
 login, relay or writable checkout. One action gets five minutes, 64 tasks, 768 MiB memory, two CPUs' quota
 and 1 MiB logged output. The action runner records the actual result. Final checks run before applying the
 proposal. Gates run again from the committed snapshot; host check reuse is disabled for this pipeline.
 These restrictions do not change how ordinary project actions or Pi stages run.
 
+## Offline npm profile
+
+[ADR 0278](decisions/0278-isolated-npm-inputs.md) adds **project file** `check = npm run check` and
+`test = npm test` argv actions. A prefix of `env` followed by one or more `-u PI_SPORE_…` pairs is allowed.
+Do not override these locally. This is not an npm prompt or a host shell. The project scripts and their
+pre/post scripts run **inside** the action namespace. The server uses the actual project action definition,
+not commands supplied in a brief. Ordinary workspace creation, including any configured host setup, is a
+separate operation **before** pipeline selection. Use only trusted, already assigned workspaces. The isolated
+stage never requests setup. Do not use automatic host setup on untrusted content.
+
+Provision as a trusted operator, not from a stage. Use a built, reviewed installation of pi-spore, standalone
+Node 26 with bundled npm at `lib/node_modules/npm` under its prefix, GNU tar, and a reviewed project HEAD.
+Use a private, dedicated offline npm cache populated in advance. Only registry packages with lockfile v3
+SHA-512 integrity, their bundled dependencies and local workspace links are supported. Verify the lock and
+all manifests, including workspace globs and scripts. Keep the installation clean and free of private files.
+The provisioning script reads committed blobs, stages only manifests and `.nvmrc`, then runs `npm ci
+--offline --ignore-scripts` without the operator's npm configuration. It does not copy the checkout's
+`node_modules`. It keeps relative in-tree links including workspace and bin links. If a package needs a
+compiled addon, supply its verified file and independently trusted SHA-256 explicitly. Never let the model
+choose a path or digest.
+
+From the project root, with `tool` set to the trusted absolute path of `scripts/isolated-npm.mjs`:
+
+```sh
+node "$tool" > "$private_dir/candidates.json"
+# Review every listed file and hash. Only after approval:
+profile="$PI_SPORE_HOME/isolated-npm/$project_id"
+mkdir -p "$PI_SPORE_HOME/isolated-npm"
+APPROVED_PUBLIC_FILES="$private_dir/candidates.json" ISOLATED_BUILD=tsc \
+  node "$tool" "$profile" "$offline_cache" \
+  "node_modules/node-pty/build/Release/pty.node:$approved_sha256:$addon"
+```
+
+The output directory must not exist. This example is for this repository on Linux. Omit the addon argument
+for pure packages. Omit `ISOLATED_BUILD` unless the root check ends in `tsc -b` and tests need its outputs.
+With this option the sandbox runs the package's `tsc -b` before each test command. It never imports `dist`
+from an earlier run. Reserve exit 125 for preparation failures. Neither npm actions nor the provisioning
+command fetch missing packages. Inspect the result and record the printed digests. Protect `profile.json`
+and `inputs.tar` (at most 1 GiB) under the server home, with no links. Regenerate after changes to approved
+fixtures, the lock, manifests, Node selector or toolchain. Do not change a running attempt's inputs.
+
+The server verifies SHA-256 for the archive and for the mounted tools and libraries. It runs a fixed Node
+bootstrap in bubblewrap, rechecks the archive, copies the sanitized snapshot, unpacks the package tree and
+executes the exact argv. Mounted programs: Node, `sh`, `env`, `git` (including local upload/receive), `tar`,
+`mkfifo`, `cp`, `rm`, `true`, `false`. Git gets a synthetic identity and empty template, no host admin data.
+There is a new PID namespace with procfs, private devices and private loopback. Kernel metadata can be
+visible. No host network, home, npm cache, workbench connection, host project folder or other workspace is
+mounted. Allow ten minutes per command, 4096 tasks, 12 GiB memory, 24 CPUs' quota, 2 GiB each for `/work`
+and `/tmp`, 64 MiB for npm and 1 MiB of logs. The same stage deadline and output limits apply.
+
 ## Evidence and limits
 
 - Keep private material out of tracked files, instructions, briefs, references, answers, reports and logs.
   Pattern checks are not a guarantee. Access is to committed UTF-8 blobs, not copied files or ignored caches.
-  Use simple paths, regular non-executable sources and no hidden files except the excluded root `.gitignore`
-  and `.pi-spore/config.toml`. Maximum 4096 files, 4 MiB per file and 32 MiB total. Instructions and
+  Use simple paths and regular non-executable sources. A numeric Node 26 `.nvmrc` is read-only. The root
+  `.gitignore` is included only in provisioned action snapshots. `.pi-spore/config.toml` stays outside.
+  No other hidden paths. An operator can approve exact public Markdown, TS, TSX, JS and MJS fixture hashes
+  for credential pattern matches or names containing `credential`, `token`, `key` or `private`. Approved PNG
+  assets go to actions only. None of these exceptions permits edits, links, ignored or copied files.
+  Maximum 4096 files, 4 MiB per file and 32 MiB total. Instructions and
   `docs/index.md` and `docs/architecture.md`, when present, are pointers, not inline required-reading lists.
 - `workspace` supports `list`, literal `search`, `read` and `git` (base, head, changed and proposed paths).
   Follow `next` with `offset` for another 16,384 UTF-16 units. The worker can also
@@ -155,6 +209,18 @@ It used no login and stopped before `turn/start`.
 End-to-end workflow tests use simulated CLI streams, staged skill files, real Git and deterministic action
 results. This includes Codex workspace calls and structured answers, and Antigravity's separate `allow_once`
 per correlated MCP operation. A separate test runs real offline Node actions where bubblewrap and systemd
-are available. These checks do not verify live login, model availability, turn event ordering, provider
+are available. To exercise a full committed snapshot after provisioning this repository, run this opt-in
+integration test from a clean branch (allow up to half an hour per adapter):
+
+```sh
+SPORE_ISOLATED_PROOF="$profile" node_modules/.bin/vitest run modules/bridge/src/isolated.test.ts \
+  -t 'runs the committed npm workspace'
+```
+
+It imports HEAD into an independent temporary fixture after workspace creation, without running host setup.
+Both simulated CLIs explore the real tree, request both actions, propose a small text addition and complete
+separate review. The server repeats both checks before committing and again as gates. The nested full Vitest
+runs do not inherit the opt-in. Tests needing nested bubblewrap or user scopes skip inside the sandbox.
+These checks do not verify live login, model availability, turn event ordering, provider
 policy, CLI skill resolution or model use of the skill. No live inference, external MCP request or editor
 trial is implied.

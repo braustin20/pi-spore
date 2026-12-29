@@ -1424,7 +1424,8 @@ export const pipelinesModule: ServerModule = {
     const isolatedGate = async (run: RunRow) => {
       const input = await isolatedWorker(run);
       if (input.head !== run.head_id) throw new Error("Isolated gate revision changed");
-      return input.files;
+      if (input.npmPin !== snapshotOf(run)?.npmPin) throw new Error("Isolated gate inputs changed");
+      return { isolated: input.actionFiles(), ...(input.npmPin && { npmPin: input.npmPin }) };
     };
     const requireNativePipeline = async (run: RunRow) => {
       const entry = (await entriesOf(run.workspace_id)).find(
@@ -1743,8 +1744,11 @@ export const pipelinesModule: ServerModule = {
       if (!required && !gates.some((a) => a.repeatableTest || isLocalOnly(a))) return null;
       const head = await ops.head(location);
       if (!head) return null;
+      const npmPin =
+        stageOf(run, 0).access && actions.npmInput(workspaces.get(run.workspace_id).projectId)?.pin;
       return {
         head,
+        ...(npmPin && { npmPin }),
         actions: Object.fromEntries(
           gates.map((a) => [
             a.name,
@@ -3172,7 +3176,7 @@ export const pipelinesModule: ServerModule = {
                   !retry &&
                   caller === undefined && { verificationRunId: `gate:${run.id}` }),
                 key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
-                ...(stageOf(run, 0).access && { isolated: await isolatedGate(run) }),
+                ...(stageOf(run, 0).access && (await isolatedGate(run))),
                 ...(definition
                   ? {
                       expectedHash: definition.hash,
@@ -5120,7 +5124,11 @@ export const pipelinesModule: ServerModule = {
             request.brief,
             entry.stages.flatMap((s) => s.gates ?? []),
           );
-          await actions.checkIsolation(input.checks.map((item) => item.action));
+          await actions.checkIsolation(
+            input.checks.map((item) => item.action),
+            input.projectId,
+            input.npmPin,
+          );
           if (!only) nativeStart = input.pin;
         } catch (error) {
           throw new ApiError(422, "native_worker_unavailable", (error as Error).message);

@@ -1,14 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import type { ActionRun, PipelineRun } from "@pi-spore/shared";
@@ -49,7 +53,7 @@ const fakeActions: ServerModule = {
       await options.checkGate?.();
       options.requireCurrent?.();
       const failed =
-        action === "test" && !["fixed", "corrected"].includes(files.get("a.txt") ?? "");
+        action === "test" && !["fixed", "corrected"].includes(String(files.get("a.txt")));
       const id = host.newId();
       const now = host.now();
       const run: ActionRun = {
@@ -166,22 +170,25 @@ fail_first="artifact"`;
     return original(url, init);
   });
   userPipeline(home, "p", pipeline);
-  const begin = async (previousRunId?: string) => {
+  const begin = async (previousRunId?: string, full = false) => {
     const { run } = await json<{ run: PipelineRun }>(
       await server.request("POST", `/api/pipelines/workspaces/${id}/runs`, {
         pipeline: "p",
         brief: "Fix result",
-        bugFix: true,
+        bugFix: !full,
         previousRunId,
       }),
       201,
     );
     const state = () => getRun(server, run.id);
     const wait = async () => {
-      await until(async () => {
-        const value = await state();
-        return !!value.blocked || value.state !== "running" || !!value.turns[0]?.question;
-      }, 20000);
+      await until(
+        async () => {
+          const value = await state();
+          return !!value.blocked || value.state !== "running" || !!value.turns[0]?.question;
+        },
+        full ? 1800000 : 20000,
+      );
       return state();
     };
     return { wait, run };
@@ -192,6 +199,7 @@ fail_first="artifact"`;
     home,
     launch,
     folder,
+    projectId,
     cwd,
     skill: join(dir, "skills/project-wiki/SKILL.md"),
     pipeline,
@@ -332,7 +340,112 @@ it("reviews an existing Unity revision with isolated gates but no editor or loca
   expect(git("rev-parse", "HEAD")).toBe(head);
 });
 
+it("refuses unprovisioned npm, changed approved fixtures, stale locks and linked profiles before launch", async () => {
+  const { server, id, folder, home, projectId, cwd, git, sync } = await prepare("codex", true);
+  const config = '[actions.check]\nrun=["npm","run","check"]\n[actions.test]\nrun=["npm","test"]';
+  writeFileSync(join(folder, ".pi-spore/config.toml"), config);
+  writeFileSync(join(cwd, ".pi-spore/config.toml"), config);
+  const manifests = [
+    [".nvmrc", "26\n"],
+    ["package-lock.json", "{}"],
+    ["package.json", "{}"],
+  ] as const;
+  for (const [name, text] of manifests) writeFileSync(join(cwd, name), text);
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "test");
+  };
+  const denial = async () => {
+    const response = await startBugFix(server, id);
+    expect(response.status).toBe(422);
+    return response.text();
+  };
+  commit();
+  git("branch", "-f", "main", "HEAD");
+  expect(await denial()).toContain("Provision");
+  const dir = join(home, "isolated-npm", projectId);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "profile.json");
+  writeFileSync(join(dir, "inputs.tar"), "");
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  const fixture = "export const token = getValue();";
+  writeFileSync(
+    file,
+    JSON.stringify({
+      archive: hash(""),
+      tools: hash(""),
+      build: false,
+      inputs: hash(JSON.stringify(manifests)),
+      publicFiles: { "token.ts": hash(fixture) },
+    }),
+  );
+  writeFileSync(join(cwd, "token.ts"), `${fixture}\n`);
+  commit();
+  expect(await denial()).toContain("Reapprove");
+  writeFileSync(join(cwd, "token.ts"), fixture);
+  writeFileSync(join(cwd, "package-lock.json"), "{}\n");
+  commit();
+  expect(await denial()).toContain("lock or manifests");
+  unlinkSync(file);
+  symlinkSync(join(cwd, "package.json"), file);
+  expect(await denial()).toContain("Unsafe isolated npm profile");
+  expect(existsSync(join(sync, "launches"))).toBe(false);
+});
+
 for (const runtime of ["antigravity", "codex"]) {
+  const proof = process.env.SPORE_ISOLATED_PROOF;
+  if (proof)
+    it(`runs the committed npm workspace through isolated ${runtime}`, {
+      timeout: 1900000,
+    }, async () => {
+      const { server, id, home, folder, projectId, git, sync, cwd, begin } = await prepare(
+        runtime,
+        true,
+      );
+      const root = fileURLToPath(new URL("../../../", import.meta.url));
+      // Install the tracked tree after creation: never run its setup on the host.
+      unlinkSync(join(cwd, "ignored.txt"));
+      git("fetch", "--quiet", "--no-tags", root, "HEAD");
+      git("reset", "--hard", "FETCH_HEAD");
+      git("branch", "-f", "main", "HEAD");
+      copyFileSync(join(cwd, ".pi-spore/config.toml"), join(folder, ".pi-spore/config.toml"));
+      cpSync(proof, join(home, "isolated-npm", projectId), { recursive: true });
+      writeFileSync(join(sync, "npm"), "");
+      const head = git("rev-parse", "HEAD");
+      console.info(runtime, "snapshot", head, "tree", git("rev-parse", "HEAD^{tree}"));
+      const pass = await (await begin(undefined, true)).wait();
+      const { runs } = await json<{ runs: ActionRun[] }>(
+        await server.request("GET", `/api/actions/workspaces/${id}/runs`),
+      );
+      for (const run of runs.sort((a, b) => a.id.localeCompare(b.id))) {
+        const log = stripVTControlCharacters(readFileSync(run.logPath, "utf8"));
+        const summary = log
+          .split("\n")
+          .filter((line) =>
+            /^(isolated npm profile |Checked \d+ files|\s*Test Files\s+\d+|\s*Tests\s+\d+)/.test(
+              line,
+            ),
+          );
+        console.info(runtime, run.id, run.action, run.exitCode, summary.join("\n"));
+        expect(log).toMatch(/^isolated npm profile [a-f0-9]{64} argv /);
+        expect(run.exitCode).toBe(0);
+      }
+      expect(pass.blocked ?? pass.message ?? pass.state).toBe("passed");
+      expect(pass.gateRuns[0]?.state).toBe("passed");
+      expect(git("rev-parse", "HEAD^")).toBe(head);
+      expect(git("diff", "--name-only", head)).toBe("example.txt");
+      expect(git("status", "--porcelain")).toBe("");
+      expect(existsSync(join(cwd, "node_modules"))).toBe(false);
+      expect(runs.map((run) => run.action)).toEqual([
+        "check",
+        "test",
+        "check",
+        "test",
+        "check",
+        "test",
+      ]);
+      console.info(runtime, "reviewed tree", git("rev-parse", "HEAD^{tree}"));
+    });
   it(`rejects Context7 for ${runtime} even with a dedicated endpoint`, async () => {
     const { server, id, pipeline, home } = await prepare(runtime);
     userPipeline(

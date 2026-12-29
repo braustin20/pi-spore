@@ -16,6 +16,7 @@ import {
 import { readActions } from "./config.js";
 import { type Actions, ActionsKey, type ProvidedAction } from "./contract.js";
 import { checkIsolation, isolatedAction } from "./isolated.js";
+import { npmInput } from "./npm-input.js";
 import { ActionRunner, hasEnded, MIGRATIONS } from "./runner.js";
 
 export * from "./contract.js";
@@ -139,7 +140,7 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
           environment(workspace, project.path),
           key,
           options?.isolated
-            ? isolatedAction(action, options.isolated)
+            ? isolatedAction(action, options.isolated, host.home.root, project.id, options.npmPin)
             : provider?.prepare.bind(provider),
           checkGate,
           requireCurrent,
@@ -159,7 +160,9 @@ export function createActionsModule(options: ActionsModuleOptions = {}): ServerM
       const actions: Actions = {
         list: (workspaceId) => actionsOf(workspaces.get(workspaceId)),
         hash: actionHash,
-        checkIsolation,
+        npmInput: (project) => npmInput(host.home.root, project),
+        checkIsolation: (actions, project, pin) =>
+          checkIsolation(actions, host.home.root, project, pin),
         async reusable(workspaceId, name, expectedHash, head, sources) {
           const workspace = workspaces.get(workspaceId);
           const action = (await actionsOf(workspace)).find((item) => item.name === name);
