@@ -9,6 +9,29 @@ export const GATE_LOG_HEADING = "Log (last 4 KB):";
 export const PIPELINE_ID_PATTERN = "^[a-z0-9][a-z0-9_-]{0,63}$";
 const PipelineName = Type.String({ pattern: PIPELINE_ID_PATTERN });
 
+export const NativeRuntime = Type.Union([Type.Literal("antigravity"), Type.Literal("codex")]);
+export type NativeRuntime = Static<typeof NativeRuntime>;
+export const isNativeRuntime = (id: string | undefined): id is NativeRuntime =>
+  id === "antigravity" || id === "codex";
+
+export const NativeEffort = Type.Union([
+  Type.Literal("low"),
+  Type.Literal("medium"),
+  Type.Literal("high"),
+  Type.Literal("xhigh"),
+]);
+export type NativeEffort = Static<typeof NativeEffort>;
+
+export function nativePin(runtime: NativeRuntime, model?: string, effort?: NativeEffort) {
+  if (!model || !effort || model === `${runtime}/auto` || model === `${runtime}/default`)
+    return false;
+  return runtime === "codex"
+    ? /^codex\/[a-z0-9][a-z0-9.-]{0,79}$/.test(model)
+    : runtime === "antigravity" &&
+        effort === "low" &&
+        /^antigravity\/[a-z0-9][a-z0-9-]{0,79}$/.test(model);
+}
+
 /**
  * One `[[stage]]` of a pipeline file, as written. A stage is an agent stage (`role`) or a gate stage (`gates`); the
  * keys of the other kind are refused when the file is read.
@@ -17,8 +40,8 @@ export const PipelineStage = Type.Object(
   {
     name: PipelineName,
     role: Type.Optional(StageRole),
-    runtime: Type.Optional(Type.Literal("antigravity")),
-    effort: Type.Optional(Type.Literal("low")),
+    runtime: Type.Optional(NativeRuntime),
+    effort: Type.Optional(NativeEffort),
     file: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
     /** The worker stage makes no new agent: it gives the brief to the worker of the run named by `previousRunId`. */
     worker: Type.Optional(Type.Literal("reuse")),

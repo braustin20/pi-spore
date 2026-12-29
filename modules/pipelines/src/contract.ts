@@ -4,6 +4,7 @@ import type {
   AnswerStageRequest,
   AskStageRequest,
   LatestPipeline,
+  NativeEffort,
   NativeWorkerReport,
   PipelineRun,
   PipelineTurn,
@@ -114,7 +115,7 @@ export interface TaskPrEvidence extends TaskPrContext {
   comparison: string;
   pipeline: PipelineRun;
   gates: Record<string, { hash: string; repeatable: boolean; localOnly?: true }>;
-  sessions: { agentId: string; session: string; models: string[]; effort?: "low" }[];
+  sessions: { agentId: string; session: string; models: string[]; effort?: NativeEffort }[];
   manifests: {
     runId: string;
     workspaceId: string;

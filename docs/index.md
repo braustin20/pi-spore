@@ -28,7 +28,7 @@ section, update this map in the same change.
   durable jobs.
 - [7. VCS providers](architecture.md#7-vcs-providers): the `VcsProvider` interface, Git, plain folders, and
   worktrees.
-- [8. Pipelines](architecture.md#8-pipelines): declared stages, opt-in Antigravity worker and review setup,
+- [8. Pipelines](architecture.md#8-pipelines): declared stages, opt-in Antigravity and Codex workers and reviewers,
   gates, linked passes and review evidence.
 - [9. Runs and lanes](architecture.md#9-runs-and-lanes): coordinator runs, lanes in waves, the integration branch,
   and merges.
@@ -389,11 +389,13 @@ section, update this map in the same change.
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265; amended by 0275.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
 - [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270;
-  amended by 0274.
+  amended by 0274 and 0276.
 - [0274](decisions/0274-native-worker.md): Accept one scoped Antigravity worker proposal for server-side checks
-  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275.
+  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275 and 0276.
 - [0275](decisions/0275-deferred-gates-and-action-evidence.md): Defer trailing gates after requested changes and
   verify individual check and test results. Accepted; amends 0178, 0265, 0271 and 0274.
+- [0276](decisions/0276-native-codex.md): Run one-shot Codex stages with isolated app-server and structured
+  output. Accepted; amends 0273 and 0274.
 
 ## Hermes operator docs
 

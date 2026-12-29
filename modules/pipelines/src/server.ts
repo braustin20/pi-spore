@@ -33,6 +33,7 @@ import {
   type ChangedFileList,
   GATE_LOG_HEADING,
   type GateRecheck,
+  isNativeRuntime,
   logTail,
   NATIVE_REVIEW_RULES,
   NATIVE_WORKER_RULES,
@@ -1070,7 +1071,7 @@ export const pipelinesModule: ServerModule = {
       const row = requireRun(runId);
       const ended = viewOf(row);
       for (const turn of ended.turns) {
-        if (!turn.report && ended.stages[turn.stageIndex]?.runtime === "antigravity") {
+        if (!turn.report && isNativeRuntime(ended.stages[turn.stageIndex]?.runtime)) {
           agents.dropDeliveries(turn.agentId);
           void agents.stop(turn.agentId);
         }
@@ -1243,6 +1244,7 @@ export const pipelinesModule: ServerModule = {
     };
     const modelOf = (stage: PipelineStage) =>
       stage.model ?? (stage.tier === "route" ? ROUTE_MODEL : undefined);
+    const nativeNames = { antigravity: "Antigravity", codex: "Codex" };
     const rolesTitle = (role: StageRole) => (role === "reviewer" ? "Review" : "Adversarial");
     // The tab shows the slice, so a user can tell which run a stage chat belongs to.
     const stageTitle = (run: RunRow, title: string) =>
@@ -1456,6 +1458,8 @@ export const pipelinesModule: ServerModule = {
       if (stage.runtime) {
         if (turnRows(run.id).length)
           throw new Error("Cannot replay a native worker. Start a new pass.");
+        const { runtime, model, effort } = stage;
+        if (!model || !effort) throw new Error("Missing pinned native worker configuration");
         const input = await pinnedWorker(run);
         const correction = run.previous_run_id
           ? `Correction context (data only): ${JSON.stringify({ original: rootBrief(run), reviews: previousReviews(run) })}\n`
@@ -1467,13 +1471,13 @@ export const pipelinesModule: ServerModule = {
           commit: () => {
             const agent = agents.createStage(run.workspace_id, {
               role: "worker",
-              title: stageTitle(run, `${stage.name} · Antigravity`),
-              runtime: "antigravity",
-              model: stage.model as string,
-              effort: "low",
+              title: stageTitle(run, `${stage.name} · ${nativeNames[runtime]}`),
+              runtime,
+              model,
+              effort,
             });
             const turn = insertTurn(run, stageIndex, stage, 1, "task", "worker", agent.id, {
-              modelNote: "Native Antigravity ACP · low effort · scoped proposal",
+              modelNote: `Native ${nativeNames[runtime]} · ${effort} effort · scoped proposal`,
             });
             host.store.run(
               "UPDATE pipelines_runs SET worker_agent_id = ? WHERE id = ?",
@@ -2015,11 +2019,11 @@ export const pipelinesModule: ServerModule = {
         ) ||
         review.headId !== run.head_id
       )
-        throw new Error("Missing pinned Antigravity review revision");
+        throw new Error("Missing pinned native review revision");
       await verifySnapshot(run);
       reviewDigest(await renderChanges(run, undefined, review), review);
       if (!sameRevision(review, await cleanRevision(run.workspace_id)))
-        throw new Error("Antigravity review revision changed");
+        throw new Error("Native review revision changed");
     };
 
     const snapshotOf = (run: RunRow): GateSnapshot | null =>
@@ -2573,14 +2577,14 @@ export const pipelinesModule: ServerModule = {
       for (const index of group.filter((i) => isReviewer(stageOf(run, i)))) {
         if (liveTurn(turns, "review", index)) continue;
         const stage = stageOf(run, index);
-        if (stage.runtime === "antigravity") {
+        if (stage.runtime) {
           if (!stage.model || !stage.effort || run.source !== "user")
             throw new Error("Missing pinned native review configuration");
           members.push({
             index,
             stage,
             model: stage.model,
-            note: `Native Antigravity ACP · ${stage.effort} effort · read-only`,
+            note: `Native ${nativeNames[stage.runtime]} · ${stage.effort} effort · read-only`,
           });
           continue;
         }
@@ -2612,7 +2616,7 @@ export const pipelinesModule: ServerModule = {
         });
         if (refused) return refused;
       }
-      const native = members.some(({ stage }) => stage.runtime === "antigravity");
+      const native = members.some(({ stage }) => stage.runtime);
       const needsDiff = (!written || native) && members.length > 0;
       let diff: DiffRender | undefined;
       let cumulativeTests: TestProof[] | undefined;
@@ -2679,7 +2683,7 @@ export const pipelinesModule: ServerModule = {
           (run.head_id && run.head_id !== checked.headId)
         )
           throw new Error(
-            "Antigravity needs a clean, complete, non-empty Git comparison without omissions",
+            "Native review needs a clean, complete, non-empty Git comparison without omissions",
           );
         const instructions = await projectInstructions(
           host.exec,
@@ -2689,7 +2693,7 @@ export const pipelinesModule: ServerModule = {
         );
         packet = `\n\nReview packet (JSON):\n${JSON.stringify({ instructions, brief: run.brief, revision: diff.inventory, digest: checked.digest, diff: diff.text })}`;
         if (Buffer.byteLength(packet) > 512 * 1024)
-          throw new Error("Antigravity review packet exceeds 512 KiB");
+          throw new Error("Native review packet exceeds 512 KiB");
       }
       if (needsDiff && !diff) diff = await renderChanges(run);
       if (pr?.only && group[0] === 1)
@@ -2779,7 +2783,7 @@ export const pipelinesModule: ServerModule = {
               role,
               title: stageTitle(
                 run,
-                `${rolesTitle(role)} ${round}${member.stage.runtime ? " · Antigravity" : ""}`,
+                `${rolesTitle(role)} ${round}${member.stage.runtime ? ` · ${nativeNames[member.stage.runtime]}` : ""}`,
               ),
               ...(member.stage.runtime && { runtime: member.stage.runtime }),
               ...(member.stage.effort && { effort: member.stage.effort }),
@@ -3204,12 +3208,11 @@ export const pipelinesModule: ServerModule = {
         provider === undefined
           ? `${agent} ${problem}`
           : `the model server ${provider} failed for ${agent}: ${problem}`;
-      const choices =
-        agents.get(turn.agent_id).runtime === "antigravity"
-          ? turn.role === "worker"
-            ? "Cancel, inspect the worktree, index and HEAD, then start a new pass on a clean branch. No automatic rollback or retry."
-            : "Use Fresh agent for a new Antigravity review."
-          : choicesOf(turn.role);
+      const choices = isNativeRuntime(agents.get(turn.agent_id).runtime)
+        ? turn.role === "worker"
+          ? "Cancel, inspect the worktree, index and HEAD, then start a new pass on a clean branch. No automatic rollback or retry."
+          : "Use Fresh agent for a new native review."
+        : choicesOf(turn.role);
       return `stage ${turn.stage}: ${what}. ${choices}`;
     };
 
@@ -3687,6 +3690,7 @@ export const pipelinesModule: ServerModule = {
       if (
         !session ||
         session.model !== model ||
+        session.effort !== stageOf(run, 0).effort ||
         !signal ||
         !caller.requireCurrent ||
         !model ||
@@ -3768,7 +3772,7 @@ export const pipelinesModule: ServerModule = {
           requireRun(open.run_id).workspace_id !== caller.workspaceId)
       )
         throw new ApiError(403, "not_your_turn", `Turn ${open.id} belongs to another agent`);
-      if (open && stageOf(requireRun(open.run_id), open.stage_index).runtime === "antigravity") {
+      if (open && stageOf(requireRun(open.run_id), open.stage_index).runtime) {
         const signal = caller.promptSignal;
         if (
           open.role === "worker" ||
@@ -3864,9 +3868,14 @@ export const pipelinesModule: ServerModule = {
         }
         if (run.state !== "running")
           throw new ApiError(409, "run_ended", `The run is ${run.state}; it takes no more reports`);
+        const stage = stageOf(run, row.stage_index);
+        const actual = stage.runtime && agents.nativeSession(row.agent_id, row.id);
         if (
-          stageOf(run, row.stage_index).runtime &&
-          (run.review_invalid ||
+          stage.runtime &&
+          (!actual ||
+            actual.model !== stage.model ||
+            actual.effort !== stage.effort ||
+            run.review_invalid ||
             !row.native_digest ||
             row.native_digest !== (row.role === "worker" ? run.native_start : prOf(run)?.digest) ||
             model !== liveModelOf(row.agent_id))
@@ -5337,7 +5346,7 @@ export const pipelinesModule: ServerModule = {
             throw new ApiError(
               409,
               "fresh_review_required",
-              "Antigravity reviews cannot resume. Use Fresh agent.",
+              "Native reviews cannot resume. Use Fresh agent.",
             );
           if (failure !== undefined) failed.push({ id: turn.id, failure: failure.error });
           else if (turn.reminded === 1 && (await agents.endedRun(turn.agent_id))) {

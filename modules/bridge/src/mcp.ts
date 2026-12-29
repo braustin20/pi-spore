@@ -5,6 +5,7 @@ import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
 import {
+  isNativeRuntime,
   NATIVE_REVIEW_RULES,
   NATIVE_WORKER_RULES,
   NativeReviewReport,
@@ -76,7 +77,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (!stageRole && !planner && !ordinary) stale();
     const stage = stageRole && pipelines.stageTurn(caller);
     if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
-    const native = agent.runtime === "antigravity";
+    const native = isNativeRuntime(agent.runtime);
     const workerFile = native && stage?.role === "worker" ? stage.workerFile : undefined;
     if (native && (!stage || (stage.role === "worker" && !workerFile))) stale();
     const run = runs.runOf(workspaceId);

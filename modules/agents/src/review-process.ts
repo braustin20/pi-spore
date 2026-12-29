@@ -21,6 +21,27 @@ const flags = [
   "--disable-telemetry",
 ];
 
+export async function nativeMounts(binary: string, signal: AbortSignal, relay: boolean) {
+  return [
+    "--die-with-parent",
+    "--unshare-all",
+    "--share-net",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    ...(await reviewLibraries(binary, signal, relay)),
+    ...[
+      "/etc/ssl/certs/ca-certificates.crt",
+      "/etc/resolv.conf",
+      "/etc/hosts",
+      "/etc/nsswitch.conf",
+    ].flatMap((path) => ["--ro-bind-try", path, path]),
+  ];
+}
+
 // No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
 async function sandbox(
   root: string,
@@ -54,22 +75,7 @@ async function sandbox(
   return {
     command: "/usr/bin/bwrap",
     args: [
-      "--die-with-parent",
-      "--unshare-all",
-      "--share-net",
-      "--proc",
-      "/proc",
-      "--dev",
-      "/dev",
-      "--tmpfs",
-      "/tmp",
-      ...(await reviewLibraries(binary, signal)),
-      ...[
-        "/etc/ssl/certs/ca-certificates.crt",
-        "/etc/resolv.conf",
-        "/etc/hosts",
-        "/etc/nsswitch.conf",
-      ].flatMap((path) => ["--ro-bind-try", path, path]),
+      ...(await nativeMounts(binary, signal, true)),
       "--ro-bind",
       binary,
       "/bin/agy",

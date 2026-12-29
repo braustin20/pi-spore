@@ -679,7 +679,7 @@ async function taskReviewFixture(
     direct?: boolean;
     initialAnswer?: "yes" | "no" | "feedback";
     reviewFinding?: "minor" | "blocking";
-    native?: "worker" | "reviewer";
+    native?: "worker" | "reviewer" | "codex";
     brief?: string;
   } = {},
 ) {
@@ -700,16 +700,27 @@ async function taskReviewFixture(
   const server = await start({
     home,
     exec: gh.exec,
-    ...(options.native && {
-      reviewCommand: {
+    ...(options.native === "codex" && {
+      codexCommand: {
         command: process.execPath,
         args: [
-          fileURLToPath(new URL("../test-fixtures/fake-agy.mjs", import.meta.url)),
-          `task-${options.native}`,
+          fileURLToPath(new URL("../../agents/test-fixtures/fake-codex.mjs", import.meta.url)),
+          "task",
           scratch,
         ],
       },
     }),
+    ...(options.native &&
+      options.native !== "codex" && {
+        reviewCommand: {
+          command: process.execPath,
+          args: [
+            fileURLToPath(new URL("../test-fixtures/fake-agy.mjs", import.meta.url)),
+            `task-${options.native}`,
+            scratch,
+          ],
+        },
+      }),
     ...(typeof receiver !== "boolean"
       ? { timer }
       : receiver
@@ -1069,7 +1080,7 @@ async function taskReviewFixture(
   };
 }
 
-it.each(["worker", "reviewer"] as const)(
+it.each(["worker", "reviewer", "codex"] as const)(
   "certifies distinct native Task PR sessions from the %s stage",
   { timeout: 30000 },
   async (native) => {
@@ -1084,7 +1095,10 @@ it.each(["worker", "reviewer"] as const)(
     writeFileSync(join(path, "a.txt"), "bad change\n");
     git(path, "add", ".");
     git(path, "commit", "-qm", "scope");
-    const settings = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
+    const settings =
+      native === "codex"
+        ? 'runtime = "codex"\nmodel = "codex/gpt-5.4"\neffort = "high"'
+        : 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
     const stages =
       withReview(settings) +
       '\n[[stage]]\nname = "gates"\ngates = ["check", "test"]\nwith_previous = true\n';
@@ -1119,9 +1133,11 @@ it.each(["worker", "reviewer"] as const)(
     expect(material?.headId, context).toBe(git(path, "rev-parse", "HEAD"));
     expect(material?.sessions).toHaveLength(3);
     expect(new Set(material?.sessions.map((s) => s.session)).size).toBe(3);
-    const actual = material?.sessions.filter((s) => s.models.includes("antigravity/gemini-helium"));
+    const actual = material?.sessions.filter((s) =>
+      s.models.includes(native === "codex" ? "codex/gpt-5.4" : "antigravity/gemini-helium"),
+    );
     expect(actual).toHaveLength(native === "worker" ? 2 : 1);
-    expect(actual?.every((s) => s.effort === "low")).toBe(true);
+    expect(actual?.every((s) => s.effort === (native === "codex" ? "high" : "low"))).toBe(true);
     writeFileSync(join(path, "more.txt"), "more work\n");
     git(path, "add", "more.txt");
     git(path, "commit", "-qm", "additional work");

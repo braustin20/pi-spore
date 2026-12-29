@@ -8,6 +8,8 @@ import type {
   ChildRun,
   MemoryScope,
   ModelServerView,
+  NativeEffort,
+  NativeRuntime,
   StageRole,
   Workspace,
 } from "@pi-spore/shared";
@@ -254,8 +256,8 @@ export interface Agents {
       role: StageRole;
       title: string;
       model?: string;
-      runtime?: "antigravity";
-      effort?: "low";
+      runtime?: NativeRuntime;
+      effort?: NativeEffort;
     },
   ): Agent;
   /** The model and thinking level a role gets from the user's pi-subagents settings. */
@@ -338,7 +340,7 @@ export interface Agents {
   nativeSession(
     agentId: string,
     turn: string,
-  ): { session: string; model: string; effort: "low" } | undefined;
+  ): { session: string; model: string; effort: NativeEffort } | undefined;
   /** Every agent (chat) of the workspace, closed ones too, oldest first. */
   inWorkspace(workspaceId: string): Agent[];
   /**

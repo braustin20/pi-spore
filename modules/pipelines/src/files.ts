@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import {
+  nativePin,
   PipelineFile,
   type PipelineSource,
   type PipelineStage,
@@ -212,7 +213,7 @@ function checkStages(
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
     if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
-    if (stage.runtime === "antigravity") {
+    if (stage.runtime) {
       if (stage.role === "worker") {
         if (BUILT_INS.some((entry) => entry.id === name) || !stage.file || stage.worker)
           throw bad(
@@ -239,16 +240,15 @@ function checkStages(
       }
       if (
         source !== "user" ||
-        !/^antigravity\/[a-z0-9][a-z0-9-]{0,79}$/.test(stage.model ?? "") ||
-        stage.model === "antigravity/auto" ||
-        stage.model === "antigravity/default" ||
-        !stage.effort ||
-        stage.tier
+        !nativePin(stage.runtime, stage.model, stage.effort) ||
+        stage.tier !== undefined
       )
         throw bad(
-          `${where}: native review needs a user pipeline, model = "antigravity/<ACP model id>" and effort = "low" without a tier`,
+          `${where}: native review needs a user pipeline, model = "${stage.runtime}/<model id>" and explicit ${stage.runtime === "codex" ? "low, medium, high or xhigh" : "low"} effort without a tier`,
         );
-    } else if (stage.effort) throw bad(`${where}: effort requires runtime = "antigravity"`);
+    } else if (stage.effort) throw bad(`${where}: effort requires a native runtime`);
+    else if (stage.model?.startsWith("codex/"))
+      throw bad(`${where}: codex/ requires runtime = "codex"`);
     if (stage.model !== undefined && stage.tier !== undefined)
       throw bad(`${where}: set model or tier, not both`);
     if (stage.worker === "reuse" && (stage.model !== undefined || stage.tier !== undefined))

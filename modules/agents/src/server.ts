@@ -16,6 +16,8 @@ import {
   CreateChatRequest,
   DialogAnswer,
   imageHeaders,
+  isNativeRuntime,
+  nativePin,
   orderChats,
   PromptRequest,
   parse,
@@ -28,8 +30,9 @@ import {
   TrustedModelServer,
   type Workspace,
 } from "@pi-spore/shared";
-import { antigravity, nativeSession, type ReviewCommand } from "./antigravity.js";
+import { antigravity, type ReviewCommand } from "./antigravity.js";
 import { chatEvidence } from "./chat-evidence.js";
+import { codex } from "./codex.js";
 import {
   type AgentChangeListener,
   type Agents,
@@ -59,6 +62,7 @@ import {
 } from "./launch.js";
 import { AgentManager, type AgentRecord } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
+import { nativeSession } from "./native-stage.js";
 import { type PiOptions, piRuntime } from "./pi-runtime.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import { type Runtime, requireCapability, requireOperation, unsupported } from "./runtime.js";
@@ -168,8 +172,9 @@ const toRecord = (row: Row): AgentRecord => ({
 export interface AgentsModuleOptions {
   /** Test seam, not a runtime selector for stored chats. */
   runtime?: Runtime;
-  /** Test seam for the isolated ACP command. */
+  /** Test seams for the isolated ACP and app-server commands. */
   reviewCommand?: ReviewCommand;
+  codexCommand?: ReviewCommand;
   pi?: PiOptions["pi"];
   /** Pi's agent folder, `~/.pi/agent` unless `PI_CODING_AGENT_DIR` says otherwise. */
   agentDir?: string;
@@ -295,7 +300,9 @@ export function createAgentsModule(
       };
       if (
         options.runtime &&
-        (!options.runtime.id.trim() || ["pi", "antigravity"].includes(options.runtime.id))
+        (!options.runtime.id.trim() ||
+          options.runtime.id === "pi" ||
+          isNativeRuntime(options.runtime.id))
       )
         throw new Error("Injected runtime needs its own ID");
       const roleDefaults: PiOptions["roleDefaults"] = async (role) => {
@@ -358,7 +365,10 @@ export function createAgentsModule(
           host.store.run("UPDATE agents_agents SET model_endpoint = ? WHERE id = ?", endpoint, id);
         },
         runtime,
-        native: antigravity(host.home.root, options.reviewCommand),
+        native: {
+          antigravity: antigravity(host.home.root, options.reviewCommand),
+          codex: codex(host.home.root, options.codexCommand),
+        },
         events: host.events,
         log: host.log,
         checkBridge,
@@ -698,11 +708,11 @@ export function createAgentsModule(
           if (stage.runtime) {
             if (
               !workbench ||
-              stage.runtime !== "antigravity" ||
               !stage.model ||
-              stage.effort !== "low"
+              !stage.effort ||
+              !nativePin(stage.runtime, stage.model, stage.effort)
             )
-              throw new Error("Antigravity needs the workbench and a pinned pipeline stage");
+              throw new Error("Native agents need the workbench and a pinned pipeline stage");
             row.runtime = stage.runtime;
             row.model = stage.model;
             row.thinking = stage.effort;
@@ -759,11 +769,11 @@ export function createAgentsModule(
           if (
             !row?.resume_ref ||
             row.kind !== "stage" ||
-            row.runtime !== "antigravity" ||
+            !isNativeRuntime(row.runtime) ||
             row.session_file !== null
           )
             return;
-          const actual = nativeSession(row.resume_ref, turn);
+          const actual = nativeSession(row.runtime, row.resume_ref, turn);
           if (actual && actual.model === row.model && actual.effort === row.thinking) return actual;
         },
         sessionRoles: (workspaceId) =>
@@ -1111,7 +1121,7 @@ export function createAgentsModule(
         if (request.message.trim() === "" && images.length === 0)
           throw new ApiError(400, "empty_prompt", "A message needs text or an image");
         const agent = agents.view(c.req.param("id"));
-        if (agent.runtime === "antigravity")
+        if (isNativeRuntime(agent.runtime))
           throw new ApiError(
             409,
             "stage_prompt_fixed",

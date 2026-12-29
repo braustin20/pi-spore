@@ -36,7 +36,7 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   sessions, applies launch and approval policy, scopes bridge tokens, tracks delivery and turn outcomes and
   publishes chat state. `pi-runtime.ts` adapts Pi launches, commands, helpers, probes, events and history.
   `history.ts` keeps the existing browser event format and paged history. Pi is the default. Only an explicit
-  worker or reviewer stage in a user pipeline selects the native Antigravity adapter (section 8). A model
+  worker or reviewer stage in a user pipeline selects native Antigravity or Codex (section 8). A model
   name never selects a runtime. Orchestration stays on Pi.
 - **Identity and recovery.** `agents_agents.runtime` defaults to `pi` for old rows. Pi keeps `session_file`;
   `resume_ref` holds only opaque non-Pi references. For a native stage it records confirmed configuration
@@ -81,7 +81,8 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   `afterWorkerChange` listeners. Delivery handover repeats the checks before moving rows or changing jobs.
 - **Local workbench MCP.** A runtime can declare `mcp` instead of `bridge`. This does not install a Pi MCP
   server or open a network listener. The manager scopes a new in-process `workbench` function to each prompt.
-  Each one-shot native stage gets it during `ready` for discovery before the prompt. Pass one JSON-RPC string
+  Each one-shot native adapter gets it during `ready`. Antigravity discovers tools before the prompt;
+  Codex never receives the handle or a tool server. Pass one JSON-RPC string
   at a time. It returns a response string, or nothing for a notification. Use `initialize` (MCP 2025-11-25
   or an earlier supported revision), `notifications/initialized`, `tools/list` and `tools/call`. `ping` is
   supported. No batch calls, concurrent tool calls, queue, reconnect, resources, sampling or arbitrary HTTP.
@@ -1008,7 +1009,8 @@ gates pass (ADR 0158, ADR 0265).
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
   Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
   at runtime (ADR 0257, ADR 0265). Pi thinking comes from the role default.
-- **Native Antigravity stages** ([ADR 0273](decisions/0273-native-review.md), [ADR 0274](decisions/0274-native-worker.md)).
+- **Native stages** ([ADR 0273](decisions/0273-native-review.md), [ADR 0274](decisions/0274-native-worker.md),
+  [ADR 0276](decisions/0276-native-codex.md)).
   Copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
   keys under each opted-in `reviewer` or `adversarial-reviewer`. Leave them off for Pi review:
 
@@ -1018,10 +1020,19 @@ gates pass (ADR 0158, ADR 0265).
   effort = "low"
   ```
 
-  Keep the worker, independent review and gates. Select `native` explicitly. Use a native ACP model ID after
-  the slash, not a Pi provider, tier or combined model/effort ID. Only `low` is supported. The Pi provider
-  pilot runs inside Pi and does not use this runtime, CLI, login or permission path.
-  - **Optional worker.** To have Antigravity implement a small change, replace the worker's `tier` line
+  Or, for Codex (example only; check your available models and effort levels):
+
+  ```toml
+  runtime = "codex"
+  model = "codex/gpt-5.4"
+  effort = "high"
+  ```
+
+  Keep the worker, independent review and gates. Select `native` explicitly. Pin each stage separately.
+  Use the runtime's exact model ID after the slash, not a Pi provider, tier or combined model/effort ID.
+  Antigravity ACP supports only `low` here. Codex requires `low`, `medium`, `high` or `xhigh` advertised
+  for that visible model. The Pi providers run inside Pi and do not use either native adapter or login.
+  - **Optional worker.** To have either native runtime implement a small change, replace the worker's `tier` line
     with the same three keys above and `file = "src/example.ts"`, naming the exact tracked target. Use a
     regular, unlinked user pipeline file, a non-built-in id and a clean `new` Git worktree in an ordinary
     workspace. Configure a Git author and project `check` and `test` actions. Include both gates and a
@@ -1032,11 +1043,46 @@ gates pass (ADR 0158, ADR 0265).
     change the other's report or approve publication.
   - **Task PR evidence.** A native worker can contribute to a Task PR. A native reviewer can certify the
     resulting comparison or a later cumulative `taskReview`. The same independence and approval rules apply.
-    ACP session IDs can repeat across processes. After confirming model and effort, the adapter hashes the
-    session ID with a fresh nonce and binds that identity to the turn and confirmed settings. Certification
+    CLI identifiers can repeat across processes. After confirming model and effort, the adapter hashes the
+    session ID (and Codex thread ID) with a fresh nonce and binds it to the stage turn and confirmed settings. Certification
     checks the persisted reference, agent, workspace, stage, turn and actual model and effort. An older
     configuration-only reference cannot certify work. Pi still requires its own session file.
-  - Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
+  - **Codex installation.** Use glibc Linux x64 or arm64, GNU `/usr/bin/readelf`, `/usr/bin/bwrap` with
+    user namespaces, system libraries and `/etc/ssl/certs/ca-certificates.crt`. Install the trusted
+    standalone `codex-cli 0.179.0` ELF executable as `<PI_SPORE_HOME>/codex-stage/codex` (no wrapper or
+    symlink). From an empty directory outside the project, provision a separate ChatGPT login with that
+    binary's `login` command and `CODEX_HOME` set **only for that command** to the existing private directory
+    `<PI_SPORE_HOME>/codex-stage/login`. Use CLI file storage, not a keyring or API key. Require a regular
+    `auth.json` owned by the server user, mode 0600, no links. Never copy credentials or use your usual
+    home. The adapter checks metadata only. It mounts that one file read-only in a disposable Codex home.
+    No refresh is saved. If expired, renew it separately with the CLI. Check account and credit settings
+    before enabling; a stage can incur charges.
+  - **Codex transport.** `codex-process.ts` checks `--version` inside bubblewrap without the login, then
+    runs `app-server --stdio --strict-config` with a clean environment and empty read-only `/review`.
+    Only the CLI, its individual ELF dependencies, CA, resolver files and isolated login are mounted from
+    the host. No project, user config, MCP servers, Node relay, shell or Git. Network access is shared,
+    not filtered. Trust the CLI with its own credentials. Disable shell execution, image tools, apps,
+    plugins, hooks, browser and computer use, subagents and daemon startup. Disable web search, set
+    `approvalPolicy = never` and require a read-only sandbox without tool network access. Deny client
+    requests; unexpected operations fail the stage.
+  - **Codex protocol.** The CLI labels app-server experimental. `codex.ts` uses the generated protocol
+    without opting into experimental fields. After `initialize` and `initialized`, check `account/read`
+    without requesting a refresh or tokens. Match `model/list` by both ID and model, at most eight pages.
+    Require a fresh ephemeral `thread/start` confirming version, provider, model, reasoning effort and
+    policy. Send one `turn/start` with text and `outputSchema`, not dynamic tools. Correlate thread, turn
+    and item events. Show progress without raw output, account data, stderr or reasoning. Reject reroutes,
+    conflicting settings, unexpected items and duplicate, stale or late answers. Limit each input frame
+    to 1 MiB of UTF-8 including JSON escaping and the trailing newline. Limit total stdout to 16 MiB.
+    Validate one final JSON answer against the scoped schema.
+    Only after matching `turn/completed` success, stdin close, drained stdout and zero exit does the adapter
+    submit it through the in-process workbench. The report, packet limits, checks, three-minute deadline
+    and recovery rules below apply to both runtimes. Cancellation revokes the grant and attempts
+    `turn/interrupt` for a known active turn before forced cleanup. Terminate the detached process group
+    even if its leader exited while a descendant held a pipe open. Never resume a native thread.
+    The CLI help, feature flags, generated schemas and sandboxed version probe were checked offline.
+    Tests use a fake stdio server and real workbench and Git. Live login, model availability, inference,
+    streamed event ordering and provider-side enforcement have not been verified against an account.
+  - **Antigravity installation.** Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
     user namespaces and `--tmp-overlay` support. Use standalone Node and the trusted official `agy` binary
     (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`. `review-libraries.ts` reads ELF
     metadata without running the CLI or `ldd`. It mounts only the loader and individual dependencies from
@@ -1979,7 +2025,10 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
     Existing pins, pipeline approvals, local eligibility and percentage thresholds do not change.
 - Claude is passive (ADR 0022). Codex is polled (ADR 0153), because the `openai` login sends no headers. The `usage`
   module's job `usage.codex-poll` asks `GET https://chatgpt.com/backend-api/wham/usage` once a minute, started in
-  `onStarted`. It reads the Codex CLI login from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) read-only and
+  `onStarted`. Native `codex/<id>` stages are distinct from Pi `openai/<id>` and `openai-codex/<id>` in
+  stage and agent evidence. They add no Pi transcript, usage poll or separate plan. The existing poll
+  covers its configured login only, not a different stage account. It reads the Codex CLI login from
+  `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) read-only and
   never refreshes it. It reads the access token's `exp` claim and sends nothing once the token has expired or will
   within a minute; the error then says the login expired and on which day. `readUsageEndpoint` (router) turns the body
   into `5h` and `7d` windows and `writeReading` merges them into `codex.json`. A failed poll sets a message that
