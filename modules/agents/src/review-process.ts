@@ -104,10 +104,14 @@ const relay = `const socket = require('node:net').connect(process.env.SPORE_SOCK
 socket.on('error', () => process.exit(1));
 socket.on('close', () => process.exit());
 socket.write(process.env.SPORE_NONCE + '\\n');
-process.stdin.pipe(socket);
+let ping;
+process.stdin.pipe(socket, {end: false});
+process.stdin.once('end', () => socket.end(ping ? 'eof:' + ping + '\\n' : ''));
 require('node:readline').createInterface({input: socket}).on('line', line => {
-  const target = /^ping:[0-9a-f]{64}$/.test(line) ? socket : process.stdout;
-  target.write(line + '\\n');
+  if (/^ping:[0-9a-f]{64}$/.test(line)) {
+    ping = line;
+    socket.write(line + '\\n');
+  } else process.stdout.write(line + '\\n');
 });`;
 
 function lines(stream: Readable, receive: (line: string) => void, fail: (reason: string) => void) {
@@ -146,11 +150,13 @@ export async function reviewProcess(
   const nonce = randomBytes(32).toString("hex");
   const server = createServer();
   let client: Socket | undefined;
-  let probe: { line: string; resolve(): void } | undefined;
-  let teardown = false;
+  const ping = `ping:${randomBytes(32).toString("hex")}`;
+  let echo: (() => void) | undefined;
+  let closeRequested = false;
+  let graceful = false;
+  const relayClosed = Promise.withResolvers<void>();
   const disconnected = "Antigravity transport exited unexpectedly: MCP relay disconnected";
   const cleanup = async () => {
-    teardown = true;
     client?.destroy();
     if (server.listening) server.close();
     await rm(dir, { recursive: true, force: true });
@@ -183,9 +189,13 @@ export async function reviewProcess(
             authenticated = true;
             return;
           }
-          if (probe && line === probe.line) {
-            probe.resolve();
-            probe = undefined;
+          if (echo && line === ping) {
+            echo();
+            echo = undefined;
+            return;
+          }
+          if (closeRequested && !graceful && line === `eof:${ping}`) {
+            graceful = true;
             return;
           }
           void callbacks
@@ -197,12 +207,15 @@ export async function reviewProcess(
         },
         callbacks.fail,
       );
-      const lost = () => {
-        if (!teardown && !signal.aborted) callbacks.fail(disconnected);
-      };
       socket.on("error", () => callbacks.fail(disconnected));
-      socket.once("end", lost);
-      socket.once("close", lost);
+      socket.once("end", () => {
+        if (!graceful && !signal.aborted) callbacks.fail(disconnected);
+      });
+      socket.once("close", (hadError) => {
+        if (signal.aborted) return;
+        if (hadError || !socket.readableEnded || !graceful) return callbacks.fail(disconnected);
+        relayClosed.resolve();
+      });
     });
     signal.throwIfAborted();
     const child = spawn(launch.command, [...launch.args, ...flags], {
@@ -235,23 +248,23 @@ export async function reviewProcess(
           { name: "SPORE_NONCE", value: nonce },
         ],
       },
-      send(message: unknown) {
+      send(message: Record<string, unknown>) {
+        if (message.method === "session/close") closeRequested = true;
         child.stdin.write(`${JSON.stringify(message)}\n`);
       },
       async beginClose() {
         // ACP and MCP are independent streams. An end_turn can overtake an earlier relay EOF.
         if (!client?.readable || !client.writable) throw new Error(disconnected);
         const reply = Promise.withResolvers<void>();
-        probe = { line: `ping:${randomBytes(32).toString("hex")}`, resolve: reply.resolve };
-        client.write(`${probe.line}\n`);
+        echo = reply.resolve;
+        client.write(`${ping}\n`);
         await reply.promise;
-        teardown = true;
       },
       end() {
         child.stdin.end();
+        return relayClosed.promise;
       },
       async dispose() {
-        teardown = true;
         if (child.pid) {
           try {
             process.kill(-child.pid, "SIGKILL");

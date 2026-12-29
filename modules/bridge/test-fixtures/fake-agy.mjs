@@ -210,14 +210,19 @@ if (scenario !== "after-end" && scenario !== "sandbox") {
   writeFileSync(`${sync}/receipt`, packet.revision.to);
   await release;
 }
-if (scenario === "relay-crash") {
+async function crashRelay() {
   const gone = once(relay, "close");
   assert.ok(relay.kill("SIGKILL"));
   await gone;
 }
+if (scenario === "relay-crash") await crashRelay();
 finish();
 const close = await next();
 assert.equal(close.method, "session/close");
-relay.stdin.end();
+if (scenario === "close-relay-crash") await crashRelay();
+else {
+  relay.stdin.end();
+  if (scenario === "success") await once(relay, "close");
+}
 send({ id: close.id, result: scenario === "bad-close" ? { closed: false } : {} });
 if (scenario === "after-end") process.exitCode = 3;

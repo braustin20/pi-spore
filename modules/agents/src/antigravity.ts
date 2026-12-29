@@ -316,7 +316,7 @@ function session(
       "Unexpected Antigravity session/close response",
     );
     closing = true;
-    peer.end();
+    await bounded(peer.end());
     await exited.promise;
     await dispose();
     if (failure) throw failure;

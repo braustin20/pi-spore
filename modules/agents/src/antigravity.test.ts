@@ -35,7 +35,7 @@ it.each(["startup", "commit"])(
         dispose,
         mcpServer: { name: "spore", command: "node", args: [], env: [] },
         beginClose: async () => {},
-        end: () => callbacks.exit(true),
+        end: async () => callbacks.exit(true),
         async send(message: unknown) {
           const { id, method } = message as { id: number; method?: string };
           const reply = (result: unknown) => callbacks.acp(json({ id, result }));

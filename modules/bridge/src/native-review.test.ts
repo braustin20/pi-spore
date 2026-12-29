@@ -206,8 +206,11 @@ it("gives the native reviewer the same report-only rules in MCP and the prompt",
   });
 });
 
-it("blocks a relay-only crash after tool completion even if the CLI finishes normally", async () => {
-  const { state, release } = await review("relay-crash");
+it.each([
+  ["after tool completion", "relay-crash"],
+  ["during session close", "close-relay-crash"],
+])("blocks a relay-only crash %s even if the CLI finishes normally", async (_, scenario) => {
+  const { state, release } = await review(scenario);
   const pending = await state();
   expect(pending.blocked).toBeUndefined();
   expect(pending.turns[1]?.report).toBeUndefined();
