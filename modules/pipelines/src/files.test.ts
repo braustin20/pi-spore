@@ -65,6 +65,12 @@ describe("pipeline files", () => {
     expect(refusal(implementOnly("p", native))).toContain("explicit file");
     const worker = implementOnly("p", `${native}\nfile = "src/thing.ts"`);
     expect(refusal(worker)).toContain("independent review");
+    expect(refusal(`${worker}\naccess = "isolated"`)).toContain("without file");
+    expect(refusal(implementOnly("p", 'access = "isolated"'))).toContain("native user pipeline");
+    expect(refusal(`${review}\nunity_mcp = true`)).toContain("Unity MCP");
+    expect(
+      refusal(`${review}\ncontext7 = { libraryId = "/demo/library", query = "usage" }`),
+    ).toContain("requires isolated");
     expect(refusal(worker, "project")).toContain("model is not allowed");
     for (const path of [
       "../escape.ts",

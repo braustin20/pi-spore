@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  CodingReport,
   containsCredentialPattern,
   NativeReviewReport,
   NativeWorkerReport,
@@ -7,7 +8,7 @@ import {
 import Type, { type Static, type TSchema } from "typebox";
 import { Check } from "typebox/value";
 import type { Workbench } from "./contract.js";
-import { finishNative, nativeState } from "./native-stage.js";
+import { finishNative, inlineBudget, isolatedBudget, nativeState } from "./native-stage.js";
 import { type ReviewCommand, reviewProcess } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
 
@@ -57,12 +58,12 @@ const permission = Type.Object({
 const operation = Type.Object(
   {
     ServerName: Type.Literal("spore"),
-    ToolName: Type.Literal("report"),
+    ToolName: Type.Union([Type.Literal("report"), Type.Literal("workspace")]),
     Arguments: Type.Union([object, Type.String()]),
   },
   { additionalProperties: false },
 );
-const call = Type.Object({ name: Type.Literal("report"), arguments: object });
+const call = Type.Object({ name: operation.properties.ToolName, arguments: object });
 
 function requireValue<S extends TSchema>(
   schema: S,
@@ -103,7 +104,11 @@ function session(
     | undefined;
   let settingEffort = false;
   let confirmed = false;
-  let approved: NativeReviewReport | NativeWorkerReport | undefined;
+  let approved: { name: string; args: unknown; id: string } | undefined;
+  let executing = false;
+  let invoked = false;
+  const permissions = new Set<string | number>();
+  let worker = false;
   let workerFile: string | undefined;
   let prompted = false;
   let submitted = false;
@@ -117,11 +122,10 @@ function session(
   const exited = Promise.withResolvers<void>();
   const calls = new Map<string, { kind: string; raw?: unknown; done: boolean }>();
   const expected = { model, thought_level: "low", mode: "default" };
-  const limitMs = 180_000;
-  const deadline = performance.now() + limitMs;
-  const timeout = () =>
-    workerFile ? "Antigravity worker timed out" : "Antigravity review timed out";
-  const timer = setTimeout(() => fail(timeout()), limitMs);
+  const start = performance.now();
+  let deadline = start + inlineBudget;
+  const timeout = () => (worker ? "Antigravity worker timed out" : "Antigravity review timed out");
+  let timer = setTimeout(() => fail(timeout()), inlineBudget);
   timer.unref();
   function dispose() {
     disposed ??= peer.dispose();
@@ -157,13 +161,18 @@ function session(
     return response.promise;
   }
   function grant(requestId: string | number, params: unknown) {
-    const denied = "Antigravity permission denied: expected one scoped report";
+    const denied = wire.submission?.isolated
+      ? "Antigravity permission denied: expected a scoped workspace operation or report"
+      : "Antigravity permission denied: expected one scoped report";
     const { sessionId: owner, toolCall, options } = requireValue(permission, params, denied);
     const preceding = calls.get(toolCall.toolCallId);
     const once = options.filter((option) => option.kind === "allow_once");
     const choice = once[0];
     if (
       approved ||
+      submitted ||
+      executing ||
+      permissions.has(requestId) ||
       owner !== sessionId ||
       pending?.method !== "session/prompt" ||
       !preceding ||
@@ -174,13 +183,24 @@ function session(
       new Set(options.map((option) => option.optionId)).size !== options.length
     )
       throw new Error(denied);
-    const { Arguments } = requireValue(operation, toolCall.rawInput, denied);
+    const { Arguments, ToolName: name } = requireValue(operation, toolCall.rawInput, denied);
     const value = typeof Arguments === "string" ? parse(Arguments) : Arguments;
-    const args = workerFile
-      ? requireValue(NativeWorkerReport, value, denied)
-      : requireValue(NativeReviewReport, value, denied);
+    const isolated = wire.submission?.isolated;
+    if (isolated && (preceding.raw == null || containsCredentialPattern(JSON.stringify(value))))
+      throw new Error(denied);
+    if (name === "workspace" && (!isolated || !Check(isolated.schema, value)))
+      throw new Error(denied);
+    const args =
+      name === "workspace"
+        ? requireValue(object, value, denied)
+        : isolated?.worker
+          ? requireValue(CodingReport, value, denied)
+          : workerFile
+            ? requireValue(NativeWorkerReport, value, denied)
+            : requireValue(NativeReviewReport, value, denied);
     if (
-      "path" in args &&
+      workerFile &&
+      Check(NativeWorkerReport, args) &&
       (preceding.raw == null ||
         args.path !== workerFile ||
         !args.text.isWellFormed() ||
@@ -191,12 +211,21 @@ function session(
       throw new Error(denied);
     if (preceding.raw != null && !isDeepStrictEqual(preceding.raw, toolCall.rawInput))
       throw new Error(denied);
-    if (args.turn !== wire.submission?.turn || peer.containsCredential(JSON.stringify(args)))
+    if (
+      !wire.submission ||
+      (name === "report" && args.turn !== wire.submission.turn) ||
+      peer.containsCredential(JSON.stringify(args))
+    )
       throw new Error(denied);
     wire.submission.requireCurrent();
-    approved = args;
+    permissions.add(requestId);
+    invoked = false;
+    approved = { args, name, id: toolCall.toolCallId };
     preceding.raw = toolCall.rawInput;
-    emit({ kind: "text", chunk: " Submitting report." });
+    emit({
+      kind: "text",
+      chunk: name === "report" ? " Submitting report." : " Workspace operation.",
+    });
     peer.send({
       jsonrpc: "2.0",
       id: requestId,
@@ -236,16 +265,30 @@ function session(
         throw new Error("Ambiguous Antigravity tool input");
       if (
         kind === "execute" &&
-        ((!prior && [...calls.values()].some((item) => item.kind === "execute")) ||
-          (event.status === "completed" && !received))
+        ((!prior &&
+          (submitted ||
+            [...calls.values()].some((item) => item.kind === "execute" && !item.done))) ||
+          (event.status === "completed" &&
+            (!invoked ||
+              approved?.id !== callId ||
+              executing ||
+              (!received && approved.name !== "workspace"))))
       )
         throw new Error("Unauthorized Antigravity execution");
+      if (kind === "execute" && event.status === "completed") approved = undefined;
       const raw = event.rawInput ?? prior?.raw;
       // Schema discovery can appear as an unprompted read. Never answer a read permission.
       if (kind === "read" && event.status === "completed") {
         const input = requireValue(object, raw, "Unidentified Antigravity read");
         const paths = Object.values(input).filter((value) => typeof value === "string");
-        if (paths.length !== 1 || !/(^|[/_.-])report\.json$/i.test(paths[0] ?? ""))
+        if (
+          paths.length !== 1 ||
+          !(
+            wire.submission?.isolated
+              ? /(^|[/_.-])(report|workspace)\.json$/i
+              : /(^|[/_.-])report\.json$/i
+          ).test(paths[0] ?? "")
+        )
           throw new Error("Unexpected Antigravity read");
       }
       calls.set(callId, {
@@ -299,10 +342,15 @@ function session(
         pending?.method !== "session/prompt" ||
         message.id === undefined ||
         !approved ||
-        !isDeepStrictEqual(approved, params.arguments)
+        invoked ||
+        executing ||
+        approved.name !== params.name ||
+        !isDeepStrictEqual(approved.args, params.arguments)
       )
         throw new Error();
-      submitted = true;
+      invoked = true;
+      executing = true;
+      submitted = params.name === "report";
     }
     const response = await wire(line);
     if (message.id !== undefined) {
@@ -314,7 +362,8 @@ function session(
         receipt.result.isError
       )
         throw new Error();
-      if (message.method === "tools/call") {
+      if (message.method === "tools/call") executing = false;
+      if (message.method === "tools/call" && submitted) {
         received = true;
         emit({ kind: "text", chunk: " Report received. Waiting for completion." });
       }
@@ -342,8 +391,7 @@ function session(
     await dispose();
     if (failure) throw failure;
     try {
-      if (workerFile)
-        emit({ kind: "text", chunk: " Checking proposal and running project checks." });
+      if (worker) emit({ kind: "text", chunk: " Checking proposal and running project checks." });
       const commit = await bounded(wire.submission.prepare(deadline));
       signal.throwIfAborted();
       if (performance.now() >= deadline) throw new Error(timeout());
@@ -353,13 +401,13 @@ function session(
     } catch {
       if (performance.now() >= deadline) throw new Error(timeout());
       throw new Error(
-        workerFile
+        worker
           ? "Antigravity worker stopped: unsafe or stale proposal, failed check/test or Git error. Inspect Actions and the working tree, index and HEAD."
           : "Antigravity review rejected: stale revision, attempt or report",
       );
     }
     clearTimeout(timer);
-    finishNative(emit, "antigravity", model, !!workerFile);
+    finishNative(emit, "antigravity", model, worker);
   }
   return {
     signal,
@@ -370,6 +418,15 @@ function session(
       if (!workbench?.submission) throw new Error("Missing scoped native workbench");
       wire = workbench;
       workerFile = workbench.submission.workerFile;
+      const isolated = workbench.submission.isolated;
+      worker = !!workerFile || !!isolated?.worker;
+      if (isolated) {
+        clearTimeout(timer);
+        deadline = start + isolatedBudget;
+        timer = setTimeout(() => fail(timeout()), deadline - performance.now());
+        timer.unref();
+        await bounded(isolated.open(deadline));
+      }
       const startup = reviewProcess(
         root,
         command,
@@ -410,7 +467,13 @@ function session(
       settingEffort = true;
       verify(await set("thought_level", expected.thought_level), expected);
       confirmed = true;
-      return nativeState("antigravity", model, "low", workbench.submission.turn, sessionId);
+      return nativeState(
+        "antigravity",
+        model,
+        "low",
+        isolated?.binding ?? workbench.submission.turn,
+        sessionId,
+      );
     },
     async prompt({ text }) {
       if (
@@ -427,7 +490,7 @@ function session(
         kind: "stream",
         message: {
           role: "assistant",
-          content: [{ type: "text", text: workerFile ? "Implementing " : "Reviewing " }],
+          content: [{ type: "text", text: worker ? "Implementing " : "Reviewing " }],
         },
       });
       void finish(request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })).catch(

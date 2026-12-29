@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { NativeEffort } from "@pi-spore/shared";
 import Type, { type Static, type TSchema } from "typebox";
 import { Check } from "typebox/value";
@@ -92,6 +93,7 @@ const item = Type.Object({
     Type.Literal("agentMessage"),
     Type.Literal("reasoning"),
     Type.Literal("userMessage"),
+    Type.Literal("dynamicToolCall"),
   ]),
 });
 const turn = Type.Object({
@@ -124,6 +126,13 @@ export function conversation(model: string, effort: NativeEffort, emit: Emit) {
   let completed = false;
   let final: { id: string; text: string } | undefined;
   const items = new Map<string, { type: string; done: boolean }>();
+  const dynamic = Type.Object({
+    namespace: Type.Null(),
+    tool: Type.Literal("workspace"),
+    arguments: object,
+  });
+  let active: { id: string; args: unknown; state: "new" | "running" | "sent" } | undefined;
+  let isolated = false;
   const done = Promise.withResolvers<string>();
   const mismatch = "Codex did not confirm the pinned model, effort or isolation settings";
   function bindThread(value: Static<typeof thread>) {
@@ -191,6 +200,7 @@ export function conversation(model: string, effort: NativeEffort, emit: Emit) {
         result.id !== turnId ||
         result.status !== "completed" ||
         !final ||
+        active ||
         [...items.values()].some((v) => !v.done)
       )
         throw new ProtocolError("Codex did not complete with one final report");
@@ -218,11 +228,31 @@ export function conversation(model: string, effort: NativeEffort, emit: Emit) {
       if (method === "item/started") {
         if (prior || items.size >= 256)
           throw new ProtocolError("Duplicate or excessive Codex item");
+        if (value.type === "dynamicToolCall") {
+          if (!isolated || active) throw new ProtocolError("Unsupported Codex tool or item");
+          const call = expect(dynamic, value);
+          expect(Type.Object({ status: Type.Literal("inProgress") }), value);
+          active = { id: value.id, args: call.arguments, state: "new" };
+        }
         items.set(value.id, { type: value.type, done: false });
         return;
       }
       if (!prior || prior.type !== value.type || prior.done)
         throw new ProtocolError("Unexpected Codex item completion");
+      if (value.type === "dynamicToolCall") {
+        const call = expect(dynamic, value);
+        expect(
+          Type.Object({ status: Type.Literal("completed"), success: Type.Literal(true) }),
+          value,
+        );
+        if (
+          active?.state !== "sent" ||
+          active.id !== value.id ||
+          !isDeepStrictEqual(active.args, call.arguments)
+        )
+          throw new ProtocolError("Uncorrelated Codex workspace completion");
+        active = undefined;
+      }
       prior.done = true;
       if (value.type === "agentMessage") {
         const message = expect(answer, value);
@@ -253,6 +283,39 @@ export function conversation(model: string, effort: NativeEffort, emit: Emit) {
   }
   return {
     notify,
+    enableWorkspace() {
+      isolated = true;
+    },
+    workspace(params: unknown) {
+      const call = expect(
+        Type.Object(
+          { ...dynamic.properties, threadId: key, turnId: key, callId: key },
+          { additionalProperties: false },
+        ),
+        params,
+      );
+      if (
+        !isolated ||
+        final ||
+        completed ||
+        !turnStarted ||
+        !threadId ||
+        call.threadId !== threadId ||
+        call.turnId !== turnId ||
+        active?.id !== call.callId ||
+        active.state !== "new" ||
+        !isDeepStrictEqual(active.args, call.arguments)
+      )
+        throw new ProtocolError("Unexpected Codex workspace request");
+      active.state = "running";
+      const item = active;
+      return {
+        args: call.arguments,
+        sent() {
+          item.state = "sent";
+        },
+      };
+    },
     result: done.promise,
     confirmThread(value: unknown) {
       const response = expect(started, value, mismatch);

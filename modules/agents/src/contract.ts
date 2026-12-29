@@ -12,6 +12,7 @@ import type {
   NativeRuntime,
   StageRole,
   Workspace,
+  workspaceTool,
 } from "@pi-spore/shared";
 import type { ChatEvidence } from "./chat-evidence.js";
 import type { RoleDefaults } from "./launch.js";
@@ -190,6 +191,13 @@ export interface Workbench {
   submission?: {
     turn: string;
     workerFile?: string;
+    isolated?: {
+      binding: string;
+      worker: boolean;
+      schema: ReturnType<typeof workspaceTool>;
+      open(deadline: number): Promise<void>;
+      operate(value: unknown): Promise<string>;
+    };
     requireCurrent(): void;
     prepare(deadline: number): Promise<() => void>;
   };

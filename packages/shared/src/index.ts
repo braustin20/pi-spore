@@ -280,11 +280,15 @@ export {
   AnswerStageRequest,
   AskStageRequest,
   BridgeStartPipelineRequest,
+  CODING_RULES,
+  CodingReport,
   DiagnosticNote,
   defaultPipelineForBrief,
   GATE_LOG_HEADING,
   type GateRecheck,
+  ISOLATED_RULES,
   isNativeRuntime,
+  isolatedBinding,
   isPrConflictBrief,
   NATIVE_REVIEW_RULES,
   NATIVE_WORKER_RULES,
@@ -317,6 +321,7 @@ export {
   StartPipelineRequest,
   stageGroups,
   TestProof,
+  workspaceTool,
 } from "./pipelines.js";
 export {
   LatestPipeline,

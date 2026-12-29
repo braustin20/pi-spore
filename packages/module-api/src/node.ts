@@ -2,3 +2,4 @@
 
 export { readFileInside } from "./read-inside.js";
 export { removeInside } from "./remove-inside.js";
+export { reviewLibraries } from "./review-libraries.js";

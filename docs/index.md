@@ -7,6 +7,7 @@ section, update this map in the same change.
 
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design, [default Ink theme](design.md#default-theme-ink), type, shape, layout, components, and accessibility.
+- [native-coding.md](native-coding.md): opt-in isolated Antigravity and Codex stages, setup, evidence and limits.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): shared loopback and CLI, remote setup, private transfer, HTTP examples,
   firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,
@@ -66,7 +67,7 @@ section, update this map in the same change.
 - [0004](decisions/0004-state-in-sqlite.md): Workbench state in SQLite with durable jobs. Accepted.
 - [0005](decisions/0005-vcs-providers.md): VCS behind a provider interface. Accepted.
 - [0006](decisions/0006-declared-pipelines.md): Declared review pipelines in TOML, user and project. Accepted;
-  amended by 0274 for native worker pipeline collisions.
+  amended by 0274 and 0277 for native pipeline collisions.
 - [0007](decisions/0007-coordinator-runs.md): Coordinator runs over lanes in waves. Accepted.
 - [0008](decisions/0008-questions-up-the-chain.md): Questions go up the chain as durable deliveries. Accepted;
   amended by 0230 for ordinary orchestrator questions, 0249 for ordinary inquiries, 0250, 0253 and 0254.
@@ -384,18 +385,20 @@ section, update this map in the same change.
 - [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
   the display name in 0020.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
-  Accepted; supersedes 0002; amended by 0273 and 0274.
+  Accepted; supersedes 0002; amended by 0273, 0274 and 0277.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265; amended by 0275.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
 - [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270;
-  amended by 0274 and 0276.
+  amended by 0274, 0276 and 0277.
 - [0274](decisions/0274-native-worker.md): Accept one scoped Antigravity worker proposal for server-side checks
-  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275 and 0276.
+  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275, 0276 and 0277.
 - [0275](decisions/0275-deferred-gates-and-action-evidence.md): Defer trailing gates after requested changes and
-  verify individual check and test results. Accepted; amends 0178, 0265, 0271 and 0274.
+  verify individual check and test results. Accepted; amends 0178, 0265, 0271 and 0274; amended by 0277.
 - [0276](decisions/0276-native-codex.md): Run one-shot Codex stages with isolated app-server and structured
-  output. Accepted; amends 0273 and 0274.
+  output. Accepted; amends 0273 and 0274; amended by 0277.
+- [0277](decisions/0277-isolated-native-coding.md): Mediate opt-in native coding and snapshot review.
+  Accepted; amends 0006, 0270, 0273, 0274, 0275 and 0276.
 
 ## Hermes operator docs
 

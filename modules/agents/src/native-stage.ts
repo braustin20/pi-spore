@@ -3,6 +3,9 @@ import { NativeEffort, type NativeRuntime, nativePin } from "@pi-spore/shared";
 import { Check } from "typebox/value";
 import type { Emit } from "./runtime.js";
 
+export const inlineBudget = 3 * 60_000;
+export const isolatedBudget = 60 * 60_000;
+
 const fingerprint = (...fields: string[]) =>
   createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 

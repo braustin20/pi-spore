@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
-import { reviewLibraries } from "./review-libraries.js";
+import { reviewLibraries } from "@pi-spore/module-api/node";
 
 export interface ReviewCommand {
   command: string;
@@ -122,8 +122,11 @@ require('node:readline').createInterface({input: socket}).on('line', line => {
 
 function lines(stream: Readable, receive: (line: string) => void, fail: (reason: string) => void) {
   let buffer = "";
+  let bytes = 0;
   stream.setEncoding("utf8");
   stream.on("data", (chunk: string) => {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 32 * 1024 * 1024) return fail("Antigravity stream exceeds limit");
     buffer += chunk;
     if (buffer.length > 1024 * 1024) return fail("Antigravity message too large");
     while (true) {

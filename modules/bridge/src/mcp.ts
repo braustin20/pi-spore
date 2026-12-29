@@ -1,16 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
 import { AgentsKey, type OpenWorkbench, type Workbench } from "@pi-spore/mod-agents/server";
-import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
+import { type Pipelines, PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
 import {
+  CODING_RULES,
+  CodingReport,
+  ISOLATED_RULES,
   isNativeRuntime,
+  isolatedBinding,
   NATIVE_REVIEW_RULES,
   NATIVE_WORKER_RULES,
   NativeReviewReport,
   NativeWorkerReport,
   StageRole,
+  workspaceTool,
 } from "@pi-spore/shared";
 import {
   BridgeClient,
@@ -79,7 +84,9 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
     if (stageRole && (!stage || stage.role !== stageRole || stage.reported)) stale();
     const native = isNativeRuntime(agent.runtime);
     const workerFile = native && stage?.role === "worker" ? stage.workerFile : undefined;
-    if (native && (!stage || (stage.role === "worker" && !workerFile))) stale();
+    const selection = native && stage?.isolated;
+    if (native && (!stage || (stage.role === "worker" && !workerFile && !selection))) stale();
+    const coding = !!selection && stageRole === "worker";
     const run = runs.runOf(workspaceId);
     const lane = runs.laneOf(workspaceId);
     const coordinator = !!run && kind === "worker";
@@ -162,11 +169,13 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
             return;
           tools.set(tool.name, {
             ...tool,
-            parameters: workerFile
-              ? NativeWorkerReport
-              : native
-                ? NativeReviewReport
-                : { ...tool.parameters, ...closed },
+            parameters: coding
+              ? CodingReport
+              : workerFile
+                ? NativeWorkerReport
+                : native
+                  ? NativeReviewReport
+                  : { ...tool.parameters, ...closed },
           });
         },
       },
@@ -175,8 +184,34 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
       evidence,
     );
     if (native && !tools.has("report")) stale();
+    let session: Awaited<ReturnType<Pipelines["openIsolated"]>> | undefined;
+    const isolated =
+      selection && stage
+        ? {
+            worker: coding,
+            binding: isolatedBinding(stage.turn, selection),
+            schema: workspaceTool(coding, !!selection.context7),
+            async open(deadline: number) {
+              requireCurrent();
+              session = await pipelines.openIsolated(
+                { ...caller, promptSignal: signal, requireCurrent },
+                deadline,
+              );
+            },
+            async operate(value: unknown) {
+              requireCurrent();
+              if (!session || (selection && JSON.stringify(value)?.includes(token))) return stale();
+              const text = await session.operate(value);
+              requireCurrent();
+              if (text.includes(token)) return stale();
+              return text;
+            },
+          }
+        : undefined;
     return connection(tools, {
       native,
+      isolated,
+      prepareCoding: (args) => session?.prepare(args) ?? stale(),
       workerFile,
       prepareWorker: (proposal, deadline) =>
         pipelines.prepareNativeWorker(
@@ -186,11 +221,15 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
         ),
       prepareReport: () => pipelines.prepareNativeReport(signal),
       instructions: () =>
-        workerFile
-          ? NATIVE_WORKER_RULES
-          : native
-            ? NATIVE_REVIEW_RULES
-            : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
+        isolated
+          ? coding
+            ? CODING_RULES
+            : ISOLATED_RULES
+          : workerFile
+            ? NATIVE_WORKER_RULES
+            : native
+              ? NATIVE_REVIEW_RULES
+              : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
       signal,
       turn: stage?.turn,
       containsCredential: (json) => json.includes(token) || (!!evidence && json.includes(evidence)),
@@ -208,6 +247,8 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
 
 interface Scope {
   native: boolean;
+  isolated: NonNullable<Workbench["submission"]>["isolated"];
+  prepareCoding(report: CodingReport): Promise<() => void>;
   workerFile: string | undefined;
   prepareWorker(proposal: NativeWorkerReport, deadline: number): Promise<() => void>;
   prepareReport(): Promise<() => void>;
@@ -269,19 +310,43 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
       if (method === "tools/list") {
         if (!Check(empty, params)) return invalid();
         return reply({
-          tools: [...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
-            name,
-            description: scope.workerFile
-              ? "Submit one proposed replacement, then stop."
-              : scope.native
-                ? "Submit the review once, then stop."
-                : [description, ...(promptGuidelines ?? [])].join("\n"),
-            inputSchema: parameters,
-          })),
+          tools: [
+            ...(scope.isolated
+              ? [
+                  {
+                    name: "workspace",
+                    description: "Use one isolated snapshot operation at a time",
+                    inputSchema: scope.isolated.schema,
+                  },
+                ]
+              : []),
+            ...[...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
+              name,
+              description: scope.isolated?.worker
+                ? "Submit the implementation once, then stop."
+                : scope.workerFile
+                  ? "Submit one proposed replacement, then stop."
+                  : scope.native
+                    ? "Submit the review once, then stop."
+                    : [description, ...(promptGuidelines ?? [])].join("\n"),
+              inputSchema: parameters,
+            })),
+          ],
         });
       }
       if (method !== "tools/call") return error(id, -32601, "Method not found");
       if (!Check(Call, params)) return invalid();
+      if (scope.isolated && params.name === "workspace") {
+        if (executing || pending) return invalid();
+        executing = true;
+        try {
+          return reply({
+            content: [{ type: "text", text: await scope.isolated.operate(params.arguments) }],
+          });
+        } finally {
+          executing = false;
+        }
+      }
       const tool = tools.get(params.name);
       const args = params.arguments ?? {};
       if (
@@ -303,7 +368,10 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         return result;
       };
       if (scope.native) {
-        if (scope.workerFile) {
+        if (scope.isolated?.worker) {
+          if (!Check(CodingReport, args)) return invalid();
+          pending = () => scope.prepareCoding(args);
+        } else if (scope.workerFile) {
           if (!Check(NativeWorkerReport, args) || args.path !== scope.workerFile) return invalid();
           pending = (deadline) => scope.prepareWorker(args, deadline);
         } else {
@@ -338,6 +406,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
     wire.submission = {
       turn: scope.turn,
       ...(scope.workerFile && { workerFile: scope.workerFile }),
+      ...(scope.isolated && { isolated: scope.isolated }),
       requireCurrent: () => scope.authorize(prefix),
       async prepare(deadline) {
         if (!pending || executing) stale();

@@ -13,7 +13,7 @@ import type {
   ReviewAcceptance,
   TestProof,
 } from "@pi-spore/shared";
-import { isNativeRuntime } from "@pi-spore/shared";
+import { isNativeRuntime, isolatedBinding } from "@pi-spore/shared";
 import type {
   StartRunRequest,
   TaskBaseAdvance,
@@ -231,7 +231,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
         attempt.turn.agentId !== agentId
       )
         throw unavailable();
-      const actual = agents.nativeSession(agentId, attempt.turn.id);
+      const actual = agents.nativeSession(agentId, isolatedBinding(attempt.turn.id, stage));
       if (
         !actual ||
         stage.effort !== actual.effort ||
@@ -374,6 +374,11 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const seenProofs = new Set<string>();
     for (const { run, planId } of work) {
       if (run.askingAgentId !== caller.agentId) throw unavailable();
+      if (
+        run.stages.some((stage) => stage.access) &&
+        (!direct || JSON.stringify(run.stages) !== JSON.stringify(stages))
+      )
+        throw unavailable();
       for (const turn of run.turns) {
         if (turn.role !== "worker") continue;
         attempts.set(turn.agentId, { run, turn });
@@ -442,7 +447,8 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
     const { snapshot } = grant;
     const direct = grant.directStart === true;
     const plans = direct ? [] : questions.taskPlans(caller);
-    if (!direct && !matchesGrant(plans, grant)) throw unavailable();
+    if (!direct && (!matchesGrant(plans, grant) || stages.some((stage) => stage.access)))
+      throw unavailable();
     const { workspaceId } = caller;
     const prior = history(workspaceId).findLast(
       ({ run, review }) =>
@@ -504,6 +510,12 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
   };
 
   return {
+    checkIsolatedGrant(caller: BridgeCaller, task?: TaskReview) {
+      if (task) {
+        if (!task.grant.directStart) throw unavailable();
+        current(caller, task);
+      } else if (reader?.context(caller)) throw unavailable();
+    },
     register(value: TaskPrReader) {
       if (reader) throw new Error("Task PR reader already registered");
       reader = value;
@@ -512,7 +524,7 @@ export function taskReviews(host: ServerHost, history: (id: string) => PriorWork
       try {
         return await prepare(caller, request, stages);
       } catch {
-        if (request.taskReview) throw unavailable();
+        if (request.taskReview || stages.some((stage) => stage.access)) throw unavailable();
         return undefined;
       }
     },

@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { setImmediate } from "node:timers/promises";
 
 const [scenario, sync, command, ...args] = process.argv.slice(2);
+const isolated = scenario === "isolated";
 if (scenario === "holder") {
   while (existsSync(sync)) {
     try {
@@ -54,7 +55,7 @@ if (scenario === "codex-size") {
   process.exit(0);
 }
 const init = await next("initialize");
-assert.equal(init.params.capabilities.experimentalApi, false);
+assert.equal(init.params.capabilities.experimentalApi, isolated);
 const bubblewrap = {
   details: null,
   summary:
@@ -131,6 +132,17 @@ assert.deepEqual(start.params, {
   sandbox: "read-only",
   config: { model_reasoning_effort: effort, web_search: "disabled" },
   developerInstructions: start.params.developerInstructions,
+  ...(isolated && {
+    isolatedDynamicTools: true,
+    dynamicTools: [
+      {
+        type: "function",
+        name: "workspace",
+        description: start.params.dynamicTools[0].description,
+        inputSchema: start.params.dynamicTools[0].inputSchema,
+      },
+    ],
+  }),
 });
 const threadId = "thread";
 const thread = {
@@ -169,7 +181,7 @@ assert.deepEqual(input, [{ type: "text", text, text_elements: [] }]);
 const worker = text.includes("Worker packet (JSON):\n");
 assert.equal(outputSchema.additionalProperties, false);
 assert.equal(!!outputSchema.properties.verdict, !worker);
-assert.equal(!!outputSchema.properties.path, worker);
+assert.equal(!!outputSchema.properties.path, worker && !isolated);
 const packet = JSON.parse(
   text.split(worker ? "Worker packet (JSON):\n" : "Review packet (JSON):\n")[1],
 );
@@ -186,7 +198,39 @@ const base = {
   summary: worker ? "Replaced the line" : "Checked the patch",
 };
 let result;
-if (worker) {
+if (isolated) {
+  let serial = 100;
+  result = await (await import("../../bridge/test-fixtures/isolated-stage.mjs")).exercise(
+    {
+      sync,
+      worker,
+      packet,
+      text,
+      turn: base.turn,
+      schema: start.params.dynamicTools[0].inputSchema,
+    },
+    async (args) => {
+      const id = ++serial;
+      const callId = `call-${id}`;
+      const input = { namespace: null, tool: "workspace", arguments: args };
+      const item = {
+        type: "dynamicToolCall",
+        id: callId,
+        ...input,
+        status: "inProgress",
+        contentItems: null,
+        success: null,
+      };
+      notify("item/started", { ...ids, item });
+      send({ method: "item/tool/call", id, params: { ...ids, callId, ...input } });
+      const reply = await next(undefined);
+      assert.equal(reply.id, id);
+      assert.equal(reply.result.success, true);
+      notify("item/completed", { ...ids, item: { ...item, status: "completed", ...reply.result } });
+      return reply.result.contentItems[0].text;
+    },
+  );
+} else if (worker) {
   assert.equal(packet.path, "a.txt");
   const correction = packet.text === "fixed change\n";
   if (correction) assert.match(text, /Correction context .*Try again/);

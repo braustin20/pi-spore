@@ -73,6 +73,7 @@ export function fakePipelines(): {
     requireModel: THROWS,
     stageTurn: THROWS,
     report: THROWS,
+    openIsolated: THROWS,
     prepareNativeReport: THROWS,
     prepareNativeWorker: THROWS,
     askStage: THROWS,
