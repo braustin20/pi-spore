@@ -17,6 +17,8 @@ export class AgentTokenStore implements AgentTokens {
       workspaceId: caller.workspaceId,
       ...(caller.readOnly ? { readOnly: true } : {}),
       ...(caller.readApi ? { readApi: true } : {}),
+      ...(caller.requireCurrent && { requireCurrent: caller.requireCurrent }),
+      ...(caller.promptSignal && { promptSignal: caller.promptSignal }),
     });
     return token;
   }

@@ -484,6 +484,7 @@ export function registerTaskProposals(
   );
 
   function pending(caller: BridgeCaller, input: Pick<ReadTaskPr, "approvalId" | "version">) {
+    caller.requireCurrent?.();
     const row = load(input.approvalId);
     if (!row || row.version !== input.version || row.state !== "pending" || !row.proposal)
       throw stale();
@@ -536,7 +537,7 @@ export function registerTaskProposals(
     });
     throw stale(reason);
   }
-  async function verify(row: Row, observedBase?: string) {
+  async function verify(row: Row, caller: BridgeCaller, observedBase?: string) {
     const proposal: Proposal = JSON.parse(row.proposal as string);
     let issue: TaskPrIssue | undefined;
     const evidence = await checking.run(row.approval_id, () =>
@@ -544,6 +545,9 @@ export function registerTaskProposals(
         issue = value;
       }),
     );
+    caller.requireCurrent?.();
+    if (!evidence || observedBase)
+      pending(caller, { approvalId: row.approval_id, version: row.version });
     const advance = issue?.advance;
     if (observedBase && (evidence || (advance && advance.newBase !== observedBase)))
       manualReview(row, "The base moved again during inspection. Automatic review stopped.");
@@ -559,11 +563,11 @@ export function registerTaskProposals(
     }
     return { proposal, evidence };
   }
-  async function packet(row: Row) {
-    const { proposal, evidence } = await verify(row);
+  async function packet(row: Row, caller: BridgeCaller, input: ReadTaskPr) {
+    const { proposal, evidence } = await verify(row, caller);
     const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
     if (!attachments) {
-      finish(row, unavailable);
+      finish(pending(caller, input), unavailable);
       throw stale();
     }
     const metadata = inspectionMetadata(proposal, evidence, attachments);
@@ -580,7 +584,7 @@ export function registerTaskProposals(
           .remote(binding.grant, proposal.baseOid)
           .catch((error) =>
             manualReview(
-              original,
+              pending(caller, input),
               error instanceof ApiError &&
                 ["publication_rewind", "publication_busy"].includes(error.code)
                 ? "The task PR base or publication state changed during inspection."
@@ -597,9 +601,11 @@ export function registerTaskProposals(
           remote.baseAncestor !== proposal.baseOid
         )
           manualReview(original, "The task PR destination changed during inspection.");
-        if (remote.baseOid !== proposal.baseOid) await verify(original, remote.baseOid);
+        if (remote.baseOid !== proposal.baseOid) await verify(original, caller, remote.baseOid);
       }
-      const text = await packets.read(original, caller.workspaceId, () => packet(original));
+      const text = await packets.read(original, caller.workspaceId, () =>
+        packet(original, caller, input),
+      );
       return store.transaction(() => {
         const row = pending(caller, input);
         const { offset } = input;
@@ -644,7 +650,7 @@ export function registerTaskProposals(
       if (row.through !== row.total) return finish(row, "Incomplete inspection.");
       if (input.decision === "open-and-merge" && live(row)?.grant.level !== input.decision)
         return finish(row, "Decision exceeds the user's choice.");
-      const { proposal } = await verify(row);
+      const { proposal } = await verify(row, caller);
       const duplicate = replay();
       if (duplicate) return duplicate;
       pending(caller, input);

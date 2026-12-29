@@ -53,6 +53,10 @@ export interface Actions {
       repeat?: true;
       /** Check the workspace before keyed reuse or launch and again after an exclusive queue wait. */
       checkGate?: () => Promise<void>;
+      /** Synchronous check before recording the run and after waits before launch. */
+      requireCurrent?: () => void;
+      /** Cancels only a new run, never a reused key. */
+      signal?: AbortSignal;
     },
   ): Promise<ActionRun>;
   /** Resolves when the run has ended. */

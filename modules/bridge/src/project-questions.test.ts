@@ -24,6 +24,7 @@ import type {
   TaskUpdate,
 } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openWorkbench } from "./mcp.js";
 import {
   config,
   DONE,
@@ -59,6 +60,7 @@ import {
   stopped,
 } from "./runs-testing.js";
 import { asAgent, chat, json, until } from "./testing.js";
+import { connect, piTools } from "./workbench-testing.js";
 
 beforeEach(setUp);
 afterEach(tearDown);
@@ -83,12 +85,18 @@ const launches = () => join(scratch, "launches");
 const recorded = (options: Parameters<typeof start>[0] = {}) =>
   start({ ...options, env: { FAKE_PI_RECORD: launches() } });
 
+function launchEnv(agentId: string): Record<string, string> {
+  return (
+    readFileSync(launches(), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).env)
+      .findLast((env) => env.PI_SPORE_AGENT_ID === agentId) ?? {}
+  );
+}
+
 function proofFor(agentId: string) {
-  return readFileSync(launches(), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line).env)
-    .findLast((env) => env.PI_SPORE_AGENT_ID === agentId)?.PI_SPORE_EVIDENCE_KEY;
+  return launchEnv(agentId).PI_SPORE_EVIDENCE_KEY;
 }
 
 async function wake(server: TestServer, { agentId }: BridgeCaller) {
@@ -1470,6 +1478,107 @@ async function ordinaryProposal(receiver: boolean | ReturnType<typeof fakePublic
   await fixture.launch(false);
   return fixture;
 }
+
+function plannerConnection(host: ServerHost, { agentId, workspaceId }: BridgeCaller) {
+  const session = new AbortController();
+  const wire = openWorkbench(host)(
+    host.use(AgentsKey).get(agentId),
+    host.use(WorkspacesKey).get(workspaceId),
+    { env: launchEnv(agentId) },
+    session.signal,
+    () => !session.signal.aborted,
+  );
+  return { session, wire };
+}
+
+it.each(["remote failure", "base recovery"])(
+  "leaves the pending task PR and queue intact on MCP revocation during %s",
+  { timeout: 20000 },
+  async (race) => {
+    const gh = fakePublication();
+    const { server, origin, host, adviser, advanceClean, propose } = await ordinaryProposal(gh);
+    const proposal = await propose();
+    await proposal.inspect();
+    const before = await onlyProposal(server);
+    const { session, wire } = plannerConnection(host, adviser);
+    const client = await connect(wire);
+    if (race === "remote failure") {
+      gh.lookup = async () => {
+        session.abort();
+        throw new Error("Remote unavailable");
+      };
+    } else {
+      advanceClean();
+      const reviews = host.use(TaskPrReviewsKey);
+      const verify = reviews.taskPrEvidence;
+      vi.spyOn(reviews, "taskPrEvidence").mockImplementationOnce(async (...args) => {
+        const result = await verify(...args);
+        session.abort();
+        return result;
+      });
+    }
+    const result =
+      race === "remote failure"
+        ? client.call("read_task_pr", { ...proposal.ref, offset: 0 })
+        : client.call("decide_task_pr", { ...proposal.ref, decision: "open", reason: "Inspected" });
+    await expect(result).rejects.toThrow();
+    expect(session.signal.aborted).toBe(true);
+    expect(await onlyProposal(server)).toEqual(before);
+    expect(await recoveryStatus(server, origin)).toBeUndefined();
+    expect(host.use(PipelinesKey).runsOf(origin.workspaceId)).toHaveLength(1);
+    expect(gh.writes).toEqual([]);
+  },
+);
+
+it.each(["Pi", "MCP"])(
+  "keeps a real delegated proposal with its assigned planner and within its open-only ceiling via %s",
+  { timeout: 20000 },
+  async (path) => {
+    const { server, host, adviser, propose, claims } = await ordinaryProposal();
+    const { ref } = await propose();
+    const other = await workspace(server, "foreign");
+    const outsider = await planner(server, other.projectId, 201);
+    await wake(server, outsider);
+    const tools = async (caller: BridgeCaller) =>
+      path === "Pi"
+        ? piTools(launchEnv(caller.agentId))
+        : connect(plannerConnection(host, caller).wire);
+    const wrong = await tools(outsider);
+    const decision = { ...ref, decision: "open-and-merge", reason: "Reviewed" };
+    for (const attempt of [
+      () => wrong.call("read_task_pr", { ...ref, offset: 0 }),
+      () => wrong.call("decide_task_pr", decision),
+    ]) {
+      if (path === "Pi") await expect(attempt()).rejects.toThrow(/wrong_chat/);
+      else
+        expect(await attempt()).toMatchObject({ isError: true, content: [{ text: "wrong_chat" }] });
+    }
+    expect(await onlyProposal(server)).toMatchObject({ ...ref, state: "pending" });
+    const owner = await tools(adviser);
+    let offset = 0;
+    for (;;) {
+      const page = await owner.call("read_task_pr", { ...ref, offset });
+      const first = page.content[0];
+      if (first?.type !== "text") throw new Error("Expected a task PR page");
+      if (first.text.startsWith("Final page")) break;
+      const next = Number(/^nextOffset: (\d+)/.exec(first.text)?.[1]);
+      expect(next).toBeGreaterThan(offset);
+      offset = next;
+    }
+    expect(JSON.stringify((await owner.call("decide_task_pr", decision)).content)).toContain(
+      "manual",
+    );
+    expect(await onlyProposal(server)).toMatchObject({
+      ...ref,
+      state: "manual",
+      reason: "Decision exceeds the user's choice.",
+    });
+    expect(claims).toEqual([]);
+    await json(
+      await server.request("POST", `/api/attention/approvals/${ref.approvalId}/decline`, {}),
+    );
+  },
+);
 
 async function publication(server: TestServer, id: string, state: string) {
   let receipt: Approval | undefined;

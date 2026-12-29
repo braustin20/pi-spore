@@ -1317,11 +1317,13 @@ export const pipelinesModule: ServerModule = {
       error instanceof ApiError &&
       (error.code.startsWith("conflict_") || error.code === "checkout_unavailable");
 
-    const stopOnRecoveryDrift = (run: RunRow, error: unknown) => {
+    const stopOnRecoveryDrift = (run: RunRow, error: unknown, caller: BridgeCaller | null) => {
       if (!isConflictError(error) || (!prOf(run)?.legacyRecovery && !recoveryRow(run.id))) return;
       const state = loadRun(run.id)?.state;
-      if (state === "running" || state === "waiting_user")
+      if (state === "running" || state === "waiting_user") {
+        caller?.requireCurrent?.();
         stop(run.id, "The legacy conflict target could not be verified; the run stopped.");
+      }
     };
 
     const verifyRunConflict = async (
@@ -1720,7 +1722,10 @@ export const pipelinesModule: ServerModule = {
       return ops ? renderDiff(ops, location, base) : { text: NO_DIFF };
     };
 
-    const cleanRevision = async (workspaceId: string): Promise<PrRevision> => {
+    const cleanRevision = async (
+      workspaceId: string,
+      requireCurrent?: () => void,
+    ): Promise<PrRevision> => {
       const { workspace, project, ops, location } = await changesOf(workspaceId);
       const { line } = workspace;
       const base = workspace.base ?? (await ops?.defaultBase(project));
@@ -1729,6 +1734,7 @@ export const pipelinesModule: ServerModule = {
         uncommittedFiles(workspaceId),
       ]);
       const headId = await ops?.head(location);
+      requireCurrent?.();
       if (dirty.length) invalidateReview(workspaceId);
       if (!line || !base || !headId || checkout?.current !== line || dirty.length)
         throw new Error(
@@ -2133,8 +2139,12 @@ export const pipelinesModule: ServerModule = {
         const checked = await verifyPr(run, review, {
           acceptance: { caller, ...(acceptance && { input: acceptance }) },
         });
-        if (!sameRevision(await cleanRevision(workspaceId), current) || !currentEvidence(run))
+        if (
+          !sameRevision(await cleanRevision(workspaceId, caller.requireCurrent), current) ||
+          !currentEvidence(run)
+        )
           throw new Error("The workspace changed during review verification");
+        caller.requireCurrent?.();
         if ("evidence" in checked) {
           const { evidence, changedDecision } = checked;
           applyDecision(run, evidence.decision, changedDecision, review, evidence.digest);
@@ -2174,7 +2184,7 @@ export const pipelinesModule: ServerModule = {
         );
       try {
         await verifySnapshot(run);
-        const rev = await cleanRevision(run.workspace_id);
+        const rev = await cleanRevision(run.workspace_id, caller.requireCurrent);
         if (!review || !sameRevision(review, rev))
           throw new Error("Missing review of the final lane revision");
         await checkPrAuthors(run, review);
@@ -2184,12 +2194,13 @@ export const pipelinesModule: ServerModule = {
         });
         if (
           !("evaluated" in result) ||
-          !sameRevision(review, await cleanRevision(run.workspace_id))
+          !sameRevision(review, await cleanRevision(run.workspace_id, caller.requireCurrent))
         )
           throw unavailable();
         requireNewest(run);
         if (!isDeepStrictEqual(requireRun(run.id), run)) throw unavailable();
         const { evaluated } = result;
+        caller.requireCurrent?.();
         applyDecision(run, evaluated.decision, evaluated.changedDecision);
         return evaluated.decision;
       } catch (error) {
@@ -2661,11 +2672,12 @@ export const pipelinesModule: ServerModule = {
       if (waiting?.failureId !== failureId)
         throw new ApiError(409, "not_waiting", "This test is not waiting for a recheck");
       const check = await verifyRecheck(run, caller).catch((error: unknown) => {
-        stopOnRecoveryDrift(run, error);
+        stopOnRecoveryDrift(run, error, caller);
         if (error instanceof ApiError) throw error;
         throw new ApiError(409, "recheck_invalid", (error as Error).message);
       });
       host.store.transaction(() => {
+        caller?.requireCurrent?.();
         check();
         if (requireRun(id).gate_recheck !== run.gate_recheck)
           throw new ApiError(409, "not_waiting", "This recheck has already been requested");
@@ -3319,6 +3331,7 @@ export const pipelinesModule: ServerModule = {
     const report = async (
       caller: BridgeCaller,
       request: StageReport,
+      keyed = false,
     ): Promise<{ turn: PipelineTurn }> => {
       // The transaction is synchronous, so the router's records are read before it.
       let routing: string | null = null;
@@ -3329,6 +3342,12 @@ export const pipelinesModule: ServerModule = {
         "SELECT * FROM pipelines_turns WHERE id = ?",
         request.turn,
       );
+      if (
+        open &&
+        (open.agent_id !== caller.agentId ||
+          requireRun(open.run_id).workspace_id !== caller.workspaceId)
+      )
+        throw new ApiError(403, "not_your_turn", `Turn ${open.id} belongs to another agent`);
       // A worker that reports with uncommitted files is told once, by name; its next report is taken and `decide`
       // blocks the stage. The flag is written outside the transaction, so the refusal does not roll it back.
       if (
@@ -3339,6 +3358,7 @@ export const pipelinesModule: ServerModule = {
       ) {
         const run = requireRun(open.run_id);
         const uncommitted = await uncommittedFiles(run.workspace_id);
+        caller.requireCurrent?.();
         if (uncommitted.length > 0) {
           host.store.run("UPDATE pipelines_turns SET commit_reminded = 1 WHERE id = ?", open.id);
           throw new ApiError(
@@ -3357,6 +3377,7 @@ export const pipelinesModule: ServerModule = {
         }
       }
       const turn = host.store.transaction((): TurnRow => {
+        caller.requireCurrent?.();
         const row = host.store.get<TurnRow>(
           "SELECT * FROM pipelines_turns WHERE id = ?",
           request.turn,
@@ -3381,7 +3402,10 @@ export const pipelinesModule: ServerModule = {
           );
         if (closed)
           throw new ApiError(409, "turn_closed", `Turn ${row.id} is closed; a later turn is open`);
-        if (row.report !== null) return row;
+        if (row.report !== null) {
+          if (keyed) throw new ApiError(409, "already_reported", "This turn already has a report");
+          return row;
+        }
         if (run.state !== "running")
           throw new ApiError(409, "run_ended", `The run is ${run.state}; it takes no more reports`);
         if (row.role === "worker" && request.verdict !== undefined)
@@ -3432,10 +3456,12 @@ export const pipelinesModule: ServerModule = {
      * use the same rule.
      */
     const requireOpenTurn = (caller: BridgeCaller) => {
+      caller.requireCurrent?.();
       const turn = host.store.get<TurnRow>(
         `SELECT t.* FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
-         WHERE t.agent_id = ? AND t.report IS NULL AND t.error IS NULL AND r.state = 'running'`,
+         WHERE t.agent_id = ? AND r.workspace_id = ? AND t.report IS NULL AND t.error IS NULL AND r.state = 'running'`,
         caller.agentId,
+        caller.workspaceId,
       );
       if (!turn)
         throw new ApiError(
@@ -3461,7 +3487,12 @@ export const pipelinesModule: ServerModule = {
       const { run: first } = requireOpenTurn(caller);
       // Retention deletes only closed chats, so a gone asking chat counts as closed.
       const closed = unlessGone(() => agents.isClosed(first.asking_agent_id)) ?? true;
-      const worker = closed ? await agents.activeWorker(caller.workspaceId) : undefined;
+      const worker = closed
+        ? await agents.activeWorker(
+            caller.workspaceId,
+            caller.requireCurrent && { requireCurrent: caller.requireCurrent },
+          )
+        : undefined;
       const asked = host.store.transaction(() => {
         // The awaits above may have let the turn close.
         const { run, turn } = requireOpenTurn(caller);
@@ -3499,6 +3530,7 @@ export const pipelinesModule: ServerModule = {
     };
 
     const requireOpenQuestion = (caller: BridgeCaller, questionId: string) => {
+      caller.requireCurrent?.();
       const question = loadQuestion(questionId);
       if (!question)
         throw new ApiError(404, "question_not_found", `No stage question ${questionId}`);
@@ -3522,7 +3554,7 @@ export const pipelinesModule: ServerModule = {
         try {
           await verifyDispatch(run);
         } catch (error) {
-          stopOnRecoveryDrift(run, error);
+          stopOnRecoveryDrift(run, error, caller);
           throw error;
         }
       }
@@ -4114,7 +4146,11 @@ export const pipelinesModule: ServerModule = {
           )
           .every(({ id }) => covered.has(id));
       };
-      const caller = { workspaceId, agentId: askingAgentId };
+      const caller = {
+        workspaceId,
+        agentId: askingAgentId,
+        ...(request.requireCurrent && { requireCurrent: request.requireCurrent }),
+      };
       const candidate =
         eligible && !conflict && !request.review && source === "agent" && !laneLookup?.(workspaceId)
           ? await tasks.prepare(
@@ -4149,7 +4185,7 @@ export const pipelinesModule: ServerModule = {
             reviewedTests.some((known) => isDeepStrictEqual(test, known)),
           )
         ) {
-          const current = await cleanRevision(workspaceId).catch(() => {
+          const current = await cleanRevision(workspaceId, request.requireCurrent).catch(() => {
             throw new ApiError(
               409,
               "pr_review_required",
@@ -4275,6 +4311,7 @@ export const pipelinesModule: ServerModule = {
         ? projects.vcsFor(await projects.get(workspace.projectId))
         : undefined;
       const runId = host.store.transaction(() => {
+        request.requireCurrent?.();
         requireNoActiveRun(workspace.id);
         validateLink();
         validateContributors();
@@ -4534,6 +4571,24 @@ export const pipelinesModule: ServerModule = {
       reviewEvidence: reviewEvidenceApi,
       acceptLaneReview,
       reviewedPr,
+      stageTurn(caller) {
+        const row = host.store.get<TurnRow>(
+          "SELECT * FROM pipelines_turns WHERE agent_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+          caller.agentId,
+        );
+        if (!row || row.error !== null) return;
+        const run = requireRun(row.run_id);
+        if (run.workspace_id !== caller.workspaceId || (run.state !== "running" && !row.report))
+          return;
+        return {
+          runId: run.id,
+          turn: row.id,
+          stage: row.stage_index,
+          role: row.role,
+          attempt: row.attempts,
+          reported: row.report !== null,
+        };
+      },
       report,
       askStage,
       answerStage,
@@ -4638,6 +4693,7 @@ export const pipelinesModule: ServerModule = {
             });
             return;
           }
+          acceptance?.caller.requireCurrent?.();
           applyDecision(
             run,
             checked.evidence.decision,

@@ -844,6 +844,7 @@ export const runsModule: ServerModule = {
         }
       }
       const laneId = host.store.transaction(() => {
+        caller.requireCurrent?.();
         const id = host.newId();
         // A refusal here rolls the lane back, so no lane starts on a bad card link.
         let linked: { labels: string[] } | undefined;
@@ -916,6 +917,7 @@ export const runsModule: ServerModule = {
       if (request.model) await pipelines.requireModel(request.model, caller.agentId);
       const higher = request.model ? await aboveWorkerTier(request.model) : undefined;
       host.store.transaction(() => {
+        caller.requireCurrent?.();
         // The brief and the model are checked outside the transaction, so the lane may have been declined or
         // cancelled meanwhile, and a revise must not bring it back.
         const now = loadLane(lane.id) as LaneRow;
@@ -978,6 +980,7 @@ export const runsModule: ServerModule = {
         await pipelines.acceptLaneReview(lane.pipeline_run_id, caller, acceptance);
       }
       host.store.transaction(() => {
+        caller.requireCurrent?.();
         const current = loadLane(lane.id);
         if (
           !current ||
@@ -1117,7 +1120,7 @@ export const runsModule: ServerModule = {
      * A lane's gates run on the merged tree there and only the merge is committed, so what a gate's tool changed
      * stays behind. A VCS with no `changes` reports none.
      */
-    const refuseUncommitted = async (run: RunRow): Promise<void> => {
+    const refuseUncommitted = async (run: RunRow, caller: BridgeCaller): Promise<void> => {
       const changes = projects.vcsFor(await projects.get(run.project_id)).changes;
       if (!changes) return;
       const path = workspaces.get(run.workspace_id).path;
@@ -1128,6 +1131,7 @@ export const runsModule: ServerModule = {
       );
       const paths = files.map((file) => file.path).sort();
       if (paths.length === 0) return;
+      caller.requireCurrent?.();
       pipelines.invalidateReview(run.workspace_id);
       const listed =
         paths.length > LISTED_FILES
@@ -1173,7 +1177,7 @@ export const runsModule: ServerModule = {
       const run = runOfCaller(caller);
       refuseAsk(run);
       const acceptance = acceptanceOf(request);
-      await refuseUncommitted(run);
+      await refuseUncommitted(run, caller);
       const runWorkspace = workspaces.get(run.workspace_id);
       const changes = projects.vcsFor(await projects.get(run.project_id)).changes;
       const headId = changes

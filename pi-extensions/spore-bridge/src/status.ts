@@ -1,6 +1,6 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import Type from "typebox";
 import type { BridgeClient, BridgeEnv } from "./client.js";
+import type { Registry } from "./workbench.js";
 
 const ProjectStatusAnswer = Type.Object({
   status: Type.Object({ projectId: Type.String() }),
@@ -8,7 +8,7 @@ const ProjectStatusAnswer = Type.Object({
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
 export function registerProjectStatusTool(
-  pi: ExtensionAPI,
+  pi: Registry,
   client: BridgeClient,
   env: BridgeEnv,
 ): void {

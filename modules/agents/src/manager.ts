@@ -29,6 +29,7 @@ import type {
   DeliveryContext,
   LaunchContext,
   ModelCall,
+  OpenWorkbench,
 } from "./contract.js";
 import { ChatHistory, interruptedChat, projectEvent, restoredMessages } from "./history.js";
 import { ChatImages } from "./images.js";
@@ -90,6 +91,7 @@ export interface ManagerOptions {
   launchContext(agent: Agent, workspace: Workspace): LaunchContext;
   /** Issues each process its own bridge token, revoked when the process exits. */
   tokens: AgentTokens;
+  openWorkbench?: OpenWorkbench;
   now: () => number;
   workspace(id: string): Workspace;
   saveRef(agentId: string, ref: string, reserved: boolean): void;
@@ -162,6 +164,7 @@ interface Live {
   cancelling?: boolean;
   /** The bridge token of the running process. */
   token?: string;
+  workbench?: AbortController;
   starting?: Promise<Session>;
   preparingContext?: boolean;
   stopping: boolean;
@@ -605,9 +608,36 @@ export class AgentManager {
     this.markInterrupted(live, true);
     live.pendingPrompts.push(pending);
     let disposition: Awaited<ReturnType<Session["prompt"]>>;
+    const controller = this.options.openWorkbench && new AbortController();
     try {
-      disposition = await process.prompt({ text, images, whileBusy });
+      let workbench: ReturnType<OpenWorkbench> | undefined;
+      if (controller && this.options.openWorkbench) {
+        live.workbench?.abort();
+        live.workbench = controller;
+        const agent = this.view(id);
+        const workspace = this.options.workspace(agent.workspaceId);
+        workbench = this.options.openWorkbench(
+          agent,
+          workspace,
+          this.options.launchContext(agent, workspace),
+          controller.signal,
+          () =>
+            !controller.signal.aborted &&
+            live.session === process &&
+            process.alive &&
+            !live.stopping &&
+            !live.cancelling,
+        );
+      }
+      disposition = await process.prompt({
+        text,
+        images,
+        whileBusy,
+        ...(workbench && { workbench }),
+      });
+      if (disposition !== "started") controller?.abort();
     } catch (error) {
+      controller?.abort();
       if (error instanceof PromptUnconfirmed) {
         // No receipt can claim an earlier finish. A later start or queue entry can still match.
         pending.disposition = "unconfirmed";
@@ -666,6 +696,7 @@ export class AgentManager {
     const session = live.session;
     if (!session?.alive) return;
     live.cancelling = true;
+    live.workbench?.abort();
     live.permissions.clear();
     try {
       await session.cancel();
@@ -939,6 +970,7 @@ export class AgentManager {
       live.session ?? (live.starting ? await live.starting.catch(() => undefined) : undefined);
     if (!process?.alive) return;
     live.stopping = true;
+    live.workbench?.abort();
     await process.stop();
   }
 
@@ -1296,7 +1328,7 @@ export class AgentManager {
         {
           agent: this.view(record.id),
           workspace,
-          context,
+          context: this.options.openWorkbench ? {} : context,
           defaults: pick ? {} : defaults,
           ...(resume && { resume }),
           ...(fork && { fork }),
@@ -1366,6 +1398,8 @@ export class AgentManager {
   }
 
   private revoke(live: Live) {
+    live.workbench?.abort();
+    delete live.workbench;
     if (live.token) this.options.tokens.revoke(live.token);
     delete live.token;
   }
@@ -1512,6 +1546,8 @@ export class AgentManager {
         });
       }
     } else if (event.kind === "finished") {
+      live.workbench?.abort();
+      delete live.workbench;
       delete live.cancelling;
       live.permissions.clear();
       if (live.awaitingStartMessage) live.continued = false;

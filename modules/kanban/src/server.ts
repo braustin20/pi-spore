@@ -427,8 +427,13 @@ export const kanbanModule: ServerModule = {
     };
 
     /** `by`: the agent that made the card; undefined for the user. */
-    const createCard = async (request: CreateCardRequest, by?: CardAuthor): Promise<Card> => {
+    const createCard = async (
+      request: CreateCardRequest,
+      by?: CardAuthor,
+      requireCurrent?: () => void,
+    ): Promise<Card> => {
       const blockers = await checkRefs(request.projectId, request.blockedBy);
+      requireCurrent?.();
       if (request.model) agents.checkModelSelection(request.model);
       const column = request.column ?? "backlog";
       const id = host.newId();
@@ -465,9 +470,11 @@ export const kanbanModule: ServerModule = {
       id: string,
       request: UpdateCardRequest & { column?: CardColumn },
       by?: CardAuthor,
+      requireCurrent?: () => void,
     ): Promise<Card> => {
+      const blockers = await checkRefs(request.projectId, request.blockedBy, id);
+      requireCurrent?.();
       const row = load(id);
-      const blockers = await checkRefs(request.projectId, request.blockedBy, row.id);
       if (request.model && request.model !== row.model) agents.checkModelSelection(request.model);
       const next: CardRow = {
         ...row,
@@ -740,8 +747,8 @@ export const kanbanModule: ServerModule = {
       workChanged,
       list: (filter) => listCards(filter),
       get: (id) => toCard(load(id)),
-      create: (request, by) => createCard(request, by),
-      update: (id, request, by) => updateCard(id, request, by),
+      create: createCard,
+      update: updateCard,
       requestStart: (caller, cardId, request, scope) => {
         const own = workspaces.get(caller.workspaceId);
         if (scope) {

@@ -266,13 +266,19 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
       };
 
       /** Makes each folder of `path` inside the owner's folder, refusing one that is a link leading outside. */
-      const makeFolders = async (root: string, path: string): Promise<void> => {
+      const makeFolders = async (
+        root: string,
+        path: string,
+        requireCurrent?: () => void,
+      ): Promise<void> => {
+        requireCurrent?.();
         await mkdir(root, { recursive: true });
         const realRoot = await realpath(root);
         let current = root;
         for (const segment of path.split("/").slice(0, -1)) {
           current = join(current, segment);
           // One folder at a time: a recursive mkdir through a link would create folders outside the root.
+          requireCurrent?.();
           await mkdir(current).catch((error) => {
             if (errnoOf(error) !== "EEXIST") throw error;
           });
@@ -287,6 +293,7 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
         data: string | Buffer,
         agentId: string | undefined,
         promotedFrom?: string,
+        requireCurrent?: () => void,
       ): Promise<ArtifactInfo> => {
         checkPath(path);
         await checkOwner(owner);
@@ -299,7 +306,8 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           );
         }
         const root = rootOf(owner);
-        await makeFolders(root, path);
+        await makeFolders(root, path, requireCurrent);
+        requireCurrent?.();
         // Promote never replaces. O_NOFOLLOW refuses a link at the file name itself.
         const flags =
           constants.O_WRONLY |
@@ -412,7 +420,8 @@ export function createArtifactsModule(options: ArtifactsModuleOptions = {}): Ser
           if (!real) throw new ApiError(404, "file_not_found", "No such artifact");
           return read(owner, path, join(real, path));
         },
-        write: (owner, path, content, agentId) => store(owner, path, content, agentId),
+        write: (owner, path, content, agentId, requireCurrent) =>
+          store(owner, path, content, agentId, undefined, requireCurrent),
         async promote(workspaceId, path, agentId) {
           const workspace = workspaces.get(workspaceId);
           const { bytes } = await artifacts.read({ scope: "workspace", id: workspace.id }, path);

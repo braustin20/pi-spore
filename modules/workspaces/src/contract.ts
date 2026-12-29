@@ -83,7 +83,7 @@ export interface Workspaces {
    * The project's planner workspace, as `POST /api/workspaces/planner` gives it: found, or made in place on the first
    * call. Throws ApiError as `create` does.
    */
-  planner(projectId: string): Promise<Workspace>;
+  planner(projectId: string, requireCurrent?: () => void): Promise<Workspace>;
   /** The bridge supplies the read model, but only user routes may accept a project id. */
   setProjectStatusReader(read: (projectId: string) => Promise<ProjectStatus>): void;
   projectStatus(projectId: string): Promise<ProjectStatus> | undefined;

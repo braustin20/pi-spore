@@ -19,6 +19,7 @@ export interface Artifacts {
     path: string,
     content: string,
     agentId?: string,
+    requireCurrent?: () => void,
   ): Promise<ArtifactInfo>;
   /** Copies a workspace artifact to the same path in its project; the original stays. 409 `artifact_exists` if the project has that path. */
   promote(workspaceId: string, path: string, agentId?: string): Promise<ArtifactInfo>;

@@ -69,6 +69,7 @@ export function fakePipelines(): {
     setRunGatesLookup: THROWS,
     recheck: THROWS,
     requireModel: THROWS,
+    stageTurn: THROWS,
     report: THROWS,
     askStage: THROWS,
     answerStage: THROWS,
