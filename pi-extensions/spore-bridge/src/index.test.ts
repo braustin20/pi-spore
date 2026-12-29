@@ -1499,24 +1499,15 @@ describe("project agent tools", () => {
     ]);
   });
 
-  it("stops inspection on privacy handoff but keeps stale reads distinct", async () => {
+  it("rejects stale task PR reads", async () => {
     vi.stubEnv("PI_SPORE_CHAT_KIND", "planner");
     vi.stubEnv("PI_SPORE_EVIDENCE_KEY", "parent-only");
-    reply(
-      "POST /api/bridge/task-pr/read",
-      { status: 409, body: { error: { code: "task_pr_privacy", message: "not for display" } } },
-      { status: 409, body: { error: { code: "task_pr_stale", message: "No longer pending" } } },
-    );
+    reply("POST /api/bridge/task-pr/read", {
+      status: 409,
+      body: { error: { code: "task_pr_stale", message: "No longer pending" } },
+    });
     const read = fakePi().tool("read_task_pr");
     const args = { approvalId: "proposal", version: "a".repeat(64), offset: 0 };
-    const result = await read.execute("first", args);
-    expect(result).toMatchObject({
-      terminate: true,
-      isError: true,
-      details: { ...args, code: "task_pr_privacy" },
-    });
-    expect(result.content[0]?.text).toMatch(/privacy.*existing approval.*Home.*Do not retry/i);
-    expect(JSON.stringify(result)).not.toContain("not for display");
     await expect(read.execute("late", args)).rejects.toThrow("task_pr_stale");
   });
 

@@ -3,7 +3,6 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerStageRequest,
   AskStageRequest,
-  FileDiff,
   LatestPipeline,
   PipelineRun,
   PipelineTurn,
@@ -111,7 +110,6 @@ export interface TaskPrEvidence extends TaskPrContext {
   headId: string;
   mergeBase: string;
   comparison: string;
-  comparisonFiles?: FileDiff[];
   pipeline: PipelineRun;
   gates: Record<string, { hash: string; repeatable: boolean; localOnly?: true }>;
   sessions: { agentId: string; session: string; models: string[] }[];

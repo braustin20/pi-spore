@@ -29,14 +29,12 @@ import {
   type ReadTaskPr,
   type ReviewAcceptance,
   type RunPrSubject,
-  TASK_PR_PRIVACY,
   TakeOverTaskPr,
   type TaskPrGrant,
   type TaskPrProposalStatus,
   type WorkspacePrSubject,
 } from "@pi-spore/shared";
 import type { TaskPrClaim } from "./contract.js";
-import { privateComparison, privateText } from "./task-privacy.js";
 import { reviewing, taskRecovery } from "./task-recovery.js";
 
 export const TASK_PROPOSALS = `CREATE TABLE github_pr_proposals (
@@ -561,7 +559,7 @@ export function registerTaskProposals(
     }
     return { proposal, evidence };
   }
-  async function packet(row: Row, caller: BridgeCaller, input: ReadTaskPr) {
+  async function packet(row: Row) {
     const { proposal, evidence } = await verify(row);
     const attachments = await bridge.taskPrAttachments(evidence).catch(() => undefined);
     if (!attachments) {
@@ -569,18 +567,7 @@ export function registerTaskProposals(
       throw stale();
     }
     const metadata = inspectionMetadata(proposal, evidence, attachments);
-    const text = `${metadata}\n${evidence.comparison}`;
-    const workspace = workspaces.get(row.workspace_id);
-    if (
-      privateText(metadata) ||
-      text.includes(workspace.path) ||
-      text.includes(host.home.root) ||
-      (await privateComparison(host, workspace, evidence))
-    ) {
-      finish(pending(caller, input), TASK_PR_PRIVACY);
-      throw new ApiError(409, "task_pr_privacy", TASK_PR_PRIVACY);
-    }
-    return text;
+    return `${metadata}\n${evidence.comparison}`;
   }
   bridge.setTaskPrTools({
     async read(caller, input) {
@@ -612,9 +599,7 @@ export function registerTaskProposals(
           manualReview(original, "The task PR destination changed during inspection.");
         if (remote.baseOid !== proposal.baseOid) await verify(original, remote.baseOid);
       }
-      const text = await packets.read(original, caller.workspaceId, () =>
-        packet(original, caller, input),
-      );
+      const text = await packets.read(original, caller.workspaceId, () => packet(original));
       return store.transaction(() => {
         const row = pending(caller, input);
         const { offset } = input;
@@ -655,7 +640,6 @@ export function registerTaskProposals(
       if (receipt) return receipt;
       const row = pending(caller, input);
       const answer = { input, call };
-      if (privateText(input.reason)) return finish(row, "Project Agent reason cannot be shared.");
       if (input.decision === "refer") return finish(row, input.reason, answer);
       if (row.through !== row.total) return finish(row, "Incomplete inspection.");
       if (input.decision === "open-and-merge" && live(row)?.grant.level !== input.decision)
@@ -943,6 +927,9 @@ export function registerTaskProposals(
   return {
     prepare,
     validate,
+    reviewForApproval<T>(approvalId: string, read: () => Promise<T>) {
+      return checking.run(approvalId, read);
+    },
     claim(id: string, state: "claimed" | "opened" = "claimed"): TaskPrClaim | undefined {
       const row = load(id);
       if (row?.state !== state || !row.proposal || !row.decision || row.decision === "refer")

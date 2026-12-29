@@ -648,6 +648,7 @@ export function taskPublication(
     hasGrant: (id: string) => !!grants.status(id),
     delegated: (id: string) => !!openedTask(host, id),
     prepare: proposals.prepare,
+    reviewForApproval: proposals.reviewForApproval,
     exclusive,
     occupied,
     pending,

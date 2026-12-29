@@ -10,13 +10,12 @@ import {
   type ProjectQuestionReceipt as ProjectReceipt,
   ReadTaskPr,
   RoutinePlan,
-  TASK_PR_PRIVACY,
   TaskPrPage,
   TaskPrProposalStatus,
 } from "@pi-spore/shared";
 import Type, { type Static } from "typebox";
 import { StringEnum } from "./cards.js";
-import { type BridgeClient, type BridgeEnv, BridgeError } from "./client.js";
+import type { BridgeClient, BridgeEnv } from "./client.js";
 
 const strict = { additionalProperties: false } as const;
 const requiredText = (maxLength: number, description: string) =>
@@ -236,8 +235,7 @@ export function registerProjectQuestionTools(
   }
 
   if (env.chatKind === "planner" && !env.runRole && !env.helper) {
-    type Withheld = ReadTaskPr & { code: "task_pr_privacy" };
-    pi.registerTool<typeof ReadTaskPr, TaskPrPage | Withheld>({
+    pi.registerTool<typeof ReadTaskPr, TaskPrPage>({
       name: "read_task_pr",
       label: "Inspect task PR",
       description:
@@ -245,22 +243,11 @@ export function registerProjectQuestionTools(
       parameters: ReadTaskPr,
       async execute(_id, body, signal) {
         if (!evidenceKey) throw new Error("Missing PI_SPORE_EVIDENCE_KEY; restart the planner");
-        let details: TaskPrPage;
-        try {
-          details = await client.call(TaskPrPage, "task-pr/read", {
-            body,
-            evidenceKey,
-            ...(signal && { signal }),
-          });
-        } catch (error) {
-          if (!(error instanceof BridgeError) || error.code !== "task_pr_privacy") throw error;
-          return {
-            content: text(`${TASK_PR_PRIVACY} Do not call decide_task_pr.`),
-            details: { ...body, code: error.code },
-            isError: true,
-            terminate: true,
-          };
-        }
+        const details = await client.call(TaskPrPage, "task-pr/read", {
+          body,
+          evidenceKey,
+          ...(signal && { signal }),
+        });
         return {
           content: text(
             `${details.nextOffset === undefined ? "Final page" : `nextOffset: ${details.nextOffset}`}\n${details.text}`,

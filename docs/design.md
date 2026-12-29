@@ -203,8 +203,7 @@ Status colors are kept apart from the accent, so "selected" never reads as "ok" 
   and output. Problems, questions, approvals and calls with images stay in separate panels. A warning chip
   beside a status lookup's result flags a lane that needs attention. Task PR inspection has its own row from
   the first read. It announces progress and shows the distinct page count and any failed attempts, even
-  after a retry. A privacy refusal points to the existing approval on Home. The attempt and Home show
-  the same reason without quoting evidence. Open the row to inspect each attempt by offset. The decision
+  after a retry. Open the row to inspect each attempt by offset. The decision
   stays in a separate panel.
   The working timer ticks outside the announced status.
 - **Images in messages:** thumbnails at most 192 px high with a `--line` border, under the user's text and under a
