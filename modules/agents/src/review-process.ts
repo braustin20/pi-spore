@@ -132,6 +132,7 @@ export async function reviewProcess(
     fail(reason: string): void;
     exit(success: boolean): void;
   },
+  signal: AbortSignal,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "spore-review-"));
   const cwd = join(dir, "empty");
@@ -141,14 +142,19 @@ export async function reviewProcess(
   let client: Socket | undefined;
   const cleanup = async () => {
     client?.destroy();
-    server.close();
+    if (server.listening) server.close();
     await rm(dir, { recursive: true, force: true });
   };
   try {
+    signal.throwIfAborted();
+    const launch = command ?? (await sandbox(root, path, cwd));
+    signal.throwIfAborted();
     await mkdir(cwd);
+    signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(path, resolve);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      server.listen({ path, signal }, resolve);
     });
     server.on("error", () => callbacks.fail("Antigravity broker failed"));
     server.on("connection", (socket) => {
@@ -177,7 +183,7 @@ export async function reviewProcess(
         callbacks.fail,
       );
     });
-    const launch = command ?? (await sandbox(root, path, cwd));
+    signal.throwIfAborted();
     const child = spawn(launch.command, [...launch.args, ...flags], {
       cwd,
       detached: true,

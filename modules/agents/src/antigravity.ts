@@ -101,6 +101,9 @@ function session(
   let submitted = false;
   let received = false;
   let closing = false;
+  let completed = false;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   let failure: Error | undefined;
   let disposed: Promise<void> | undefined;
   const exited = Promise.withResolvers<void>();
@@ -109,21 +112,29 @@ function session(
   const timer = setTimeout(() => fail("Antigravity review timed out"), 180_000);
   timer.unref();
   function dispose() {
-    clearTimeout(timer);
     disposed ??= peer.dispose();
     return disposed;
   }
+  function bounded<T>(work: Promise<T>) {
+    const aborted = new Promise<never>((_, reject) => {
+      signal.throwIfAborted();
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return Promise.race([work, aborted]);
+  }
   function fail(reason: string) {
-    if (failure) return;
+    if (failure || completed) return;
+    clearTimeout(timer);
     failure = new Error(reason);
+    lifetime.abort(failure);
     pending?.reject(failure);
     pending = undefined;
     exited.resolve();
     if (peer)
-      void dispose().then(
-        () => emit({ kind: "exit", reason }),
-        () => emit({ kind: "exit", reason: "Antigravity cleanup failed" }),
+      void dispose().catch(() =>
+        emit({ kind: "notice", level: "error", message: "Antigravity cleanup failed" }),
       );
+    emit({ kind: "exit", reason });
   }
   function request(method: string, params: unknown) {
     if (failure) throw failure;
@@ -298,15 +309,22 @@ function session(
     if (!received || !wire.review) throw new Error("Antigravity ended without a scoped report");
     if ([...calls.values()].some((call) => !call.done))
       throw new Error("Antigravity ended with an unfinished tool");
-    requireValue(Type.Union([object, Type.Null()]), await request("session/close", { sessionId }));
+    requireValue(
+      Type.Object({}, { additionalProperties: false }),
+      await request("session/close", { sessionId }),
+      "Unexpected Antigravity session/close response",
+    );
     closing = true;
     peer.end();
     await exited.promise;
     await dispose();
     if (failure) throw failure;
-    await wire.review.commit().catch(() => {
+    await bounded(wire.review.commit()).catch(() => {
       throw new Error("Antigravity review rejected: stale revision, attempt or report");
     });
+    signal.throwIfAborted();
+    completed = true;
+    clearTimeout(timer);
     emit({
       kind: "message",
       message: {
@@ -319,26 +337,35 @@ function session(
     emit({ kind: "finished", outcome: "completed" });
   }
   return {
+    signal,
     get alive() {
       return !failure;
     },
     async ready(workbench) {
       if (!workbench?.review) throw new Error("Missing scoped review workbench");
       wire = workbench;
-      peer = await reviewProcess(root, command, {
-        acp,
-        mcp,
-        fail,
-        exit(success) {
-          if (!closing || !success)
-            fail("Antigravity exited unexpectedly. Check the agy installation, sandbox and login.");
-          exited.resolve();
+      const startup = reviewProcess(
+        root,
+        command,
+        {
+          acp,
+          mcp,
+          fail,
+          exit(success) {
+            if (!closing || !success)
+              fail(
+                "Antigravity exited unexpectedly. Check the agy installation, sandbox and login.",
+              );
+            exited.resolve();
+          },
         },
+        signal,
+      ).then(async (process) => {
+        peer = process;
+        if (signal.aborted) await dispose();
       });
-      if (failure) {
-        await dispose();
-        throw failure;
-      }
+      await bounded(startup);
+      signal.throwIfAborted();
       requireValue(
         Type.Object({ protocolVersion: Type.Literal(1) }),
         await request("initialize", { protocolVersion: 1, clientCapabilities: {} }),
@@ -384,7 +411,7 @@ function session(
     },
     async stop() {
       clearTimeout(timer);
-      if (!failure && !disposed) fail("Antigravity review stopped");
+      if (!completed) fail("Antigravity review stopped");
       await disposed;
       if (!failure) emit({ kind: "exit", reason: "Stopped" });
     },

@@ -1433,7 +1433,7 @@ export class AgentManager {
       agent,
       workspace,
       this.options.launchContext(agent, workspace),
-      controller.signal,
+      session.signal ? AbortSignal.any([controller.signal, session.signal]) : controller.signal,
       () =>
         !controller.signal.aborted &&
         live.session === session &&

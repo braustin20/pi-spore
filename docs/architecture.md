@@ -1033,19 +1033,31 @@ gates pass (ADR 0158, ADR 0265).
     HOME overlay, empty read-only cwd, runtime libraries, CA and resolver files, Node for the relay and a
     private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
     There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The agent
-    receives the brief, applicable committed root instructions, tests and review context, and the exact clean
+    receives the brief, committed project instructions, tests and review context, and the exact clean
     Git comparison (head, base tips, merge base, digest and patch). Keep private data out of those inputs.
     A named workspace branch, a complete nonempty comparison and a packet of at most 512 KiB are required.
     Use Pi for bug fixes, regression proofs, omitted changes, visual checks or arbitrary file investigation.
+  - The packet includes every `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md` and `CLAUDE.MD`
+    at the pinned head from the root through each changed path's parent, including both sides of renames.
+    Each such file must declare all required reading (including indirect dependencies) with one line per
+    document, for example `Required reading: docs/design.md`, or `Required reading: none` alone. Start each
+    declaration at column one. Only repository-relative `README.md`, `CONTRIBUTING.md` and `.md` files under
+    `docs/` are supported. Use letters, digits, underscores and hyphens in docs paths. The server does not
+    infer references from prose or follow links. Missing declarations or documents block review. Use only
+    regular, nonempty UTF-8 blobs, at most 128 KiB each, 64 files total. Lookup covers at most 256 directories
+    and 64 KiB of candidate paths per search. Use Pi if these limits or declarations do not fit the project.
+    The prompt and MCP both require a blocking `revise` finding for missing or ambiguous context or checks.
   - `antigravity.ts` negotiates ACP v1 and one session-local stdio MCP server. It sets `model` and
     `thought_level` separately and checks both and `mode=default` before prompting. The stage shows the
     runtime and confirmed model. Live activity is summarized without raw tool inputs, thoughts or stderr.
     Only an offered `allow_once` for the matching session, prior tool call, server, report and arguments can
     pass. A CLI schema read must identify the report JSON file; no read permission is granted. Each native
-    turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt. The workbench validates one provisional submission and
-    dispatches it through the usual report tool only after the matching `end_turn`, session close and clean
-    exit. Failure, cancellation, the three-minute deadline or restart discards pending work. Use **Fresh
-    agent**, not Retry. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.
+    turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once per attempt.
+    The workbench validates one provisional submission and dispatches it through the usual report tool only
+    after the matching `end_turn`, a correlated `session/close` result of exactly `{}` and clean process exit.
+    One three-minute deadline runs from startup through report settlement. Timeout or cancellation revokes
+    the workbench and aborts pending requests. Failure or restart discards pending work. Use **Fresh agent**,
+    not Retry. No Pi fallback, continuation, chat prompt, automatic replay or change to approvals.
 - **Parallel groups** (ADR 0178). A reviewer or gate stage with `with_previous = true` joins the group of the stage
   before it; `stageGroups` in `@pi-spore/shared` lists the groups. The key on the worker stage or the stage right
   after it is 422 `bad_pipeline`. `default` groups `review`, `adversarial`, and `gates`.

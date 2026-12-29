@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readdirSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-const [scenario, sync, ...flags] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const [scenario, sync, ...flags] = argv[0] === "acp" ? ["sandbox", "", ...argv] : argv;
+if (scenario === "sandbox") {
+  assert.equal(process.cwd(), "/review");
+  assert.equal(process.env.HOME, "/home/reviewer");
+  const auth = "/home/reviewer/auth.json";
+  const { host, checkout } = JSON.parse(readFileSync(auth, "utf8"));
+  for (const path of [host, checkout, "/bin/sh", "/bin/bash", "/usr/bin/git"])
+    assert.equal(existsSync(path), false);
+  assert.throws(() => writeFileSync("forbidden", "no"), { code: "EROFS" });
+  writeFileSync(auth, "overlay");
+  assert.equal(readFileSync(auth, "utf8"), "overlay");
+}
 assert.deepEqual(flags, [
   "acp",
   "--sandbox",
@@ -32,9 +44,14 @@ if (scenario === "login") {
 }
 const [server] = session.params.mcpServers;
 assert.equal(session.params.mcpServers.length, 1);
-const relay = spawn(server.command, server.args, {
-  env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
-});
+const env = Object.fromEntries(server.env.map(({ name, value }) => [name, value]));
+if (scenario === "sandbox") {
+  assert.equal(server.command, "/bin/node");
+  assert.equal(env.SPORE_SOCKET, "/broker");
+  assert.ok(env.SPORE_NONCE?.length === 64);
+}
+if (scenario === "wrong-nonce") env.SPORE_NONCE = "other";
+const relay = spawn(server.command, server.args, { env });
 const response = read(relay.stdout);
 const mcp = (id, method, params) => send({ id, method, params }, relay.stdin);
 mcp(1, "initialize", {
@@ -42,16 +59,21 @@ mcp(1, "initialize", {
   capabilities: {},
   clientInfo: { name: "fake", version: "1" },
 });
-assert.ok((await response()).result);
+const rules = (await response()).result.instructions;
 mcp(undefined, "notifications/initialized", {});
 mcp(2, "tools/list", {});
+const tools = (await response()).result.tools;
 assert.deepEqual(
-  (await response()).result.tools.map((t) => t.name),
+  tools.map((t) => t.name),
   ["report"],
 );
 const sessionId = "local";
 send({ id: session.id, result: { sessionId } });
-const settings = { model: "other", thought_level: "high", mode: "default" };
+const settings = {
+  model: "other",
+  thought_level: "high",
+  mode: scenario === "mode" ? "other" : "default",
+};
 for (const [configId, value] of [
   ["model", "gemini-helium"],
   ["thought_level", "low"],
@@ -71,7 +93,23 @@ const prompt = await next();
 assert.equal(prompt.method, "session/prompt");
 const text = prompt.params.prompt[0].text;
 const packet = JSON.parse(text.split("Review packet (JSON):\n")[1]);
-assert.equal(packet.instructions.text, "Review the boundary");
+const context = Object.fromEntries(
+  [packet.instructions].flat().map(({ name, text }) => [name, text]),
+);
+assert.match(context["AGENTS.md"], /Review the boundary/);
+if (scenario === "context") writeFileSync(`${sync}/context`, JSON.stringify(context));
+if (scenario === "policy")
+  writeFileSync(
+    `${sync}/policy`,
+    JSON.stringify({
+      piOnly:
+        /ask_orchestrator|ask_coordinator|artifacts_read|read and search|workspace artifact/i.test(
+          [rules, tools[0].description, text].join("\n"),
+        ),
+      inline: /inline review packet/i.test(rules) && /only tool is report/i.test(rules),
+      consistent: text.includes(rules),
+    }),
+  );
 assert.equal(packet.brief, "Build the thing");
 assert.match(packet.diff, /\+bad change/);
 assert.match(packet.revision.to, /^[0-9a-f]{40}$/);
@@ -95,6 +133,18 @@ update({
   status: "in_progress",
   rawInput: { TargetFile: "/tmp/tools/spore/report.json" },
 });
+if (scenario === "read-permission") {
+  send({
+    id: prompt.id,
+    method: "session/request_permission",
+    params: {
+      sessionId,
+      toolCall: { toolCallId: "schema", rawInput: { TargetFile: "/tmp/tools/spore/report.json" } },
+      options: [{ kind: "allow_once", optionId: "this-one" }],
+    },
+  });
+  await next();
+}
 update({ sessionUpdate: "tool_call_update", toolCallId: "schema", status: "completed" });
 const toolCallId = "tool-9";
 const rawInput = {
@@ -118,7 +168,7 @@ send({
     toolCall: { toolCallId, rawInput, title: "report" },
     options: [
       { kind: "allow_always", optionId: "allow_once" },
-      { kind: "allow_once", optionId: "this-one" },
+      ...(scenario === "always-only" ? [] : [{ kind: "allow_once", optionId: "this-one" }]),
     ],
   },
 });
@@ -128,6 +178,10 @@ mcp(3, "tools/call", { name: "report", arguments: args });
 assert.ok((await response()).result.content);
 update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
 if (scenario === "crash") process.exit(2);
+if (scenario === "fresh" && !existsSync(`${sync}/first`)) {
+  writeFileSync(`${sync}/first`, "");
+  process.exit(2);
+}
 if (scenario === "abnormal") {
   send({ id: prompt.id, result: { stopReason: "cancelled" } });
   await next();
@@ -136,7 +190,7 @@ if (scenario === "duplicate") {
   mcp(4, "tools/call", { name: "report", arguments: args });
   await response();
 }
-if (scenario !== "after-end") {
+if (scenario !== "after-end" && scenario !== "sandbox") {
   const release = new Promise((resolve) => {
     const watcher = watch(sync, (_, name) => {
       if (name === "release") {
@@ -152,5 +206,5 @@ finish();
 const close = await next();
 assert.equal(close.method, "session/close");
 relay.stdin.end();
-send({ id: close.id, result: {} });
+send({ id: close.id, result: scenario === "bad-close" ? { closed: false } : {} });
 if (scenario === "after-end") process.exitCode = 3;

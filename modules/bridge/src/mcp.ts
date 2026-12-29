@@ -4,7 +4,7 @@ import { PipelinesKey } from "@pi-spore/mod-pipelines/server";
 import { RunsKey } from "@pi-spore/mod-runs/server";
 import { WorkspacesKey } from "@pi-spore/mod-workspaces/server";
 import { ApiError, type ServerHost } from "@pi-spore/module-api";
-import { NativeReviewReport, StageRole } from "@pi-spore/shared";
+import { NATIVE_REVIEW_RULES, NativeReviewReport, StageRole } from "@pi-spore/shared";
 import {
   BridgeClient,
   type BridgeEnv,
@@ -165,7 +165,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
       native,
       instructions: () =>
         native
-          ? `${rulesFor(env, host.home.root)}\n\nRead-only review. Only report is available. Use the inline evidence and stop after the report.`
+          ? NATIVE_REVIEW_RULES
           : `${rulesFor(env, host.home.root)}\n\nOnly the listed workbench tools are available. No CLI or API credential, helper, branch push or user decision is available through MCP.`,
       signal,
       turn: stage?.turn,
@@ -244,7 +244,9 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
         return reply({
           tools: [...tools.values()].map(({ name, description, parameters, promptGuidelines }) => ({
             name,
-            description: [description, ...(promptGuidelines ?? [])].join("\n"),
+            description: scope.native
+              ? "Submit the review once, then stop."
+              : [description, ...(promptGuidelines ?? [])].join("\n"),
             inputSchema: parameters,
           })),
         });
