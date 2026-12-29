@@ -58,6 +58,7 @@ function session(
   let peer: Awaited<ReturnType<typeof codexProcess>>;
   let disposed: Promise<void> | undefined;
   let wire: Workbench | undefined;
+  let allowBubblewrapWarning = false;
   let starting = false;
   let threadId: string | undefined;
   let prompted = false;
@@ -113,7 +114,7 @@ function session(
         if (id === undefined) {
           if (
             method === "configWarning" &&
-            pending?.method === "account/read" &&
+            allowBubblewrapWarning &&
             Check(bundledBubblewrap, params)
           )
             return;
@@ -133,6 +134,9 @@ function session(
         throw new ProtocolError("Uncorrelated Codex reply");
       if (message.error)
         return fail(pending.method === "account/read" ? login : `Codex ${pending.method} failed`);
+      // The next frame can arrive in this same chunk, before the awaiting code resumes.
+      if (pending.method === "initialize") allowBubblewrapWarning = true;
+      if (pending.method === "account/read") allowBubblewrapWarning = false;
       pending.resolve(message.result);
       pending = undefined;
     } catch (error) {
