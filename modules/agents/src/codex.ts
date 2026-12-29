@@ -19,6 +19,15 @@ import type { Emit, Runtime, Session } from "./runtime.js";
 
 const login = "Codex requires a current CLI-managed ChatGPT file login";
 const timedOut = "Codex stage timed out";
+const bundledBubblewrap = Type.Object(
+  {
+    details: Type.Null(),
+    summary: Type.Literal(
+      "Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.",
+    ),
+  },
+  { additionalProperties: false },
+);
 const ignored = [
   "account/rateLimits/updated",
   "thread/tokenUsage/updated",
@@ -101,7 +110,15 @@ function session(
       if (method) {
         if ("result" in message || message.error)
           throw new ProtocolError("Ambiguous Codex message");
-        if (id === undefined) return turn.notify(method, params, starting, prompted);
+        if (id === undefined) {
+          if (
+            method === "configWarning" &&
+            pending?.method === "account/read" &&
+            Check(bundledBubblewrap, params)
+          )
+            return;
+          return turn.notify(method, params, starting, prompted);
+        }
         if (
           method === "item/commandExecution/requestApproval" ||
           method === "item/fileChange/requestApproval"

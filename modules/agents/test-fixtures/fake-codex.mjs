@@ -67,6 +67,14 @@ send({
 await next("initialized");
 const account = await next("account/read");
 assert.deepEqual(account.params, { refreshToken: false });
+if (scenario === "worker-codex-revise" || scenario === "codex-warning")
+  notify("configWarning", {
+    details: null,
+    summary:
+      scenario === "codex-warning"
+        ? "Unrelated configuration warning"
+        : "Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.",
+  });
 send({
   id: account.id,
   result: {
