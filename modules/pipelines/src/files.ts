@@ -115,7 +115,7 @@ export interface FailedPipeline {
 export type PipelineEntry = Pipeline | FailedPipeline;
 
 const TOP_KEYS = ["id", "stage"];
-const AGENT_KEYS = ["name", "role", "model", "tier"];
+const AGENT_KEYS = ["name", "role", "model", "tier", "access", "context7", "unity_mcp"];
 const WORKER_KEYS = [...AGENT_KEYS, "worker", "runtime", "effort", "file"];
 const REVIEWER_KEYS = [
   ...AGENT_KEYS,
@@ -213,19 +213,35 @@ function checkStages(
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
     if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
+    if (stage.unity_mcp)
+      throw bad(`${where}: Unity MCP has no approved revision-bound editor target. Use Pi.`);
+    if (stage.context7)
+      throw bad(
+        `${where}: Context7 requires isolated MCP argument restrictions unavailable in these CLIs. Use Pi.`,
+      );
+    if (
+      stage.access &&
+      (!stage.runtime || stage.file || BUILT_INS.some((entry) => entry.id === name))
+    )
+      throw bad(`${where}: isolated access needs a separate native user pipeline without file`);
     if (stage.runtime) {
       if (stage.role === "worker") {
-        if (BUILT_INS.some((entry) => entry.id === name) || !stage.file || stage.worker)
+        if (
+          BUILT_INS.some((entry) => entry.id === name) ||
+          (!stage.file && !stage.access) ||
+          stage.worker
+        )
           throw bad(
-            `${where}: a native worker needs a separate user pipeline and an explicit file without reuse`,
+            `${where}: a native worker needs a separate user pipeline and an explicit file or isolated access without reuse`,
           );
         if (
-          !/^(?:[\w-]+\/){0,12}[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|py|cs|rs|go|java|md|txt)$/.test(
+          stage.file &&
+          (!/^(?:[\w-]+\/){0,12}[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|py|cs|rs|go|java|md|txt)$/.test(
             stage.file,
           ) ||
-          /(?:^|[./_-])(?:agents|claude|hooks?|scripts?|config|settings|setup|build|secrets?|env|credentials?|tokens?|auth|passwords?|keys?|private|vendor|node_modules)(?:[./_-]|$)/i.test(
-            stage.file,
-          )
+            /(?:^|[./_-])(?:agents|claude|hooks?|scripts?|config|settings|setup|build|secrets?|env|credentials?|tokens?|auth|passwords?|keys?|private|vendor|node_modules)(?:[./_-]|$)/i.test(
+              stage.file,
+            ))
         )
           throw bad(`${where}: expected a safe source file path`);
         const gates = stages.flatMap((member) => member.gates ?? []);
@@ -282,7 +298,7 @@ async function readFolder(dir: string, source: PipelineSource): Promise<Pipeline
     try {
       const entry = parsePipeline(await readFile(path), id, source, path);
       if (
-        entry.stages[0]?.runtime &&
+        (entry.stages[0]?.runtime || entry.stages.some((s) => s.access)) &&
         ((await realpath(path)) !== path || (await lstat(path)).nlink !== 1)
       )
         throw new ApiError(
@@ -307,7 +323,7 @@ export async function loadPipelines(userDir: string, projectDir: string): Promis
   for (const entry of await readFolder(userDir, "user")) byId.set(entry.id, entry);
   for (const entry of await readFolder(projectDir, "project")) {
     const user = byId.get(entry.id);
-    if (user && "stages" in user && user.stages[0]?.runtime)
+    if (user && "stages" in user && (user.stages[0]?.runtime || user.stages.some((s) => s.access)))
       byId.set(entry.id, {
         id: entry.id,
         source: entry.source,

@@ -1,5 +1,6 @@
 import { defineInterface } from "@pi-spore/module-api";
 import type { ActionLog, ActionRun, ActionTrigger, ActionView, Workspace } from "@pi-spore/shared";
+import type { npmInput } from "./npm-input.js";
 
 /**
  * An action a module adds for projects with a trait, such as the Unity test gates. It runs like a project
@@ -25,6 +26,7 @@ export interface ProvidedAction {
     signal: AbortSignal;
   }): Promise<{
     argv: string[];
+    isolated?: { cleanup(): void };
     timeoutMs?: number;
     after?(exitCode: number | null, stopped: boolean): Promise<void>;
   }>;
@@ -34,6 +36,8 @@ export interface ProvidedAction {
 export interface Actions {
   list(workspaceId: string): Promise<ActionView[]>;
   hash(action: ActionView): string;
+  npmInput(project: string): ReturnType<typeof npmInput>;
+  checkIsolation(actions: ActionView[], project: string, pin?: string): Promise<void>;
   reusable(
     workspaceId: string,
     name: string,
@@ -58,6 +62,8 @@ export interface Actions {
       key?: string;
       /** Trusted pipeline provenance, never supplied by an action request. */
       verificationRunId?: string;
+      isolated?: ReadonlyMap<string, string | Buffer>;
+      npmPin?: string;
       expectedHash?: string;
       repeat?: true;
       /** Check the workspace before keyed reuse or launch and again after an exclusive queue wait. */

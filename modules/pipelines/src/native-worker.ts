@@ -88,17 +88,18 @@ function matchesFile(path: string, expected: string) {
   return stat.isFile() && stat.size <= 8192 && readFileSync(path, "utf8").trimEnd() === expected;
 }
 
-export async function workerInput(
-  {
-    projects,
-    workspaces,
-    actions,
-    exec,
-  }: { projects: Projects; workspaces: Workspaces; actions: Actions; exec: Exec },
+export interface NativeServices {
+  projects: Projects;
+  workspaces: Workspaces;
+  actions: Actions;
+  exec: Exec;
+}
+
+export async function nativeCheckout(
+  { projects, workspaces }: NativeServices,
   workspaceId: string,
-  path: string,
-  brief: string,
   attempt?: WorkerAttempt,
+  isolated = false,
 ) {
   const workspace = workspaces.get(workspaceId);
   const { path: cwd, line, base } = workspace;
@@ -123,6 +124,7 @@ export async function workerInput(
     const current = workspaces.get(workspaceId);
     if (
       current.state !== "active" ||
+      current.projectId !== project.id ||
       current.path !== cwd ||
       current.line !== line ||
       current.base !== base ||
@@ -141,6 +143,7 @@ export async function workerInput(
       throw unsafe();
   };
   const git = async (args: string[], input?: string) => {
+    const binary = isolated && args[0] === "cat-file" && args[1] === "--batch";
     guard();
     const timeout = attempt
       ? Math.min(5000, Math.floor(attempt.deadline - performance.now()))
@@ -148,11 +151,11 @@ export async function workerInput(
     if (!(timeout > 0)) throw unsafe();
     const output = await new Promise<string>((resolve, reject) => {
       const child = execFile(
-        "git",
+        isolated ? "/usr/bin/git" : "git",
         [
           "--no-replace-objects",
           "--no-lazy-fetch",
-          "--literal-pathspecs",
+          ...(args[0] === "check-ignore" ? [] : ["--literal-pathspecs"]),
           "-c",
           "core.hooksPath=/dev/null",
           "-c",
@@ -163,19 +166,29 @@ export async function workerInput(
         ],
         {
           cwd,
-          encoding: "utf8",
+          encoding: binary ? "latin1" : "utf8",
           timeout,
           signal: attempt?.signal,
           killSignal: "SIGKILL",
-          maxBuffer: 8 * 1024 * 1024,
+          maxBuffer: (isolated ? 34 : 8) * 1024 * 1024,
           env: {
-            PATH: process.env.PATH,
-            HOME: process.env.HOME,
+            ...(isolated
+              ? {
+                  PATH: "/usr/bin",
+                  HOME: "/nonexistent",
+                  GIT_CONFIG_GLOBAL: "/dev/null",
+                  GIT_CONFIG_NOSYSTEM: "1",
+                }
+              : { PATH: process.env.PATH, HOME: process.env.HOME }),
             GIT_TERMINAL_PROMPT: "0",
             GIT_OPTIONAL_LOCKS: "0",
           },
         },
-        (error, stdout) => (error ? reject(unsafe()) : resolve(stdout.replace(/\n$/, ""))),
+        (error, stdout) =>
+          (error && !(args[0] === "check-ignore" && error.code === 1)) ||
+          (isolated && stdout.includes("\uFFFD"))
+            ? reject(unsafe())
+            : resolve(stdout.replace(/\n$/, "")),
       );
       child.stdin?.on("error", () => {
         if (input !== undefined) reject(unsafe());
@@ -190,6 +203,21 @@ export async function workerInput(
     if (!Check(oid, value)) throw unsafe();
     return value;
   };
+  admin = await git(["rev-parse", "--absolute-git-dir"]);
+  guard();
+  return { cwd, ref, base, admin, git, object, guard, evidence, project, workspace, protection };
+}
+
+export async function workerInput(
+  services: NativeServices,
+  workspaceId: string,
+  path: string,
+  brief: string,
+  attempt?: WorkerAttempt,
+) {
+  const { actions, exec } = services;
+  const { cwd, ref, base, admin, git, object, guard, evidence, project, workspace, protection } =
+    await nativeCheckout(services, workspaceId, attempt);
   const read = async (name: string) => {
     guard();
     const file = await evidence.inspect(project, workspace, protection, {
@@ -220,7 +248,6 @@ export async function workerInput(
     return { name, expectedHash: actions.hash(action) };
   });
   const baseId = await object(["rev-parse", "--verify", `${base}^{commit}`]);
-  admin = await git(["rev-parse", "--absolute-git-dir"]);
   const blob = await object(["hash-object", "--stdin"], text);
   const identity = source(cwd, path, text);
   const pin = hash(

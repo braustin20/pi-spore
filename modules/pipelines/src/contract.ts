@@ -3,10 +3,12 @@ import { type BridgeCaller, defineInterface } from "@pi-spore/module-api";
 import type {
   AnswerStageRequest,
   AskStageRequest,
+  CodingReport,
   LatestPipeline,
   NativeEffort,
   NativeWorkerReport,
   PipelineRun,
+  PipelineStage,
   PipelineTurn,
   PrReviewEvidence,
   ReviewAcceptance,
@@ -234,6 +236,7 @@ export interface Pipelines {
         role: PipelineTurn["role"];
         attempt: number;
         workerFile?: string;
+        isolated?: PipelineStage;
         reported: boolean;
       }
     | undefined;
@@ -250,6 +253,14 @@ export interface Pipelines {
     report: StageReport,
     keyed?: boolean,
   ): Promise<{ turn: PipelineTurn }>;
+  openIsolated(
+    caller: BridgeCaller,
+    deadline: number,
+  ): Promise<{
+    check(): Promise<void>;
+    operate(value: unknown): Promise<string>;
+    prepare(report: CodingReport): Promise<() => void>;
+  }>;
   prepareNativeReport(signal: AbortSignal): Promise<() => void>;
   prepareNativeWorker(
     caller: BridgeCaller,

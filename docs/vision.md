@@ -18,7 +18,10 @@ not built in v1.
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Each workbench chat belongs to one runtime. Pi is the default and runs all orchestrators. Only a
   user pipeline can explicitly select Antigravity or Codex for a one-shot reviewer or scoped implementation
-  worker. Each stage is independent. A native selection pins the runtime, model and effort without fallback.
+  worker. Each stage is independent. Pin runtime, model, effort, access and requested resources without fallback.
+  Snapshot exploration and multi-file proposals require a separate opt-in. Neither native runtime gets the
+  checkout or a host shell. Each CLI uses its own verified project-wiki skill for isolated work. Unsupported
+  capabilities fail closed. A change in file protection revokes snapshot access even at the same revision.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata
   auto-start, claude-bridge, pi-subagents, pi-mcp-adapter) work unchanged in pi-spore. Extensions the user excludes
@@ -160,7 +163,7 @@ not built in v1.
 - R6.1 A pipeline is a declared file of stages. Agent stages have a role, a model or tier and a thinking level.
   Gate stages list checks. No fixed state machine.
 - R6.2 Pipeline files live in `~/.pi-spore/pipelines/` and `<project>/.pi-spore/pipelines/`. A project file with
-  the same id wins, except that a collision with a native worker pipeline blocks that id.
+  the same id wins, except that a collision with a native worker or isolated stage pipeline blocks that id.
 - R6.3 The default pipeline:
   1. `implement`: the worker.
   2. `review`: a fresh read-only reviewer, single pass.
@@ -180,7 +183,8 @@ not built in v1.
   counts. If none reproduces it, the worker adds one. For each regression test the worker records both runs in a
   workspace artifact: failure for that bug before the fix or with the fix deliberately reverted, then the same test
   passing with the fix in place. Other tests need no proof. The brief suggests the tests. Reviewers check the tests
-  and reject unrelated or intermittent failures as proof. The gates re-run only the final suite.
+  and reject unrelated or intermittent failures as proof. The gates re-run only the final suite. Isolated native
+  coding runs the declared checks and gates offline on disposable snapshots without provider or host authority.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.
 - R6.8 A workspace can run a pipeline without a run.

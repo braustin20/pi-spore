@@ -62,6 +62,7 @@ import {
 } from "./launch.js";
 import { AgentManager, type AgentRecord } from "./manager.js";
 import { ModelCatalog } from "./model-catalog.js";
+import { projectWiki } from "./native-skill.js";
 import { nativeSession } from "./native-stage.js";
 import { type PiOptions, piRuntime } from "./pi-runtime.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
@@ -764,6 +765,7 @@ export function createAgentsModule(
         tasks: registerTaskLists(host),
         isClosed: (agentId) => agents.isClosed(agentId),
         inWorkspace: (workspaceId) => agents.chats(workspaceId),
+        checkProjectWiki: (runtime) => projectWiki(host.home.root, runtime),
         nativeSession(agentId, turn) {
           const row = host.store.get<Row>("SELECT * FROM agents_agents WHERE id = ?", agentId);
           if (

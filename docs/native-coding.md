@@ -1,0 +1,227 @@
+# Isolated native stages
+
+Use this for public Node sources with direct Node checks or separately provisioned offline npm checks. The worker explores and edits a
+proposal. The server owns every action, file change and commit. The reviewer gets its own read-only session.
+This is not a chat runtime, a router choice or permission to publish. See [ADR 0277](decisions/0277-isolated-native-coding.md).
+
+## Select a pipeline
+
+Install the dedicated binaries and separate file logins as described in [architecture §8](architecture.md#8-pipelines).
+Never use a personal CLI home. A stage can incur charges. Check your account and available models first.
+Create a regular, unlinked user file `<PI_SPORE_HOME>/pipelines/isolated.toml`. For example:
+
+```toml
+id = "isolated"
+
+[[stage]]
+name = "implement"
+role = "worker"
+runtime = "codex"
+model = "codex/gpt-5.4"
+effort = "high"
+access = "isolated"
+
+[[stage]]
+name = "review"
+role = "reviewer"
+runtime = "antigravity"
+model = "antigravity/gemini-helium"
+effort = "low"
+access = "isolated"
+
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"
+```
+
+Either runtime can take either role. Select each stage independently. Omit `access` for the old inline
+reviewer or one-file worker; a native worker must specify exactly one of `access` and `file`. Do not use a
+built-in name, a project pipeline, a model override or worker reuse. Project collisions block the id. Choose
+`pipeline: "isolated"` explicitly. For corrections use the unchanged pipeline and `previousRunId`. Every
+native attempt uses a fresh session. Legacy task plans cannot opt into broader access. Direct Task PR grants
+still require the current scope, matching session evidence and a separate publication decision.
+
+## Provision resources separately
+
+Use `antigravity-review/isolated` for Antigravity and `codex-stage/isolated` for Codex under the server home.
+In **each** selected runtime directory install `skills/project-wiki/SKILL.md` as a regular, unlinked copy of
+`pi-skills/project-wiki/SKILL.md` from this distribution. It must match byte for byte. Do not link the file
+or its parent directories. The adapter stages just the verified bytes for one launch, not the containing
+profile. There is no automatic installation, shared skill registry or `workspace` operation for skills.
+
+- Antigravity gets `/review/skills/project-wiki/SKILL.md` in its read-only working directory. The ACP prompt
+  names that file. The only file read permission the adapter can grant is `allow_once` for that exact
+  `TargetFile`, matching the preceding read in the current session. No client filesystem is offered.
+- Codex gets a read-only file at `$CODEX_HOME/skills/project-wiki/SKILL.md` in its disposable home. The
+  adapter checks `skills/list` for one enabled user skill with the right name and path, then selects it
+  explicitly with a `skill` input on `turn/start`. A missing or ambiguous entry stops launch.
+
+**Context7 is unsupported on both runtimes.** A `context7` request is rejected even with a dedicated MCP
+configuration. A server URL is not a restriction to one tool and a fixed public library and query.
+Antigravity's MCP setup does not establish that outbound argument restriction. Codex's isolated dynamic
+tool mode excludes MCP. Do not add a profile, a proxy command or a bearer token. The workbench does not
+contact Context7 on the model's behalf.
+
+`unity_mcp = true` is rejected. The external relay's project path cannot establish permission and an exact
+revision-bound editor target. Unity can also run newly written scripts on import, outside the sandbox.
+Isolated workers therefore reject Unity projects. This mode never opens, closes or controls an editor and
+never substitutes a different gate. Read-only snapshot review does not require an editor. It still needs an
+eligible comparison and text inputs. A review-only run skips the worker and its Git author and Unity checks.
+If the skipped worker specifies isolated access, the gates still require compatible isolated Node actions.
+Use Pi and the existing Unity approvals for editor workflows.
+
+## Workspace and action requirements
+
+Use a clean, exclusive `new` Git worktree in an ordinary workspace on its assigned branch, with full history,
+standard local Git settings and `/usr/bin/git`. Configure repository-local Git author name and email for
+coding. Custom Git settings, filters, hooks paths, object alternates, replacements, links, submodules and
+protected rename sources can prevent admission. No lanes or conflict repair for isolated coding.
+Do not run watchers or host processes on proposed files. The installer, local user, Git administration,
+server, OS, installed CLIs and their handling of provider network and login remain trusted.
+
+For coding, install standalone Node 26 (the server's executable), GNU readelf, Linux bubblewrap with user
+namespaces and `--disable-userns`, and systemd with user scopes and resource controls. The server must be
+able to use `systemd-run --user --scope` with its `XDG_RUNTIME_DIR`. Example project actions in
+`.pi-spore/config.toml`:
+
+```toml
+[actions.check]
+run = ["node", "--check", "src/result.mjs"]
+[actions.test]
+run = ["node", "--test", "test/result.test.mjs"]
+```
+
+For direct Node actions, use `node`, optionally `--check` or `--test`, then at least one simple relative
+script path. No path argument may start with `-`, even when the first component is a directory.
+Only `check` and `test` can be requested during coding. All gate actions must fit the same execution policy.
+No shell actions, install commands, built-in actions, local-only gates or host teardown. A missing dependency
+or incompatible command cannot fall back to host execution. Direct Node uses checked-in sources and built-ins.
+Each direct command gets a new read-only `/work` snapshot, Node and its individual libraries, private devices and
+64 MiB temporary storage. No host network, process tree, inherited project environment, Git database, CLI
+login, relay or writable checkout. One action gets five minutes, 64 tasks, 768 MiB memory, two CPUs' quota
+and 1 MiB logged output. The action runner records the actual result. Final checks run before applying the
+proposal. Gates run again from the committed snapshot; host check reuse is disabled for this pipeline.
+These restrictions do not change how ordinary project actions or Pi stages run.
+
+## Offline npm profile
+
+[ADR 0278](decisions/0278-isolated-npm-inputs.md) adds **project file** `check = npm run check` and
+`test = npm test` argv actions. A prefix of `env` followed by one or more `-u PI_SPORE_…` pairs is allowed.
+Do not override these locally. This is not an npm prompt or a host shell. The project scripts and their
+pre/post scripts run **inside** the action namespace. The server uses the actual project action definition,
+not commands supplied in a brief. Ordinary workspace creation, including any configured host setup, is a
+separate operation **before** pipeline selection. Use only trusted, already assigned workspaces. The isolated
+stage never requests setup. Do not use automatic host setup on untrusted content.
+
+Provision as a trusted operator, not from a stage. Use a built, reviewed installation of pi-spore, standalone
+Node 26 with bundled npm at `lib/node_modules/npm` under its prefix, GNU tar, and a reviewed project HEAD.
+Use a private, dedicated offline npm cache populated in advance. Only registry packages with lockfile v3
+SHA-512 integrity, their bundled dependencies and local workspace links are supported. Verify the lock and
+all manifests, including workspace globs and scripts. Keep the installation clean and free of private files.
+The provisioning script reads committed blobs, stages only manifests and `.nvmrc`, then runs `npm ci
+--offline --ignore-scripts` without the operator's npm configuration. It does not copy the checkout's
+`node_modules`. It keeps relative in-tree links including workspace and bin links. If a package needs a
+compiled addon, supply its verified file and independently trusted SHA-256 explicitly. Never let the model
+choose a path or digest.
+
+From the project root, with `tool` set to the trusted absolute path of `scripts/isolated-npm.mjs`:
+
+```sh
+node "$tool" > "$private_dir/candidates.json"
+# Review every listed file and hash. Only after approval:
+profile="$PI_SPORE_HOME/isolated-npm/$project_id"
+mkdir -p "$PI_SPORE_HOME/isolated-npm"
+APPROVED_PUBLIC_FILES="$private_dir/candidates.json" ISOLATED_BUILD=tsc \
+  node "$tool" "$profile" "$offline_cache" \
+  "node_modules/node-pty/build/Release/pty.node:$approved_sha256:$addon"
+```
+
+The output directory must not exist. This example is for this repository on Linux. Omit the addon argument
+for pure packages. Omit `ISOLATED_BUILD` unless the root check ends in `tsc -b` and tests need its outputs.
+With this option the sandbox runs the package's `tsc -b` before each test command. It never imports `dist`
+from an earlier run. Reserve exit 125 for preparation failures. Neither npm actions nor the provisioning
+command fetch missing packages. Inspect the result and record the printed digests. Protect `profile.json`
+and `inputs.tar` (at most 1 GiB) under the server home, with no links. Regenerate after changes to approved
+fixtures, the lock, manifests, Node selector or toolchain. Do not change a running attempt's inputs.
+
+The server verifies SHA-256 for the archive and for the mounted tools and libraries. It runs a fixed Node
+bootstrap in bubblewrap, rechecks the archive, copies the sanitized snapshot, unpacks the package tree and
+executes the exact argv. Mounted programs: Node, `sh`, `env`, `git` (including local upload/receive), `tar`,
+`mkfifo`, `cp`, `rm`, `true`, `false`. Git gets a synthetic identity and empty template, no host admin data.
+There is a new PID namespace with procfs, private devices and private loopback. Kernel metadata can be
+visible. No host network, home, npm cache, workbench connection, host project folder or other workspace is
+mounted. Allow ten minutes per command, 4096 tasks, 12 GiB memory, 24 CPUs' quota, 2 GiB each for `/work`
+and `/tmp`, 64 MiB for npm and 1 MiB of logs. The same stage deadline and output limits apply.
+
+## Evidence and limits
+
+- Keep private material out of tracked files, instructions, briefs, references, answers, reports and logs.
+  Pattern checks are not a guarantee. Access is to committed UTF-8 blobs, not copied files or ignored caches.
+  Use simple paths and regular non-executable sources. A numeric Node 26 `.nvmrc` is read-only. The root
+  `.gitignore` is included only in provisioned action snapshots. `.pi-spore/config.toml` stays outside.
+  No other hidden paths. An operator can approve exact public Markdown, TS, TSX, JS and MJS fixture hashes
+  for credential pattern matches or names containing `credential`, `token`, `key` or `private`. Approved PNG
+  assets go to actions only. None of these exceptions permits edits, links, ignored or copied files.
+  Maximum 4096 files, 4 MiB per file and 32 MiB total. Instructions and
+  `docs/index.md` and `docs/architecture.md`, when present, are pointers, not inline required-reading lists.
+- `workspace` supports `list`, literal `search`, `read` and `git` (base, head, changed and proposed paths).
+  Follow `next` with `offset` for another 16,384 UTF-16 units. The worker can also
+  `write` full text, `delete`, `run` and `ask` its orchestrator. Use existing source directories and up to 64
+  changes, 256 KiB per write. No instruction, settings, hooks or sensitive paths. Use only the listed tools,
+  sequentially. A refusal stops the attempt. One hour covers readiness, questions, commands and settlement;
+  limits include 512 calls, 16 MiB returned text, eight questions and 32 commands including final checks.
+  CLI frame and event limits can bind first.
+- For a bug fix, run `test` with the reproducer before fixing it, inspect the failure, then fix and retest.
+  Report each test by name and a `regression` boolean. Spore writes the last failed test run and successful
+  final test run (action IDs, snapshot hashes, exit codes and log tails) to a workspace artifact. Reviewers
+  must reject unrelated, missing or inadequate evidence. A linked pass may retain existing proofs.
+- Keep Git settings, ignore rules, copy protection, action definitions and the checkout unchanged. The server
+  checks admission before dispatch and on both sides of workspace calls, including delayed answers. It
+  compares the full review snapshot pin again before accepting a verdict and reusing evidence. Start a new
+  pass if the inputs changed.
+- Review includes the complete committed comparison, inventory, digest, reported tests and regression logs.
+  Missing, omitted or oversized comparisons cannot certify a revision. Keep the packet under 512 KiB. The
+  reviewer cannot edit, run code or answer approvals. Neither CLI updates Git. Only a live, confirmed worker
+  with a valid report and clean shutdown can cause the server to apply and commit the exact tested tree.
+- After interruption inspect Actions, working and staged diffs, branch and history. A partial write, an index
+  update or a commit may already exist. No automatic reset or replay. Cancel a blocked worker, reconcile
+  manually and start a new pass. Only a reviewer can use **Fresh agent**. A server restart cannot recover a
+  pending in-memory proposal or answer into a new CLI session.
+
+## What was verified
+
+Offline, in networkless namespaces with empty homes: `agy` 1.6.4 `acp --help` advertises stdio, sandbox,
+per-session processes and customization controls. `agy mcp add --help` advertises stdio and HTTP. `codex-cli`
+0.179.0 `app-server --help` and `mcp add --help` advertise stdio, schema generation and HTTP configuration.
+The generated experimental app-server schemas and TypeScript describe `isolatedDynamicTools`, `dynamicTools`,
+`item/tool/call`, `skills/list` and the `skill` input with `name` and `path`. They describe isolated threads
+as excluding inherited instructions, MCP and built-in tools. Neither CLI's inspected MCP help establishes a
+way to pin outgoing arguments. Inline Codex stages still use the non-experimental report protocol.
+
+A separate offline probe sent the adapter's `initialize`, `initialized` and `thread/start` messages to
+`codex-cli` 0.179.0 over stdio for each isolated role. With `isolatedDynamicTools`, the CLI rejected missing
+`baseInstructions`, then rejected the default environment. Both roles now send explicit `baseInstructions`
+and `developerInstructions`, `environments: []` (no default environment) and one role-scoped `workspace`
+function. The CLI created both threads and confirmed the requested model and effort, ephemeral mode and a
+read-only sandbox with tool network access off. The probe simulated account, model catalog and skill replies.
+It used no login and stopped before `turn/start`.
+
+End-to-end workflow tests use simulated CLI streams, staged skill files, real Git and deterministic action
+results. This includes Codex workspace calls and structured answers, and Antigravity's separate `allow_once`
+per correlated MCP operation. A separate test runs real offline Node actions where bubblewrap and systemd
+are available. To exercise a full committed snapshot after provisioning this repository, run this opt-in
+integration test from a clean branch (allow up to half an hour per adapter):
+
+```sh
+SPORE_ISOLATED_PROOF="$profile" node_modules/.bin/vitest run modules/bridge/src/isolated.test.ts \
+  -t 'runs the committed npm workspace'
+```
+
+It imports HEAD into an independent temporary fixture after workspace creation, without running host setup.
+Both simulated CLIs explore the real tree, request both actions, propose a small text addition and complete
+separate review. The server repeats both checks before committing and again as gates. The nested full Vitest
+runs do not inherit the opt-in. Tests needing nested bubblewrap or user scopes skip inside the sandbox.
+These checks do not verify live login, model availability, turn event ordering, provider
+policy, CLI skill resolution or model use of the skill. No live inference, external MCP request or editor
+trial is implied.

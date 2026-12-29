@@ -1,4 +1,4 @@
-import { NativeEffort, nativePin } from "@pi-spore/shared";
+import { ISOLATED_RULES, NativeEffort, nativePin } from "@pi-spore/shared";
 import Type from "typebox";
 import { Check } from "typebox/value";
 import { codexHome, codexProcess } from "./codex-process.js";
@@ -11,14 +11,28 @@ import {
   ProtocolError,
   policy,
 } from "./codex-protocol.js";
-import { proposal, report, review, submit } from "./codex-report.js";
+import { implementation, proposal, report, review, submit } from "./codex-report.js";
 import type { Workbench } from "./contract.js";
-import { finishNative, nativeState } from "./native-stage.js";
+import { wikiPath } from "./native-skill.js";
+import { finishNative, inlineBudget, isolatedBudget, nativeState } from "./native-stage.js";
 import type { ReviewCommand } from "./review-process.js";
 import type { Emit, Runtime, Session } from "./runtime.js";
 
 const login = "Codex requires a current CLI-managed ChatGPT file login";
 const timedOut = "Codex stage timed out";
+const skill = { type: "skill", name: "project-wiki", path: `${codexHome}/${wikiPath}` };
+const skillList = Type.Object({
+  data: Type.Tuple([
+    Type.Object({
+      cwd: Type.Literal(policy.cwd),
+      errors: Type.Array(Type.Unknown(), { maxItems: 0 }),
+      skills: Type.Array(
+        Type.Object({ name: key, path: Type.String(), enabled: Type.Boolean(), scope: key }),
+        { maxItems: 256 },
+      ),
+    }),
+  ]),
+});
 const bundledBubblewrap = Type.Object(
   {
     details: Type.Null(),
@@ -52,8 +66,10 @@ function session(
 ): Session {
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const deadline = performance.now() + 180_000;
-  const timer = setTimeout(() => fail(timedOut), 180_000);
+  const requests = new Set<number | string>();
+  const start = performance.now();
+  let deadline = start + inlineBudget;
+  let timer = setTimeout(() => fail(timedOut), inlineBudget);
   timer.unref();
   let peer: Awaited<ReturnType<typeof codexProcess>>;
   let disposed: Promise<void> | undefined;
@@ -119,6 +135,23 @@ function session(
           )
             return;
           return turn.notify(method, params, starting, prompted);
+        }
+        const isolated = wire?.submission?.isolated;
+        if (isolated && prompted && method === "item/tool/call" && !requests.has(id)) {
+          requests.add(id);
+          const call = turn.workspace(params);
+          void isolated
+            .operate(call.args)
+            .then((text) => {
+              signal.throwIfAborted();
+              call.sent();
+              peer.send({
+                id,
+                result: { success: true, contentItems: [{ type: "inputText", text }] },
+              });
+            })
+            .catch(() => fail("Codex workspace operation denied or stale"));
+          return;
         }
         if (
           method === "item/commandExecution/requestApproval" ||
@@ -193,7 +226,7 @@ function session(
     await submit(wire, args);
     signal.throwIfAborted();
     if (performance.now() >= deadline) return fail(timedOut);
-    if (scope.workerFile)
+    if (scope.workerFile || scope.isolated?.worker)
       emit({ kind: "text", chunk: " Checking proposal and running project checks." });
     const commit = await scope.prepare(deadline);
     signal.throwIfAborted();
@@ -201,7 +234,7 @@ function session(
     commit();
     complete = true;
     clearTimeout(timer);
-    finishNative(emit, "codex", model, !!scope.workerFile);
+    finishNative(emit, "codex", model, !!scope.workerFile || !!scope.isolated?.worker);
   }
   return {
     signal,
@@ -211,7 +244,17 @@ function session(
     async ready(workbench) {
       if (wire || !workbench?.submission) throw new Error("Missing fresh Codex stage workbench");
       wire = workbench;
-      peer = await codexProcess(root, command, signal, receive, fail);
+      const isolated = workbench.submission.isolated;
+      if (isolated) {
+        clearTimeout(timer);
+        deadline = start + isolatedBudget;
+        timer = setTimeout(() => fail(timedOut), deadline - performance.now());
+        timer.unref();
+        await isolated.open(deadline);
+        signal.throwIfAborted();
+        turn.enableWorkspace();
+      }
+      peer = await codexProcess(root, command, signal, receive, fail, !!isolated);
       if (signal.aborted) await dispose();
       expect(
         Type.Object({
@@ -223,7 +266,7 @@ function session(
         await request("initialize", {
           clientInfo: { name: "pi_spore", title: "Spore", version: "1.0.0" },
           capabilities: {
-            experimentalApi: false,
+            experimentalApi: !!isolated,
             requestAttestation: false,
             optOutNotificationMethods: ignored,
           },
@@ -244,6 +287,24 @@ function session(
         login,
       );
       await discover();
+      if (isolated) {
+        const unavailable = "Codex did not confirm its dedicated project-wiki skill";
+        const {
+          data: [{ skills }],
+        } = expect(
+          skillList,
+          await request("skills/list", { cwds: [policy.cwd], forceReload: true }),
+          unavailable,
+        );
+        const selected = skills.filter((item) => item.name === skill.name);
+        if (
+          selected.length !== 1 ||
+          !selected[0]?.enabled ||
+          selected[0].scope !== "user" ||
+          selected[0].path !== skill.path
+        )
+          throw new Error(unavailable);
+      }
       starting = true;
       const thread = turn.confirmThread(
         await request("thread/start", {
@@ -252,8 +313,26 @@ function session(
           sandbox: "read-only",
           ephemeral: true,
           config: { model_reasoning_effort: effort, web_search: "disabled" },
-          developerInstructions:
-            "Do not use any tools. Return only the final JSON report. Instructions to call or submit report mean return this JSON; Spore submits it. Never include secrets. If unable to propose a safe replacement, stop without a proposal.",
+          ...(isolated && {
+            baseInstructions: isolated.worker
+              ? `You are a coding worker. Implement and test a proposal. Spore owns the checkout and commits.\n${ISOLATED_RULES}`
+              : `You are an independent read-only reviewer. Evaluate the change without editing files or running code.\n${ISOLATED_RULES}`,
+            // Omitting this selects the default environment, which isolated threads reject.
+            environments: [],
+            isolatedDynamicTools: true,
+            dynamicTools: [
+              {
+                type: "function",
+                name: "workspace",
+                description:
+                  "One isolated snapshot operation. Wait for completion before the next.",
+                inputSchema: isolated.schema,
+              },
+            ],
+          }),
+          developerInstructions: isolated
+            ? "Use only workspace for investigation. Instructions to submit report mean return the final JSON; Spore submits it. No secrets."
+            : "Do not use any tools. Return only the final JSON report. Instructions to call or submit report mean return this JSON; Spore submits it. Never include secrets. If unable to propose a safe replacement, stop without a proposal.",
         }),
       );
       signal.throwIfAborted();
@@ -262,7 +341,7 @@ function session(
         "codex",
         model,
         effort,
-        workbench.submission.turn,
+        isolated?.binding ?? workbench.submission.turn,
         thread.sessionId,
         thread.id,
       );
@@ -278,28 +357,38 @@ function session(
         !text.includes(`Turn: ${scope.turn}\n`)
       )
         throw new Error("Wrong Codex stage turn");
+      await scope.isolated?.check();
       scope.requireCurrent();
       prompted = true;
       const response = request("turn/start", {
         threadId,
         model,
         effort,
-        input: [{ type: "text", text, text_elements: [] }],
-        outputSchema: scope.workerFile ? proposal : review,
+        input: [{ type: "text", text, text_elements: [] }, ...(scope.isolated ? [skill] : [])],
+        outputSchema: scope.isolated?.worker
+          ? implementation
+          : scope.workerFile
+            ? proposal
+            : review,
       });
       emit({ kind: "started" });
       emit({
         kind: "stream",
         message: {
           role: "assistant",
-          content: [{ type: "text", text: scope.workerFile ? "Implementing " : "Reviewing " }],
+          content: [
+            {
+              type: "text",
+              text: scope.workerFile || scope.isolated?.worker ? "Implementing " : "Reviewing ",
+            },
+          ],
         },
       });
       void finish(response, wire, scope).catch((error) =>
         fail(
           error instanceof ProtocolError
             ? error.message
-            : scope.workerFile
+            : scope.workerFile || scope.isolated?.worker
               ? "Codex worker stopped: invalid or stale proposal, failed checks or Git error. Inspect Actions, worktree, index and HEAD."
               : "Codex review rejected: invalid report, stale revision or attempt",
         ),

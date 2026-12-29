@@ -437,7 +437,13 @@ export class ActionRunner {
 
   private startProcess(id: string, live: Live, fd: number): void {
     const { action, workspace } = live;
+    let isolation: Prepared["isolated"];
+    let remaining = 1024 * 1024;
     const write = (data: string | Buffer) => {
+      if (isolation) {
+        remaining -= Buffer.byteLength(data);
+        if (remaining < 0) return;
+      }
       if (typeof data === "string") writeSync(fd, data);
       else writeSync(fd, data);
       this.notify(live);
@@ -453,6 +459,7 @@ export class ActionRunner {
     const settle = (fields: Parameters<ActionRunner["end"]>[2]) => {
       if (settled) return;
       settled = true;
+      isolation?.cleanup();
       if (live.child?.pid !== undefined) liveGroups.delete(live.child.pid);
       closeSync(fd);
       this.end(id, live, fields);
@@ -465,8 +472,10 @@ export class ActionRunner {
     ) => {
       write(`$ ${shown}\n`);
       const child = spawn(command as string, args, {
-        cwd: workspace.path,
-        env: { ...this.options.baseEnv, ...live.env },
+        cwd: isolation ? "/" : workspace.path,
+        env: isolation
+          ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }
+          : { ...this.options.baseEnv, ...live.env },
         // Its own process group, so cancel reaches the programs it starts.
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -521,6 +530,7 @@ export class ActionRunner {
               id,
             );
           }
+          if (isolation && remaining < 0) failure = "Isolated action output exceeds 1 MiB";
           if (live.cancelled) {
             write("\npi-spore: cancelled\n");
             settle({ status: "cancelled", ...(signal ? { signal } : {}) });
@@ -547,10 +557,16 @@ export class ActionRunner {
       live
         .prepare({ workspace, runId: id, log: write, signal: live.abort.signal })
         .then(
-          (prepared) => {
+          async (prepared) => {
+            isolation = prepared.isolated;
+            if (isolation && !live.cancelled) await live.checkGate?.();
             if (live.cancelled) return settle({ status: "cancelled" });
             live.requireCurrent?.();
-            launch(prepared.argv, prepared.argv.join(" "), prepared);
+            launch(
+              prepared.argv,
+              isolation ? `isolated ${action.name}` : prepared.argv.join(" "),
+              prepared,
+            );
           },
           (error: Error) => {
             if (live.cancelled) {

@@ -28,7 +28,12 @@ async function nodeScript(path: string) {
 }
 
 // Inspect ELF metadata, never run the CLI, its loader or ldd on the host.
-export async function reviewLibraries(binary: string, signal: AbortSignal, relay: boolean) {
+export async function libraryMounts(
+  binary: string,
+  signal: AbortSignal,
+  relay: boolean,
+  realtime = false,
+) {
   const arch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : undefined;
   if (process.platform !== "linux" || !arch || !(await stat(binary)).isFile()) throw unsupported();
   const loader = arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1";
@@ -63,6 +68,10 @@ export async function reviewLibraries(binary: string, signal: AbortSignal, relay
     throw new Error(`Missing system library ${name} for the isolated native runtime`);
   };
   const mounts = new Map<string, string>();
+  if (realtime) {
+    const rt = await resolve("librt.so.1");
+    mounts.set(join(dirname(rt), "librt.so.1"), rt);
+  }
   const needed = new Set<string>();
   const files = new Set(relay ? [process.execPath] : []);
   if (!relay || !(await nodeScript(binary))) files.add(binary);
@@ -99,5 +108,10 @@ export async function reviewLibraries(binary: string, signal: AbortSignal, relay
       files.add(source);
     }
   }
+  return mounts;
+}
+
+export async function reviewLibraries(binary: string, signal: AbortSignal, relay: boolean) {
+  const mounts = await libraryMounts(binary, signal, relay);
   return [...mounts].flatMap(([target, source]) => ["--ro-bind", source, target]);
 }

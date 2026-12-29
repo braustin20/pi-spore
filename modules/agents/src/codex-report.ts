@@ -1,4 +1,5 @@
 import {
+  CodingReport,
   containsCredentialPattern,
   NativeReviewReport,
   NativeWorkerReport,
@@ -11,6 +12,10 @@ import type { Workbench } from "./contract.js";
 const closed = { additionalProperties: false };
 const text = Type.String();
 const header = { turn: text, summary: text };
+export const implementation = Type.Object(
+  { ...header, tests: Type.Array(Type.Object({ name: text, regression: Type.Boolean() }, closed)) },
+  closed,
+);
 export const proposal = Type.Object(
   {
     ...header,
@@ -43,6 +48,10 @@ export const review = Type.Object(
 export function report(text: string, scope: NonNullable<Workbench["submission"]>) {
   const value: unknown = JSON.parse(text);
   if (containsCredentialPattern(JSON.stringify(value))) throw new Error();
+  if (scope.isolated?.worker) {
+    if (!Check(CodingReport, value) || value.turn !== scope.turn) throw new Error();
+    return value;
+  }
   if (scope.workerFile) {
     if (
       !Check(NativeWorkerReport, value) ||

@@ -20,6 +20,7 @@ export interface GateActionSnapshot {
 
 export interface GateSnapshot {
   head: string;
+  npmPin?: string;
   actions: Record<string, GateActionSnapshot>;
 }
 
@@ -33,6 +34,7 @@ export interface PrReview extends Pick<PrDecline, "agentId" | "line" | "base"> {
   headId?: string;
   mergeBase?: string;
   digest?: string;
+  isolatedPins?: Record<number, string>;
   coverage?: string;
   omissions?: string;
   stages: string[];

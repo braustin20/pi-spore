@@ -82,7 +82,9 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
 - **Local workbench MCP.** A runtime can declare `mcp` instead of `bridge`. This does not install a Pi MCP
   server or open a network listener. The manager scopes a new in-process `workbench` function to each prompt.
   Each one-shot native adapter gets it during `ready`. Antigravity discovers tools before the prompt;
-  Codex never receives the handle or a tool server. Pass one JSON-RPC string
+  Codex never receives the handle or a tool server. With isolated access only, the adapter serves one
+  `workspace` function through Codex dynamic tools or the Antigravity relay. Both use the same scoped
+  snapshot operations. Neither can use Pi's tools. Pass one JSON-RPC string
   at a time. It returns a response string, or nothing for a notification. Use `initialize` (MCP 2025-11-25
   or an earlier supported revision), `notifications/initialized`, `tools/list` and `tools/call`. `ping` is
   supported. No batch calls, concurrent tool calls, queue, reconnect, resources, sampling or arbitrary HTTP.
@@ -972,7 +974,7 @@ The `pipelines` module (not core, requires `projects`, `workspaces`, `agents`, `
 
 Pipeline files are TOML (`smol-toml`, as config.toml): `~/.pi-spore/pipelines/<id>.toml` (source `user`) and
 `<project>/.pi-spore/pipelines/<id>.toml` (source `project`). A project file with the same id wins unless
-it would shadow a user pipeline with a native worker. That collision blocks the id. The file's `id`
+it would shadow a user pipeline with a native worker or isolated stage. That collision blocks the id. The file's `id`
 must equal its file name. All built-in pipelines run single-pass review and gates (ADR 0265). A built-in `default`
 is used when no file has id `default`:
 
@@ -1010,7 +1012,7 @@ gates pass (ADR 0158, ADR 0265).
   Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
   at runtime (ADR 0257, ADR 0265). Pi thinking comes from the role default.
 - **Native stages** ([ADR 0273](decisions/0273-native-review.md), [ADR 0274](decisions/0274-native-worker.md),
-  [ADR 0276](decisions/0276-native-codex.md)).
+  [ADR 0276](decisions/0276-native-codex.md), [ADR 0277](decisions/0277-isolated-native-coding.md)).
   Copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
   keys under each opted-in `reviewer` or `adversarial-reviewer`. Leave them off for Pi review:
 
@@ -1032,13 +1034,31 @@ gates pass (ADR 0158, ADR 0265).
   Use the runtime's exact model ID after the slash, not a Pi provider, tier or combined model/effort ID.
   Antigravity ACP supports only `low` here. Codex requires `low`, `medium`, `high` or `xhigh` advertised
   for that visible model. The Pi providers run inside Pi and do not use either native adapter or login.
-  - **Optional worker.** To have either native runtime implement a small change, replace the worker's `tier` line
+  - **Isolated coding and exploration.** See [setup, examples and limits](native-coding.md). Explicit
+    `access = "isolated"` replaces `file` on a native worker or adds read-only investigation to a native
+    reviewer. `isolated-input.ts` builds the committed snapshot. `isolated-session.ts` rechecks the checkout,
+    Git settings, copy protections and applicable actions before and after bounded operations. It records
+    proofs. Review pins in `pr_review` bind snapshot admission as well as the separate comparison digest.
+    `modules/agents/src/native-skill.ts` verifies each runtime's own project-wiki file and stages only its
+    bytes. Context7 and Unity MCP requests fail closed. `modules/actions/src/isolated.ts` runs commands in separate
+    sandboxes without host networking, including pre-commit checks and downstream gates for isolated coding.
+    Direct Node uses a read-only tree. With a trusted project profile, `npm-input.ts` checks the offline
+    archive, `npmTools` pins the individual executables and libraries, and each npm action unpacks a fresh
+    writable build tree with private loopback. Admission and review pin the profile and approved public
+    fixtures. The gate snapshot includes the profile digest ([ADR 0278](decisions/0278-isolated-npm-inputs.md)).
+    Isolated actions neither use nor produce host verification stamps. A review-only run skips the worker's author
+    and Unity checks but retains its gate isolation. One hour covers launch through settlement.
+    The installation, model, completion, evidence and recovery rules below still apply. The inline packet,
+    declared reading, report-only tools, host checks and three-minute limits below describe **stages without
+    isolated access**.
+  - **Optional one-file worker.** To have either native runtime implement a small change, replace the worker's `tier` line
     with the same three keys above and `file = "src/example.ts"`, naming the exact tracked target. Use a
     regular, unlinked user pipeline file, a non-built-in id and a clean `new` Git worktree in an ordinary
     workspace. Configure a Git author and project `check` and `test` actions. Include both gates and a
     `reviewer` stage. Choose this pipeline by id, for example `pipeline: "native"` in `start_pipeline`.
     Never supply a worker model override. The worker cannot be reused. A correction starts a new session.
-    Use Pi for lanes, conflict repair, bug fixes, multiple files, new files, or work needing investigation.
+    Use Pi for lanes and conflict repair. For bug fixes, multiple files, new files or investigation use Pi
+    or isolated stages.
     Pi can review native work and vice versa. Two native stages always use separate sessions. Neither can
     change the other's report or approve publication.
   - **Task PR evidence.** A native worker can contribute to a Task PR. A native reviewer can certify the
@@ -1059,13 +1079,14 @@ gates pass (ADR 0158, ADR 0265).
     before enabling; a stage can incur charges.
   - **Codex transport.** `codex-process.ts` checks `--version` inside bubblewrap without the login, then
     runs `app-server --stdio --strict-config` with a clean environment and empty read-only `/review`.
-    Only the CLI, its individual ELF dependencies, CA, resolver files and isolated login are mounted from
-    the host. No project, user config, MCP servers, Node relay, shell or Git. Network access is shared,
+    The mounts are the CLI, its individual ELF dependencies, CA, resolver files and isolated login. Isolated
+    stages also mount the verified skill file read-only under `CODEX_HOME`. Check `skills/list` and select
+    it with a `skill` input. No project, user config, MCP servers, Node relay, shell or Git. Network access is shared,
     not filtered. Trust the CLI with its own credentials. Disable shell execution, image tools, apps,
     plugins, hooks, browser and computer use, subagents and daemon startup. Disable web search, set
     `approvalPolicy = never` and require a read-only sandbox without tool network access. Deny client
-    requests; unexpected operations fail the stage.
-  - **Codex protocol.** The CLI labels app-server experimental. `codex.ts` uses the generated protocol
+    requests except a correlated isolated workspace call; unexpected operations fail the stage.
+  - **Codex inline protocol.** The CLI labels app-server experimental. `codex.ts` uses the generated protocol
     without opting into experimental fields. After `initialize` and `initialized`, check `account/read`
     without requesting a refresh or tokens. Accept the exact bundled bubblewrap `configWarning` notification
     only between the successful `initialize` reply and the `account/read` reply, even in the same stdout
@@ -1100,9 +1121,10 @@ gates pass (ADR 0158, ADR 0265).
     before enabling. The production login path has not been verified against a live account.
   - `review-process.ts` starts `agy acp --sandbox --process-per-session --include-default-customizations=false
     --disable-telemetry` with an empty environment apart from sandbox settings, isolated processes, temporary
-    HOME overlay, empty read-only cwd, runtime libraries, CA and resolver files, Node for the relay and a
+    HOME overlay, read-only cwd (empty except for the skill in isolated stages), runtime libraries,
+    CA and resolver files, Node for the relay and a
     private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
-    There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The agent
+    There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The inline agent
     receives the brief and committed project instructions. A reviewer also gets tests and review context
     and the exact clean Git comparison (head, base tips, merge base, digest and patch). Keep private data
     out of those inputs. Native review requires a named workspace branch, a complete nonempty comparison
@@ -1122,8 +1144,9 @@ gates pass (ADR 0158, ADR 0265).
   - `antigravity.ts` negotiates ACP v1 and one session-local stdio MCP server. It sets `model` and
     `thought_level` separately and checks both and `mode=default` before prompting. The stage shows the
     runtime and confirmed model. Live activity is summarized without raw tool inputs, thoughts or stderr.
-    Only an offered `allow_once` for the matching session, prior tool call, server, report and arguments can
-    pass. A CLI schema read must identify the report JSON file; no read permission is granted. Each native
+    Only an offered `allow_once` for the matching session, prior tool call, server, operation and arguments can
+    pass. A CLI schema read must identify the report or enabled workspace JSON file. Only a correlated read
+    of `/review/skills/project-wiki/SKILL.md` in an isolated stage can get `allow_once`. Each native
     review turn pins the comparison digest in `pipelines_turns.native_digest`. The relay authenticates once
     per attempt.
     After `end_turn` the broker requires a fresh echo from the relay before sending `session/close`, since
