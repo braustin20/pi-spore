@@ -2,7 +2,8 @@
 
 - Status: Accepted. Amends [0006](0006-declared-pipelines.md), [0270](0270-runtime-sessions.md),
   [0273](0273-native-review.md), [0274](0274-native-worker.md), [0275](0275-deferred-gates-and-action-evidence.md)
-  and [0276](0276-native-codex.md). Amended by [0278](0278-isolated-npm-inputs.md) for offline npm inputs.
+  and [0276](0276-native-codex.md). Amended by [0278](0278-isolated-npm-inputs.md) for offline npm inputs
+  and [0279](0279-native-workspace-default.md) for default workspace access.
 - Requirements: R1.4, R1.6, R4.4, R6.2–R6.10, R17.3
 
 ## Context

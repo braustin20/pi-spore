@@ -38,6 +38,7 @@ it.each(["worker", "reviewer"])(
       const worker = role === "worker";
       const isolated = {
         binding: role,
+        access: "isolated" as const,
         worker,
         schema: workspaceTool(worker),
         open: vi.fn(),

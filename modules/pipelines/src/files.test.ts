@@ -62,7 +62,8 @@ describe("pipeline files", () => {
   it("reserves native runtime selection for explicitly pinned user stages", () => {
     const native = 'runtime = "antigravity"\nmodel = "antigravity/gemini-helium"\neffort = "low"';
     const review = `${implementOnly("p")}\n[[stage]]\nname = "review"\nrole = "reviewer"\n${native}`;
-    expect(refusal(implementOnly("p", native))).toContain("explicit file");
+    expect(refusal(implementOnly("p", native))).toContain("independent review");
+    expect(refusal(`${review}\naccess = "workspace"`)).toContain("workspace worker");
     const worker = implementOnly("p", `${native}\nfile = "src/thing.ts"`);
     expect(refusal(worker)).toContain("independent review");
     expect(refusal(`${worker}\naccess = "isolated"`)).toContain("without file");

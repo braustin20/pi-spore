@@ -19,8 +19,9 @@ not built in v1.
 - R1.4 Each workbench chat belongs to one runtime. Pi is the default and runs all orchestrators. Only a
   user pipeline can explicitly select Antigravity or Codex for a one-shot reviewer or scoped implementation
   worker. Each stage is independent. Pin runtime, model, effort, access and requested resources without fallback.
-  Snapshot exploration and multi-file proposals require a separate opt-in. Neither native runtime gets the
-  checkout or a host shell. Each CLI uses its own verified project-wiki skill for isolated work. Unsupported
+  A native worker without a file or access setting edits the assigned workspace through scoped operations and
+  runs host actions by default. Explicit isolated stages keep disposable checks; file grants stay single-file.
+  Neither CLI gets a direct checkout mount or host shell. Multi-file stages use the project-wiki skill. Unsupported
   capabilities fail closed. A change in file protection revokes snapshot access even at the same revision.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata
@@ -183,7 +184,8 @@ not built in v1.
   counts. If none reproduces it, the worker adds one. For each regression test the worker records both runs in a
   workspace artifact: failure for that bug before the fix or with the fix deliberately reverted, then the same test
   passing with the fix in place. Other tests need no proof. The brief suggests the tests. Reviewers check the tests
-  and reject unrelated or intermittent failures as proof. The gates re-run only the final suite. Isolated native
+  and reject unrelated or intermittent failures as proof. The gates re-run only the final suite. Default native
+  workspace coding uses host actions, including before independent review. Explicitly isolated native
   coding runs the declared checks and gates offline on disposable snapshots without provider or host authority.
 - R6.6 Stages survive a server restart and resume from their last committed step.
 - R6.7 Verdicts and findings (blocking, important, minor) are shown on the workspace.

@@ -254,7 +254,7 @@ function session(
         signal.throwIfAborted();
         turn.enableWorkspace();
       }
-      peer = await codexProcess(root, command, signal, receive, fail, !!isolated);
+      peer = await codexProcess(root, command, signal, receive, fail, isolated?.access);
       if (signal.aborted) await dispose();
       expect(
         Type.Object({
@@ -315,7 +315,7 @@ function session(
           config: { model_reasoning_effort: effort, web_search: "disabled" },
           ...(isolated && {
             baseInstructions: isolated.worker
-              ? `You are a coding worker. Implement and test a proposal. Spore owns the checkout and commits.\n${ISOLATED_RULES}`
+              ? `You are a coding worker. Implement and test the change. Spore manages writes and commits.\n${ISOLATED_RULES}`
               : `You are an independent read-only reviewer. Evaluate the change without editing files or running code.\n${ISOLATED_RULES}`,
             // Omitting this selects the default environment, which isolated threads reject.
             environments: [],
@@ -324,8 +324,7 @@ function session(
               {
                 type: "function",
                 name: "workspace",
-                description:
-                  "One isolated snapshot operation. Wait for completion before the next.",
+                description: "One workspace operation. Wait for completion before the next.",
                 inputSchema: isolated.schema,
               },
             ],

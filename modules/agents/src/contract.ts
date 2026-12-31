@@ -193,6 +193,7 @@ export interface Workbench {
     workerFile?: string;
     isolated?: {
       binding: string;
+      access: "isolated" | "workspace";
       worker: boolean;
       schema: ReturnType<typeof workspaceTool>;
       open(deadline: number): Promise<void>;

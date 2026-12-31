@@ -189,6 +189,7 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
       selection && stage
         ? {
             worker: coding,
+            access: selection.access ?? stale(),
             binding: isolatedBinding(stage.turn, selection),
             schema: workspaceTool(coding),
             async open(deadline: number) {
@@ -316,7 +317,7 @@ function connection(tools: ReadonlyMap<string, WorkbenchTool>, scope: Scope): Wo
               ? [
                   {
                     name: "workspace",
-                    description: "Use one isolated snapshot operation at a time",
+                    description: "Use one workspace operation at a time",
                     inputSchema: scope.isolated.schema,
                   },
                 ]

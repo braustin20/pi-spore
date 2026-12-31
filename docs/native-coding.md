@@ -1,17 +1,23 @@
-# Isolated native stages
+# Native coding stages
 
-Use this for public Node sources with direct Node checks or separately provisioned offline npm checks. The worker explores and edits a
-proposal. The server owns every action, file change and commit. The reviewer gets its own read-only session.
-This is not a chat runtime, a router choice or permission to publish. See [ADR 0277](decisions/0277-isolated-native-coding.md).
+A pinned Codex or Antigravity worker edits the assigned worktree by default. Its `check` and `test` commands
+run on the host, using the workspace's installed dependencies. No trust prompt, offline npm archive or manual
+skill installation is required. The server handles each file operation and commit. The reviewer gets its own
+read-only session. This is not a chat runtime, a router choice or permission to publish.
+
+**Host actions can execute proposed code as your user before review.** They have normal host filesystem,
+environment and network access. The CLI's own sandbox and workspace file filters do not constrain that code.
+For untrusted code, use explicit isolation with supported offline actions or do not run the pipeline.
+See [ADR 0279](decisions/0279-native-workspace-default.md).
 
 ## Select a pipeline
 
 Install the dedicated binaries and separate file logins as described in [architecture §8](architecture.md#8-pipelines).
 Never use a personal CLI home. A stage can incur charges. Check your account and available models first.
-Create a regular, unlinked user file `<PI_SPORE_HOME>/pipelines/isolated.toml`. For example:
+Create a regular, unlinked user file `<PI_SPORE_HOME>/pipelines/native.toml`. For example:
 
 ```toml
-id = "isolated"
+id = "native"
 
 [[stage]]
 name = "implement"
@@ -19,7 +25,6 @@ role = "worker"
 runtime = "codex"
 model = "codex/gpt-5.4"
 effort = "high"
-access = "isolated"
 
 [[stage]]
 name = "review"
@@ -27,7 +32,6 @@ role = "reviewer"
 runtime = "antigravity"
 model = "antigravity/gemini-helium"
 effort = "low"
-access = "isolated"
 
 [[stage]]
 name = "gates"
@@ -35,16 +39,34 @@ gates = ["check", "test"]
 fail_first = "artifact"
 ```
 
-Either runtime can take either role. Select each stage independently. Omit `access` for the old inline
-reviewer or one-file worker; a native worker must specify exactly one of `access` and `file`. Do not use a
-built-in name, a project pipeline, a model override or worker reuse. Project collisions block the id. Choose
-`pipeline: "isolated"` explicitly. For corrections use the unchanged pipeline and `previousRunId`. Every
-native attempt uses a fresh session. Legacy task plans cannot opt into broader access. Direct Task PR grants
-still require the current scope, matching session evidence and a separate publication decision.
+Either runtime can take either role. Choose `pipeline: "native"`. Do not use a built-in name, a project
+pipeline, a model override or worker reuse. Project collisions block the id.
+
+- **Workspace (default):** Omitting `access` and `file` on a native worker means `access = "workspace"`.
+  Native reviewers in the same pipeline default to read-only exploration. The server stages a fresh copy of
+  the bundled project-wiki skill for each CLI. Use a clean, exclusive new Git worktree, a configured Git author
+  and committer, normal project setup and mandatory `check` and `test` actions. Extra local-only diagnostics
+  can run as gates. A failed diagnostic stays visible and does not skip the remaining mandatory gates.
+  Changing the effective Git author or committer stops the attempt. Each completed write or deletion takes
+  effect immediately. Replacements preserve file permission bits. If writing the replacement fails, the
+  previous edit stays intact. Unexpected working or staged changes stop the worker. Inspect interrupted work
+  manually; nothing resets it.
+  The tool omits private, copied, ignored and binary files. It withholds credential-like source files and can
+  show Markdown with matching lines withheld. Such files cannot be edited. Keep secrets out of tracked files.
+- **Isolated:** Add `access = "isolated"` to both native stages to use in-memory proposals, offline checks
+  and separately provisioned skills as described below. There is no fallback to host actions. The worker's
+  access determines where gates run; isolating only the reviewer does not isolate the worker or gates.
+- **One file:** A native worker with `file` and no `access` keeps its one-file grant. Native reviewers without
+  `access` outside workspace pipelines keep inline review.
+
+For corrections use the unchanged pipeline and `previousRunId`. Every native attempt uses a fresh session.
+Legacy task plans cannot opt into broader access. Direct Task PR grants still require the current scope,
+matching session evidence and a separate publication decision.
 
 ## Provision resources separately
 
-Use `antigravity-review/isolated` for Antigravity and `codex-stage/isolated` for Codex under the server home.
+For `access = "isolated"` only, use `antigravity-review/isolated` for Antigravity and `codex-stage/isolated`
+for Codex under the server home.
 In **each** selected runtime directory install `skills/project-wiki/SKILL.md` as a regular, unlinked copy of
 `pi-skills/project-wiki/SKILL.md` from this distribution. It must match byte for byte. Do not link the file
 or its parent directories. The adapter stages just the verified bytes for one launch, not the containing
@@ -65,13 +87,12 @@ contact Context7 on the model's behalf.
 
 `unity_mcp = true` is rejected. The external relay's project path cannot establish permission and an exact
 revision-bound editor target. Unity can also run newly written scripts on import, outside the sandbox.
-Isolated workers therefore reject Unity projects. This mode never opens, closes or controls an editor and
-never substitutes a different gate. Read-only snapshot review does not require an editor. It still needs an
-eligible comparison and text inputs. A review-only run skips the worker and its Git author and Unity checks.
+Multi-file workers therefore reject Unity projects. Neither mode controls the editor or changes the gates.
+Read-only snapshot review needs an eligible comparison and text inputs, but no editor. A review-only run skips the worker and its Git author and Unity checks.
 If the skipped worker specifies isolated access, the gates still require compatible isolated Node actions.
 Use Pi and the existing Unity approvals for editor workflows.
 
-## Workspace and action requirements
+## Isolated workspace and action requirements
 
 Use a clean, exclusive `new` Git worktree in an ordinary workspace on its assigned branch, with full history,
 standard local Git settings and `/usr/bin/git`. Configure repository-local Git author name and email for
@@ -154,10 +175,11 @@ visible. No host network, home, npm cache, workbench connection, host project fo
 mounted. Allow ten minutes per command, 4096 tasks, 12 GiB memory, 24 CPUs' quota, 2 GiB each for `/work`
 and `/tmp`, 64 MiB for npm and 1 MiB of logs. The same stage deadline and output limits apply.
 
-## Evidence and limits
+## Evidence and limits for both multi-file modes
 
 - Keep private material out of tracked files, instructions, briefs, references, answers, reports and logs.
-  Pattern checks are not a guarantee. Access is to committed UTF-8 blobs, not copied files or ignored caches.
+  Pattern checks are not a guarantee. Tool reads start from committed UTF-8 blobs, not copied files or ignored
+  caches. Host actions are not restricted to those files.
   Use simple paths and regular non-executable sources. A numeric Node 26 `.nvmrc` is read-only. The root
   `.gitignore` is included only in provisioned action snapshots. `.pi-spore/config.toml` stays outside.
   No other hidden paths. An operator can approve exact public Markdown, TS, TSX, JS and MJS fixture hashes
@@ -183,7 +205,8 @@ and `/tmp`, 64 MiB for npm and 1 MiB of logs. The same stage deadline and output
 - Review includes the complete committed comparison, inventory, digest, reported tests and regression logs.
   Missing, omitted or oversized comparisons cannot certify a revision. Keep the packet under 512 KiB. The
   reviewer cannot edit, run code or answer approvals. Neither CLI updates Git. Only a live, confirmed worker
-  with a valid report and clean shutdown can cause the server to apply and commit the exact tested tree.
+  with a valid report and clean shutdown can cause the server to commit the exact tested tree. Workspace
+  edits are already on disk at that point; isolated proposals are applied only after checks.
 - After interruption inspect Actions, working and staged diffs, branch and history. A partial write, an index
   update or a commit may already exist. No automatic reset or replay. Cancel a blocked worker, reconcile
   manually and start a new pass. Only a reviewer can use **Fresh agent**. A server restart cannot recover a
@@ -207,9 +230,10 @@ function. The CLI created both threads and confirmed the requested model and eff
 read-only sandbox with tool network access off. The probe simulated account, model catalog and skill replies.
 It used no login and stopped before `turn/start`.
 
-End-to-end workflow tests use simulated CLI streams, staged skill files, real Git and deterministic action
-results. This includes Codex workspace calls and structured answers, and Antigravity's separate `allow_once`
-per correlated MCP operation. A separate test runs real offline Node actions where bubblewrap and systemd
+End-to-end workspace tests use simulated CLI streams, the bundled skill, real Git, real host Node actions,
+review and a linked correction. A check that changes a pending edit stops the commit. Isolated tests use
+simulated CLI streams, staged skills, real Git and deterministic action results. This includes Codex workspace
+calls and structured answers, and Antigravity's separate `allow_once` per correlated MCP operation. A separate test runs real offline Node actions where bubblewrap and systemd
 are available. To exercise a full committed snapshot after provisioning this repository, run this opt-in
 integration test from a clean branch (allow up to half an hour per adapter):
 

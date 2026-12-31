@@ -470,7 +470,7 @@ function session(
           },
         },
         signal,
-        !!isolated,
+        isolated?.access,
       ).then(async (process) => {
         peer = process;
         if (signal.aborted) await dispose();

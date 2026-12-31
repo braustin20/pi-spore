@@ -175,6 +175,12 @@ export function parsePipeline(
     throw error;
   }
   if (file.id !== name) throw bad(`id "${file.id}" must equal the file name "${name}"`);
+  const first = file.stage[0];
+  if (first?.role === "worker" && first.runtime && !first.file && first.access !== "isolated") {
+    for (const stage of file.stage) {
+      if (stage.runtime) stage.access ??= "workspace";
+    }
+  }
   checkStages(file.stage, name, source, bad);
   return {
     id: file.id,
@@ -223,17 +229,13 @@ function checkStages(
       stage.access &&
       (!stage.runtime || stage.file || BUILT_INS.some((entry) => entry.id === name))
     )
-      throw bad(`${where}: isolated access needs a separate native user pipeline without file`);
+      throw bad(`${where}: access needs a separate native user pipeline without file`);
+    if (stage.access === "workspace" && stages[0]?.access !== "workspace")
+      throw bad(`${where}: workspace review requires a workspace worker`);
     if (stage.runtime) {
       if (stage.role === "worker") {
-        if (
-          BUILT_INS.some((entry) => entry.id === name) ||
-          (!stage.file && !stage.access) ||
-          stage.worker
-        )
-          throw bad(
-            `${where}: a native worker needs a separate user pipeline and an explicit file or isolated access without reuse`,
-          );
+        if (BUILT_INS.some((entry) => entry.id === name) || stage.worker)
+          throw bad(`${where}: a native worker needs a separate user pipeline without reuse`);
         if (
           stage.file &&
           (!/^(?:[\w-]+\/){0,12}[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|py|cs|rs|go|java|md|txt)$/.test(

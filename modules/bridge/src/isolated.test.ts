@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
+import fs, {
   copyFileSync,
   cpSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -35,6 +36,8 @@ import { asAgent, json, until } from "./testing.js";
 beforeEach(setUp);
 afterEach(async () => {
   vi.restoreAllMocks();
+  syncBuiltinESMExports();
+  vi.unstubAllEnvs();
   await tearDown();
 });
 
@@ -231,7 +234,7 @@ const supported = () =>
     "/usr/bin/true",
   ]).status === 0;
 
-async function answer(fixture: Awaited<ReturnType<typeof prepare>>) {
+async function answer(fixture: Awaited<ReturnType<typeof prepare>>, beforeAnswer?: () => void) {
   const { begin, server, agent, id } = fixture;
   const first = await begin();
   const pending = await first.wait();
@@ -242,11 +245,96 @@ async function answer(fixture: Awaited<ReturnType<typeof prepare>>) {
   expect(pending.blocked).toBeUndefined();
   const questionId = pending.turns[0]?.question?.id;
   expect(questionId).toBeTruthy();
+  beforeAnswer?.();
   await json(
     await asAgent(server, agent.id, id)("POST", "stage-answers", { questionId, answer: "fixed" }),
   );
   return first;
 }
+
+it("stops a workspace attempt when the effective Git committer changes", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex", true);
+  const { home, pipeline, sync, git } = fixture;
+  userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+  writeFileSync(join(sync, "workspace"), "");
+  vi.stubEnv("HOME", home);
+  git("config", "--unset", "user.name");
+  git("config", "--unset", "user.email");
+  const config = (name: string) =>
+    writeFileSync(
+      join(home, ".gitconfig"),
+      `[user]\nname = Fixture\nemail = test@example.invalid\n[committer]\nname = ${name}\n`,
+    );
+  config("First");
+  const head = git("rev-parse", "HEAD");
+  const first = await answer(fixture, () => config("Second"));
+  const stopped = await first.wait();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(stopped.blocked).toBeTruthy();
+});
+
+it("preserves the previous workspace edit when the replacement write fails", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex", true);
+  const { home, pipeline, sync, git, cwd } = fixture;
+  userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+  writeFileSync(join(sync, "workspace"), "");
+  writeFileSync(join(sync, "pending-edit"), "");
+  const head = git("rev-parse", "HEAD");
+  let failed = false;
+  const write = fs.writeFileSync;
+  const first = await answer(fixture, () => {
+    vi.spyOn(fs, "writeFileSync").mockImplementation((path, data, options) => {
+      if (data === "fixed") {
+        failed = true;
+        throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+      }
+      write(path, data, options);
+    });
+    syncBuiltinESMExports();
+  });
+  const stopped = await first.wait();
+  expect(failed).toBe(true);
+  expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("pending");
+  expect(stopped.blocked).toBeTruthy();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(git("ls-files", "--others", "--exclude-standard")).toBe("test.mjs");
+});
+
+it("identifies a dirty workspace without claiming it runs in isolation", async () => {
+  const { home, pipeline, server, id, cwd } = await prepare("codex", true);
+  userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+  writeFileSync(join(cwd, "a.txt"), "dirty");
+  const denied = await startBugFix(server, id);
+  expect(denied.status).toBe(422);
+  expect(await denied.text()).not.toMatch(/isolated/i);
+});
+
+it("stops before committing if a workspace check changes a pending edit", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex", true);
+  const { home, pipeline, sync, git, cwd, folder } = fixture;
+  userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+  writeFileSync(join(sync, "workspace"), "");
+  writeFileSync(
+    join(folder, ".pi-spore/config.toml"),
+    `[actions.check]
+run=["node","-e","require('node:fs').writeFileSync('a.txt','other edit')"]
+[actions.test]
+run=["node","test.mjs"]`,
+  );
+  const head = git("rev-parse", "HEAD");
+  const first = await answer(fixture);
+  const stopped = await first.wait();
+  expect(stopped.blocked).toBeTruthy();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("other edit");
+  expect(existsSync(join(sync, "reviewed"))).toBe(false);
+});
 
 it("runs proposed tests and final checks in real offline read-only sandboxes", {
   timeout: 60000,
@@ -408,6 +496,52 @@ it("refuses unprovisioned npm, changed approved fixtures, stale locks and linked
 });
 
 for (const runtime of ["antigravity", "codex"]) {
+  it(`edits the assigned checkout and runs project actions by default with ${runtime}`, {
+    timeout: 60000,
+  }, async () => {
+    const fixture = await prepare(runtime, true);
+    const { home, pipeline, sync, git, begin, skill, cwd, folder, server, id } = fixture;
+    const diagnostic = pipeline.replace('gates=["check"', 'gates=["diag","check"');
+    const exit = runtime === "codex" ? 1 : 0;
+    writeFileSync(
+      join(folder, ".pi-spore/config.local.toml"),
+      `[actions.diag]\nrun=["node","-e","process.exit(${exit})"]`,
+    );
+    userPipeline(home, "p", diagnostic);
+    expect((await startBugFix(server, id)).status).toBe(422);
+    userPipeline(home, "p", diagnostic.replaceAll('access = "isolated"', ""));
+    unlinkSync(skill);
+    writeFileSync(join(sync, "workspace"), "");
+    writeFileSync(join(cwd, "private.txt"), "withheld");
+    writeFileSync(join(cwd, "notes.md"), "Bearer\nexample-only");
+    writeFileSync(join(cwd, "docs/index.md"), "architecture.md\nBearer example-only");
+    git("add", "private.txt", "notes.md", "docs/index.md");
+    git("commit", "-qm", "fixture");
+    git("branch", "-f", "main", "HEAD");
+    vi.stubEnv("HOME", home);
+    writeFileSync(join(home, ".gitconfig"), "[committer]\nname = Fixture Committer\n");
+    const mode = runtime === "codex" ? 0o600 : 0o640;
+    const source = join(cwd, "a.txt");
+    fs.chmodSync(source, mode);
+    const base = git("rev-parse", "HEAD");
+    const first = await answer(fixture);
+    const result = await first.wait();
+    expect(result.state, result.message).toBe("changes_requested");
+    expect(fs.statSync(source).mode & 0o777).toBe(mode);
+    expect(result.tests).toMatchObject([{ regression: true }]);
+    const pass = await (await begin(first.run.id)).wait();
+    expect(pass.state, pass.blocked ?? pass.message).toBe(exit ? "failed" : "passed");
+    expect(pass.gateRuns[0]?.attempts).toMatchObject([
+      { action: "diag", exitCode: exit },
+      { action: "check", status: "succeeded" },
+      { action: "test", status: "succeeded" },
+    ]);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("diff", "--name-only", base)).toBe("a.txt\nobsolete.txt\ntest.mjs");
+    expect(git("show", "HEAD:a.txt")).toBe("corrected");
+    expect(fs.statSync(source).mode & 0o777).toBe(mode);
+    expect(git("log", "-1", "--format=%an/%cn")).toBe("t/Fixture Committer");
+  });
   const proof = process.env.SPORE_ISOLATED_PROOF;
   if (proof)
     it(`runs the committed npm workspace through isolated ${runtime}`, {

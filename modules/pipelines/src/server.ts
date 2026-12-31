@@ -1490,7 +1490,7 @@ export const pipelinesModule: ServerModule = {
         if (stage.access) {
           await requireNativePipeline(run);
           if (run.native_start !== input.pin || run.head_id || run.worker_model || run.reuse_worker)
-            throw new Error("Isolated worker pin changed");
+            throw new Error("Native worker inputs changed. Start a new pass.");
           const review = prOf(run);
           if (review?.task)
             await tasks.verify(
@@ -1517,7 +1517,7 @@ export const pipelinesModule: ServerModule = {
               effort,
             });
             const turn = insertTurn(run, stageIndex, stage, 1, "task", "worker", agent.id, {
-              modelNote: `Native ${nativeNames[runtime]} · ${effort} effort · scoped proposal`,
+              modelNote: `Native ${nativeNames[runtime]} · ${effort} effort · ${stage.access === "workspace" ? "workspace edits and host actions" : "scoped proposal"}`,
             });
             host.store.run(
               "UPDATE pipelines_runs SET worker_agent_id = ? WHERE id = ?",
@@ -1526,7 +1526,7 @@ export const pipelinesModule: ServerModule = {
             );
             agents.deliver(
               agent.id,
-              `${stage.access ? CODING_RULES : NATIVE_WORKER_RULES}\nTurn: ${turn}\n${stage.access && run.bug_fix ? "Bug fix: include regression evidence.\n" : ""}${correction}Worker packet (JSON):\n${input.packet}`,
+              `${stage.access ? CODING_RULES : NATIVE_WORKER_RULES}\n${stage.access === "workspace" ? "Writes and deletions immediately change the assigned checkout. Check and test run on the host. Do not access secrets.\n" : ""}Turn: ${turn}\n${stage.access && run.bug_fix ? "Bug fix: include regression evidence.\n" : ""}${correction}Worker packet (JSON):\n${input.packet}`,
             );
           },
         };
@@ -1745,7 +1745,8 @@ export const pipelinesModule: ServerModule = {
       const head = await ops.head(location);
       if (!head) return null;
       const npmPin =
-        stageOf(run, 0).access && actions.npmInput(workspaces.get(run.workspace_id).projectId)?.pin;
+        stageOf(run, 0).access === "isolated" &&
+        actions.npmInput(workspaces.get(run.workspace_id).projectId)?.pin;
       return {
         head,
         ...(npmPin && { npmPin }),
@@ -2051,7 +2052,7 @@ export const pipelinesModule: ServerModule = {
         if (!stage.access || !isReviewer(stage) || !review.stages.includes(stage.name)) continue;
         const input = await isolatedInput(nativeServices, run.workspace_id, stage, run.brief, []);
         if (review.isolatedPins?.[index] !== input.pin || input.head !== run.head_id)
-          throw new Error("Isolated review snapshot admission changed. Start a new pass.");
+          throw new Error("Native review snapshot admission changed. Start a new pass.");
       }
     };
 
@@ -2778,7 +2779,7 @@ export const pipelinesModule: ServerModule = {
           const data = `\n\nReview packet (JSON):\n${JSON.stringify({ ...JSON.parse(input.packet), revision: diff.inventory, digest: checked.digest, diff: diff.text, proofs })}`;
           if (containsCredentialPattern(data) || Buffer.byteLength(data) > 512 * 1024)
             throw new Error(
-              "Isolated review requires a public complete comparison and proofs under 512 KiB",
+              "Native review requires a public complete comparison and proofs under 512 KiB",
             );
           packets.set(stage.name, data);
         }
@@ -3176,7 +3177,7 @@ export const pipelinesModule: ServerModule = {
                   !retry &&
                   caller === undefined && { verificationRunId: `gate:${run.id}` }),
                 key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
-                ...(stageOf(run, 0).access && (await isolatedGate(run))),
+                ...(stageOf(run, 0).access === "isolated" && (await isolatedGate(run))),
                 ...(definition
                   ? {
                       expectedHash: definition.hash,
@@ -3920,7 +3921,7 @@ export const pipelinesModule: ServerModule = {
         await requireNativePipeline(run);
         if (worker) {
           if (run.native_start !== input.pin) throw unavailable();
-          if (review?.task)
+          if (review?.task && !(input.workspace && input.edits.size))
             await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, input.head);
         } else {
           if (input.head !== run.head_id || input.pin !== review?.isolatedPins?.[turn.stage_index])
@@ -3941,7 +3942,7 @@ export const pipelinesModule: ServerModule = {
         async ask(question) {
           const pending = await askStage(caller, { question });
           const answer = Promise.withResolvers<string>();
-          const abort = () => answer.reject(new Error("Isolated question interrupted"));
+          const abort = () => answer.reject(new Error("Native stage question interrupted"));
           try {
             current();
             isolatedQuestions.set(pending.id, answer.resolve);
@@ -3961,14 +3962,14 @@ export const pipelinesModule: ServerModule = {
         async settle(tests, summary) {
           await validate();
           const snapshot = await gateSnapshot(run, true);
-          if (
-            !snapshot ||
-            snapshot.head !== input.head ||
-            (await isolatedWorker(run, attempt)).pin !== input.pin
-          )
-            throw unavailable();
+          if (!snapshot || snapshot.head !== input.head) throw unavailable();
+          if (input.workspace) await input.revalidate();
+          else if ((await isolatedWorker(run, attempt)).pin !== input.pin) throw unavailable();
           await requireNativePipeline(run);
           const head = await input.commit();
+          // Task verification requires a clean checkout, not the worker's pending edits.
+          if (input.workspace && review?.task)
+            await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, head);
           await requireNativePipeline(run);
           if (!isDeepStrictEqual({ ...snapshot, head }, await gateSnapshot(run, true)))
             throw unavailable();
@@ -4277,7 +4278,7 @@ export const pipelinesModule: ServerModule = {
         const waiting = isolatedQuestions.get(question.id);
         if (waiting) waiting(request.answer);
         else if (isNativeRuntime(agents.get(question.agent_id).runtime))
-          throw new Error("Isolated question is no longer live");
+          throw new Error("Native stage question is no longer live");
         else agents.deliver(question.agent_id, answerMessage(question, request.answer));
         return questionToView(loadQuestion(question.id) as QuestionRow);
       });
@@ -4624,7 +4625,7 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(
           409,
           "bad_pipeline",
-          "Retain the pinned isolated pipeline stages and resources",
+          "Retain the pinned native pipeline stages and resources",
         );
       for (const reviewer of saved.filter(isReviewer)) {
         const next = stages.find((stage) => stage.name === reviewer.name);
@@ -4753,11 +4754,12 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(
             422,
             "bad_pipeline",
-            "Isolated stages need an ordinary workspace and the same pinned user pipeline for corrections",
+            "Native stages need an ordinary workspace and the same pinned user pipeline for corrections",
           );
         try {
           for (const stage of entry.stages.slice(only ? 1 : 0))
-            if (stage.access && stage.runtime) agents.checkProjectWiki(stage.runtime);
+            if (stage.access === "isolated" && stage.runtime)
+              agents.checkProjectWiki(stage.runtime);
         } catch (error) {
           throw new ApiError(422, "native_resource_unavailable", (error as Error).message);
         }
@@ -5111,11 +5113,11 @@ export const pipelinesModule: ServerModule = {
       let nativeStart: string | null = null;
       if (entry.stages.some((stage) => stage.access))
         tasks.checkIsolatedGrant(caller, candidate?.task);
-      if (entry.stages[0]?.access) {
+      if (entry.stages[0]?.access && (!only || entry.stages[0].access === "isolated")) {
         try {
           if (!eligible)
             throw new Error(
-              "Isolated coding requires independent review, mandatory gates and artifact proofs for bug fixes",
+              "Native coding requires independent review, mandatory gates and artifact proofs for bug fixes",
             );
           const input = await isolatedInput(
             nativeServices,
@@ -5124,11 +5126,12 @@ export const pipelinesModule: ServerModule = {
             request.brief,
             entry.stages.flatMap((s) => s.gates ?? []),
           );
-          await actions.checkIsolation(
-            input.checks.map((item) => item.action),
-            input.projectId,
-            input.npmPin,
-          );
+          if (!input.workspace)
+            await actions.checkIsolation(
+              input.checks.map((item) => item.action),
+              input.projectId,
+              input.npmPin,
+            );
           if (!only) nativeStart = input.pin;
         } catch (error) {
           throw new ApiError(422, "native_worker_unavailable", (error as Error).message);

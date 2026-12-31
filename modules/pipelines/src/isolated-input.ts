@@ -1,12 +1,16 @@
 import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   constants as c,
   closeSync,
+  fchmodSync,
   fstatSync,
+  fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -19,7 +23,7 @@ import { type NativeServices, nativeCheckout, type WorkerAttempt } from "./nativ
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const unsafe = () =>
   new Error(
-    "Isolated access requires an unchanged clean worktree, regular public UTF-8 sources, no filters, links, ignored or copied sources or credential matches",
+    "Native stage requires a clean worktree with only expected edits and eligible public files. Check for links, filters, ignored or copied paths and credential matches.",
   );
 const pathSchema = Type.String({
   pattern: "^(?:[\\w-][\\w.-]*/){0,16}[\\w-][\\w.-]*$",
@@ -39,7 +43,33 @@ const editable = (path: string) =>
   !instruction.test(path) &&
   !/(^|[./_-])(config|settings|hooks?|setup|scripts?|build|auth|keys?)([./_-]|$)/i.test(path);
 
-// Anchor each component to its open parent. A creation never replaces an existing path.
+// Finish the write before replacing a pending edit. A hard link publishes a new file without clobbering one.
+function publish(target: string, text: string, replacing?: { identity: string; mode: number }) {
+  const temp = join(dirname(target), `.spore-${randomUUID()}`);
+  const fd = openSync(temp, "wx", replacing ? 0o600 : 0o644);
+  let moved = false;
+  try {
+    try {
+      writeFileSync(fd, text);
+      if (replacing) fchmodSync(fd, replacing.mode);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (replacing) {
+      const current = lstatSync(target, { bigint: true });
+      if (`${current.dev}:${current.ino}:${current.ctimeNs}` !== replacing.identity) throw unsafe();
+      renameSync(temp, target);
+      moved = true;
+    } else {
+      linkSync(temp, target);
+    }
+  } finally {
+    if (!moved) unlinkSync(temp);
+  }
+}
+
+// Anchor each component to its open parent.
 function file(
   root: string,
   path: string,
@@ -61,8 +91,7 @@ function file(
     const stat = lstatSync(target, { throwIfNoEntry: false });
     if (expected === undefined) {
       if (stat) throw unsafe();
-      if (change?.next !== undefined)
-        writeFileSync(target, change.next, { flag: "wx", mode: 0o644 });
+      if (change?.next !== undefined) publish(target, change.next);
       return;
     }
     if (
@@ -81,13 +110,13 @@ function file(
       !readFileSync(fd).equals(Buffer.from(expected))
     )
       throw unsafe();
-    const identity = fstatSync(fd, { bigint: true });
+    const { dev, ino, ctimeNs } = fstatSync(fd, { bigint: true });
+    const identity = `${dev}:${ino}:${ctimeNs}`;
     if (change) {
-      unlinkSync(target);
-      if (change.next !== undefined)
-        writeFileSync(target, change.next, { flag: "wx", mode: 0o644 });
+      if (change.next === undefined) unlinkSync(target);
+      else publish(target, change.next, { identity, mode: opened.mode & 0o777 });
     }
-    return `${identity.dev}:${identity.ino}:${identity.ctimeNs}`;
+    return identity;
   } finally {
     for (const fd of fds.reverse()) closeSync(fd);
   }
@@ -102,12 +131,9 @@ export async function isolatedInput(
   attempt?: WorkerAttempt,
 ) {
   const { actions } = services;
-  const { guard, git, object, cwd, admin, project, protection, ref, base } = await nativeCheckout(
-    services,
-    workspaceId,
-    attempt,
-    true,
-  );
+  const workspace = stage !== "gates" && stage.access === "workspace";
+  const { guard, git, object, cwd, admin, project, protection, ref, base, pinIdentity } =
+    await nativeCheckout(services, workspaceId, attempt, workspace ? "workspace" : "isolated");
   const worker = stage !== "gates" && stage.role === "worker";
   const checkCoding = (current: typeof project) => {
     if (
@@ -119,7 +145,7 @@ export async function isolatedInput(
   };
   checkCoding(project);
   if (containsCredentialPattern(brief)) throw unsafe();
-  const profile = actions.npmInput(project.id);
+  const profile = workspace ? undefined : actions.npmInput(project.id);
   const hidden = (name: string) =>
     name === ".pi-spore/config.toml" || (!profile && name === ".gitignore");
   const approved = (path: string) => publicSource.test(path) && profile?.publicFiles[path];
@@ -175,6 +201,10 @@ export async function isolatedInput(
   if (
     config.some(
       (key) =>
+        !(
+          workspace &&
+          /^(push\.autosetupremote|branch\.[\w./-]+\.base|remote\.[\w-]+\.tagopt)$/i.test(key)
+        ) &&
         !/^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|user\.(name|email)|remote\.[\w-]+\.(url|fetch|pushurl)|branch\.[\w./-]+\.(remote|merge)|extensions\.objectformat)$/i.test(
           key,
         ),
@@ -186,12 +216,13 @@ export async function isolatedInput(
     unsafeGit()
   )
     throw new Error(
-      "Isolated stages need standard local Git settings and complete history without custom hooks, filters, alternate objects or replacements",
+      "Native stages need standard local Git settings and complete history without custom hooks, filters, alternate objects or replacements",
     );
-  if (worker && !(config.includes("user.name") && config.includes("user.email")))
+  if (worker && !workspace && !(config.includes("user.name") && config.includes("user.email")))
     throw new Error(
       "Configure the repository-local Git author name and email before isolated coding",
     );
+  const identityPin = worker && workspace ? await pinIdentity() : undefined;
   const head = await object(["rev-parse", "--verify", "HEAD"]);
   const baseId = await object(["rev-parse", "--verify", `${base}^{commit}`]);
   const verify = async (expected = head) => {
@@ -215,16 +246,19 @@ export async function isolatedInput(
     )
       throw unsafe();
   };
-  const clean = async (expected = head) => {
+  const clean = async (expected = head, pending: string[] = []) => {
     await verify(expected);
-    if (
-      (await git([
+    const actual = paths(
+      await git([
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
         "--ignore-submodules=none",
-      ])) ||
+      ]),
+    );
+    if (
+      JSON.stringify(actual.sort()) !== JSON.stringify(pending.sort()) ||
       (await git(["ls-files", "-v", "-z"]))
         .split("\0")
         .some((line) => line && !line.startsWith("H "))
@@ -232,11 +266,12 @@ export async function isolatedInput(
       throw unsafe();
   };
   const rows = paths(await git(["ls-tree", "-rlz", head]));
-  if (rows.length > 4096) throw new Error("Isolated snapshot exceeds 4096 files");
+  if (rows.length > 4096) throw new Error("Native snapshot exceeds 4096 files");
   const ignored = new Set(
     paths(await git(["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])),
   );
   const blobs = new Map<string, string>();
+  const withheld = new Set<string>();
   let total = 0;
   for (const row of rows) {
     const [info, path] = row.split("\t");
@@ -245,17 +280,18 @@ export async function isolatedInput(
     const [mode, , oid, size] = info.split(/ +/);
     if (!allowed(path, !!approved(path)) || ignored.has(path) || !oid || mode !== "100644") {
       if (
-        worker ||
+        (worker && !workspace) ||
         stage === "gates" ||
         instruction.test(path) ||
         ["docs/index.md", "docs/architecture.md"].includes(path)
       )
         throw unsafe();
+      withheld.add(path);
       continue;
     }
     total += Number(size);
     if (Number(size) > 4 * 1024 * 1024 || total > 32 * 1024 * 1024)
-      throw new Error("Isolated snapshot exceeds 4 MiB per file or 32 MiB total");
+      throw new Error("Native snapshot exceeds 4 MiB per file or 32 MiB total");
     blobs.set(path, oid);
   }
   if (!blobs.size) throw unsafe();
@@ -322,6 +358,12 @@ export async function isolatedInput(
     const bytes = batch.subarray(end + 1, end + 1 + size);
     offset = end + size + 2;
     if (batch[offset - 1] !== 10) throw unsafe();
+    if (workspace && (!isUtf8(bytes) || bytes.includes(0))) {
+      if (instruction.test(path) || ["docs/index.md", "docs/architecture.md"].includes(path))
+        throw unsafe();
+      withheld.add(path);
+      continue;
+    }
     const reviewed = approved(path);
     if (reviewed && reviewed !== createHash("sha256").update(bytes).digest("hex"))
       throw new Error("Reapprove changed public isolated inputs");
@@ -333,7 +375,21 @@ export async function isolatedInput(
       assets.set(path, bytes);
     else {
       if (!isUtf8(bytes) || bytes.includes(0)) throw unsafe();
-      const text = bytes.toString();
+      let text = bytes.toString();
+      if (workspace && containsCredentialPattern(text)) {
+        if (instruction.test(path)) throw unsafe();
+        withheld.add(path);
+        if (!path.endsWith(".md")) continue;
+        text = text
+          .split("\n")
+          .map((line) => (containsCredentialPattern(line) ? "[withheld]" : line))
+          .join("\n");
+        if (
+          containsCredentialPattern(text) &&
+          !["docs/index.md", "docs/architecture.md"].includes(path)
+        )
+          continue;
+      }
       if (
         (!reviewed && containsCredentialPattern(text)) ||
         (path === ".nvmrc" && !/^v?26(?:\.\d+){0,2}\n?$/.test(text))
@@ -359,12 +415,13 @@ export async function isolatedInput(
     throw new Error("Isolated npm lock or manifests changed");
   const readChecks = async () => {
     const definitions = gates.length ? await actions.list(workspaceId) : [];
-    if (worker && definitions.some((action) => action.name === "teardown"))
+    if (worker && !workspace && definitions.some((action) => action.name === "teardown"))
       throw new Error("Isolated coding cannot protect a host teardown action from proposed code");
     return gates.map((name) => {
       const action = definitions.find((a) => a.name === name);
-      if (!action || action.localOnly)
-        throw new Error(`Missing mandatory isolated project action ${name}`);
+      if (!action) throw new Error(`Missing native pipeline action ${name}`);
+      if (action.localOnly && (!workspace || name === "check" || name === "test"))
+        throw new Error(`Native stage cannot use local-only action ${name} for this gate`);
       return { name, hash: actions.hash(action), action };
     });
   };
@@ -391,6 +448,7 @@ export async function isolatedInput(
     settingsPin,
     protection,
     ...(profile ? [profile.pin, profile.identity] : []),
+    ...(identityPin ? [identityPin] : []),
     checks,
     [...identities],
     [...blobs],
@@ -398,7 +456,8 @@ export async function isolatedInput(
   const checkPolicy = async () => {
     const current = await services.projects.get(project.id);
     checkCoding(current);
-    const installed = actions.npmInput(project.id);
+    if (identityPin) await pinIdentity();
+    const installed = workspace ? undefined : actions.npmInput(project.id);
     if (
       current.path !== project.path ||
       profile?.pin !== installed?.pin ||
@@ -414,7 +473,13 @@ export async function isolatedInput(
   };
   // HEAD and base pin immutable blobs and rename history. Recheck the mutable inputs, not the history walk.
   const revalidate = async () => {
-    await clean();
+    const pending = workspace
+      ? [...edits].map((path) => {
+          const code = !original.has(path) ? "??" : files.has(path) ? " M" : " D";
+          return `${code} ${path}`;
+        })
+      : [];
+    await clean(head, pending);
     if (
       await git(
         ["check-ignore", "--no-index", "--stdin", "-z"],
@@ -425,6 +490,7 @@ export async function isolatedInput(
     await checkPolicy();
     for (const [path, identity] of identities)
       if (stamp(join(cwd, path)) !== identity) throw unsafe();
+    if (workspace) for (const path of edits) file(cwd, path, files.get(path));
   };
   await checkPolicy();
   const checkPath = async (path: string) => {
@@ -432,16 +498,18 @@ export async function isolatedInput(
       !worker ||
       !allowed(path) ||
       !editable(path) ||
+      withheld.has(path) ||
       approved(path) ||
       ![...original.keys()].some((name) => dirname(name) === dirname(path)) ||
       (await git(["check-ignore", "--no-index", "--", path])) ||
       (await git(["check-attr", "filter", "--", path])) !== `${path}: filter: unspecified` ||
-      file(cwd, path, original.get(path)) !== identities.get(path)
+      file(cwd, path, workspace ? files.get(path) : original.get(path)) !== identities.get(path)
     )
       throw unsafe();
   };
   return {
     files,
+    workspace,
     projectId: project.id,
     npmPin: profile?.pin,
     actionFiles: () => new Map<string, string | Buffer>([...files, ...assets]),
@@ -471,15 +539,20 @@ export async function isolatedInput(
       size += Buffer.byteLength(next ?? "") - Buffer.byteLength(files.get(path) ?? "");
       if (size > 32 * 1024 * 1024 || (next !== undefined && !files.has(path) && files.size >= 4096))
         throw unsafe();
-      if (next === undefined) files.delete(path);
-      else files.set(path, next);
       if (next === original.get(path)) edits.delete(path);
       else edits.add(path);
       if (edits.size > 64) throw unsafe();
+      if (workspace && next !== files.get(path)) {
+        guard();
+        file(cwd, path, files.get(path), { next });
+        identities.set(path, file(cwd, path, next));
+      }
+      if (next === undefined) files.delete(path);
+      else files.set(path, next);
     },
     async commit() {
       if (!worker || !attempt || !edits.size) throw unsafe();
-      await clean();
+      await revalidate();
       const index = [];
       for (const path of edits) {
         await checkPath(path);
@@ -494,13 +567,17 @@ export async function isolatedInput(
       }
       await revalidate();
       guard();
-      for (const path of edits) file(cwd, path, original.get(path), { next: files.get(path) });
+      if (!workspace)
+        for (const path of edits) file(cwd, path, original.get(path), { next: files.get(path) });
       await git(["update-index", "-z", "--index-info"], index.join(""));
       const tree = await object(["write-tree"]);
       const actual = paths(await git(["ls-tree", "-rz", tree])).sort();
       const expected = [...blobs].map(([name, id]) => `100644 blob ${id}\t${name}`);
-      for (const row of rows)
-        if (hidden(row.split("\t")[1] ?? "")) expected.push(row.replace(/ +[0-9]+\t/, "\t"));
+      for (const row of rows) {
+        const path = row.split("\t")[1] ?? "";
+        if (hidden(path) || (withheld.has(path) && !blobs.has(path)))
+          expected.push(row.replace(/ +[0-9]+\t/, "\t"));
+      }
       if (JSON.stringify(actual) !== JSON.stringify(expected.sort())) throw unsafe();
       const commit = await object([
         "commit-tree",
@@ -508,7 +585,7 @@ export async function isolatedInput(
         "-p",
         head,
         "-m",
-        "Implement isolated workspace change",
+        workspace ? "Implement native workspace change" : "Implement isolated workspace change",
       ]);
       await verify();
       await checkPolicy();
