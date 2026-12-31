@@ -11,7 +11,7 @@ import { Check } from "typebox/value";
 import type { isolatedInput } from "./isolated-input.js";
 import type { WorkerAttempt } from "./native-worker.js";
 
-const refused = () => new Error("Invalid, unavailable or stale isolated operation");
+const refused = () => new Error("Invalid, unavailable or stale native stage operation");
 const maxPage = 16384;
 function page(value: string, start = 0) {
   if (start > value.length) throw refused();

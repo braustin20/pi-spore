@@ -94,6 +94,8 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   const correction = git.changed.includes("test.mjs");
   if (correction) assert.match(text, /Try again/);
   else {
+    if (existsSync(`${sync}/pending-edit`))
+      await call({ op: "write", path: "a.txt", text: "pending" });
     if (existsSync(`${sync}/cancel`) || existsSync(`${sync}/interrupt`)) {
       await call({ op: "write", path: "a.txt", text: "pending" });
       await call({ op: "delete", path: "obsolete.txt" });

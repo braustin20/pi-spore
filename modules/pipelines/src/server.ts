@@ -1490,7 +1490,7 @@ export const pipelinesModule: ServerModule = {
         if (stage.access) {
           await requireNativePipeline(run);
           if (run.native_start !== input.pin || run.head_id || run.worker_model || run.reuse_worker)
-            throw new Error("Isolated worker pin changed");
+            throw new Error("Native worker inputs changed. Start a new pass.");
           const review = prOf(run);
           if (review?.task)
             await tasks.verify(
@@ -2052,7 +2052,7 @@ export const pipelinesModule: ServerModule = {
         if (!stage.access || !isReviewer(stage) || !review.stages.includes(stage.name)) continue;
         const input = await isolatedInput(nativeServices, run.workspace_id, stage, run.brief, []);
         if (review.isolatedPins?.[index] !== input.pin || input.head !== run.head_id)
-          throw new Error("Isolated review snapshot admission changed. Start a new pass.");
+          throw new Error("Native review snapshot admission changed. Start a new pass.");
       }
     };
 
@@ -2779,7 +2779,7 @@ export const pipelinesModule: ServerModule = {
           const data = `\n\nReview packet (JSON):\n${JSON.stringify({ ...JSON.parse(input.packet), revision: diff.inventory, digest: checked.digest, diff: diff.text, proofs })}`;
           if (containsCredentialPattern(data) || Buffer.byteLength(data) > 512 * 1024)
             throw new Error(
-              "Isolated review requires a public complete comparison and proofs under 512 KiB",
+              "Native review requires a public complete comparison and proofs under 512 KiB",
             );
           packets.set(stage.name, data);
         }
@@ -3942,7 +3942,7 @@ export const pipelinesModule: ServerModule = {
         async ask(question) {
           const pending = await askStage(caller, { question });
           const answer = Promise.withResolvers<string>();
-          const abort = () => answer.reject(new Error("Isolated question interrupted"));
+          const abort = () => answer.reject(new Error("Native stage question interrupted"));
           try {
             current();
             isolatedQuestions.set(pending.id, answer.resolve);
@@ -4278,7 +4278,7 @@ export const pipelinesModule: ServerModule = {
         const waiting = isolatedQuestions.get(question.id);
         if (waiting) waiting(request.answer);
         else if (isNativeRuntime(agents.get(question.agent_id).runtime))
-          throw new Error("Isolated question is no longer live");
+          throw new Error("Native stage question is no longer live");
         else agents.deliver(question.agent_id, answerMessage(question, request.answer));
         return questionToView(loadQuestion(question.id) as QuestionRow);
       });
@@ -4625,7 +4625,7 @@ export const pipelinesModule: ServerModule = {
         throw new ApiError(
           409,
           "bad_pipeline",
-          "Retain the pinned isolated pipeline stages and resources",
+          "Retain the pinned native pipeline stages and resources",
         );
       for (const reviewer of saved.filter(isReviewer)) {
         const next = stages.find((stage) => stage.name === reviewer.name);
@@ -4754,7 +4754,7 @@ export const pipelinesModule: ServerModule = {
           throw new ApiError(
             422,
             "bad_pipeline",
-            "Isolated stages need an ordinary workspace and the same pinned user pipeline for corrections",
+            "Native stages need an ordinary workspace and the same pinned user pipeline for corrections",
           );
         try {
           for (const stage of entry.stages.slice(only ? 1 : 0))
@@ -5117,7 +5117,7 @@ export const pipelinesModule: ServerModule = {
         try {
           if (!eligible)
             throw new Error(
-              "Isolated coding requires independent review, mandatory gates and artifact proofs for bug fixes",
+              "Native coding requires independent review, mandatory gates and artifact proofs for bug fixes",
             );
           const input = await isolatedInput(
             nativeServices,

@@ -1037,8 +1037,10 @@ gates pass (ADR 0158, ADR 0265).
   - **Default native coding** ([ADR 0279](decisions/0279-native-workspace-default.md)). A pinned native worker
     without `file` or `access` gets `access = "workspace"`. Unspecified native reviewers in that pipeline get
     read-only workspace exploration. The CLI gets the bundled skill and the same scoped operation protocol as
-    isolated stages. The server applies each checked edit to the assigned worktree immediately. It verifies Git
-    status against pending paths and rechecks file identities and bytes around calls. Project checks, tests and
+    isolated stages. The server stages writes in the same directory before publishing them to the assigned
+    worktree. It verifies Git status against pending paths and rechecks file identities and bytes around calls.
+    It pins the effective Git author and committer by digest and passes the captured identities to `commit-tree`
+    without loading system or global Git configuration for the commit. Project checks, tests and
     committed gates run as ordinary **host actions**, not in the CLI or an offline sandbox. No npm profile or
     per-workspace approval. Code can execute before review. Do not use this for untrusted code.
   - **Isolated coding and exploration.** See [setup, examples and limits](native-coding.md). Explicit

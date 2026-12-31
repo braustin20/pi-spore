@@ -44,9 +44,12 @@ pipeline, a model override or worker reuse. Project collisions block the id.
 
 - **Workspace (default):** Omitting `access` and `file` on a native worker means `access = "workspace"`.
   Native reviewers in the same pipeline default to read-only exploration. The server stages a fresh copy of
-  the bundled project-wiki skill for each CLI. Use a clean, exclusive new Git worktree, a configured Git author,
-  normal project setup and mandatory `check` and `test` actions. Every write or deletion takes effect immediately.
-  Unexpected working or staged changes stop the worker. Inspect interrupted work manually; nothing resets it.
+  the bundled project-wiki skill for each CLI. Use a clean, exclusive new Git worktree, a configured Git author
+  and committer, normal project setup and mandatory `check` and `test` actions. Extra local-only diagnostics
+  can run as gates. A failed diagnostic stays visible and does not skip the remaining mandatory gates.
+  Changing the effective Git author or committer stops the attempt. Each completed write or deletion takes
+  effect immediately. A failed replacement write leaves the previous edit intact. Unexpected working or
+  staged changes stop the worker. Inspect interrupted work manually; nothing resets it.
   The tool omits private, copied, ignored and binary files. It withholds credential-like source files and can
   show Markdown with matching lines withheld. Such files cannot be edited. Keep secrets out of tracked files.
 - **Isolated:** Add `access = "isolated"` to both native stages to use in-memory proposals, offline checks

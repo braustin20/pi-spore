@@ -22,6 +22,15 @@ import { Check } from "typebox/value";
 import { projectInstructions } from "./native-review.js";
 
 const oid = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
+const ident = Type.String({ pattern: "^[^<>\\r\\n]+ <[^<>\\r\\n]+> [0-9]+ [+-][0-9]{4}$" });
+
+function identityParts(value: string) {
+  if (!Check(ident, value)) throw new Error("Invalid Git identity");
+  return {
+    name: value.slice(0, value.indexOf(" <")),
+    email: value.slice(value.indexOf("<") + 1, value.indexOf(">")),
+  };
+}
 const unsafe = () =>
   new Error(
     "Native worker needs a clean, unchanged Git worktree on its assigned branch and an eligible tracked text file",
@@ -143,9 +152,12 @@ export async function nativeCheckout(
     )
       throw unsafe();
   };
+  let commitIdentity: Record<string, string> | undefined;
   const git = async (args: string[], input?: string) => {
     const binary = isolated && args[0] === "cat-file" && args[1] === "--batch";
-    const useAuthor = access === "workspace" && (args[0] === "commit-tree" || args[0] === "var");
+    const readIdentity = access === "workspace" && args[0] === "var";
+    const commit = access === "workspace" && args[0] === "commit-tree";
+    if (commit && !commitIdentity) throw unsafe();
     guard();
     const timeout = attempt
       ? Math.min(5000, Math.floor(attempt.deadline - performance.now()))
@@ -164,7 +176,7 @@ export async function nativeCheckout(
           "core.fsmonitor=false",
           "-c",
           "core.ignoreStat=false",
-          ...(useAuthor ? ["-c", "user.useConfigOnly=true"] : []),
+          ...(readIdentity ? ["-c", "user.useConfigOnly=true"] : []),
           ...args,
         ],
         {
@@ -176,9 +188,10 @@ export async function nativeCheckout(
           maxBuffer: (isolated ? 34 : 8) * 1024 * 1024,
           env: {
             PATH: isolated ? "/usr/bin" : process.env.PATH,
-            ...(isolated && !useAuthor
+            ...(isolated && !readIdentity
               ? { HOME: "/nonexistent", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
               : { HOME: process.env.HOME }),
+            ...(commit && commitIdentity),
             GIT_TERMINAL_PROMPT: "0",
             GIT_OPTIONAL_LOCKS: "0",
           },
@@ -202,9 +215,44 @@ export async function nativeCheckout(
     if (!Check(oid, value)) throw unsafe();
     return value;
   };
+  const pinIdentity = async () => {
+    const read = async (key: string) => {
+      try {
+        return identityParts(await git(["var", key]));
+      } catch {
+        guard();
+        throw new Error("Configure a Git author and committer for native workspace commits");
+      }
+    };
+    const author = await read("GIT_AUTHOR_IDENT");
+    const committer = await read("GIT_COMMITTER_IDENT");
+    const current = {
+      GIT_AUTHOR_NAME: author.name,
+      GIT_AUTHOR_EMAIL: author.email,
+      GIT_COMMITTER_NAME: committer.name,
+      GIT_COMMITTER_EMAIL: committer.email,
+    };
+    if (commitIdentity && JSON.stringify(commitIdentity) !== JSON.stringify(current))
+      throw new Error("Git author or committer changed during the native workspace attempt");
+    commitIdentity = current;
+    return hash(JSON.stringify(current));
+  };
   admin = await git(["rev-parse", "--absolute-git-dir"]);
   guard();
-  return { cwd, ref, base, admin, git, object, guard, evidence, project, workspace, protection };
+  return {
+    cwd,
+    ref,
+    base,
+    admin,
+    git,
+    object,
+    guard,
+    evidence,
+    project,
+    workspace,
+    protection,
+    pinIdentity,
+  };
 }
 
 export async function workerInput(
