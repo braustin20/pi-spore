@@ -58,7 +58,7 @@ export function isolatedSession(
     const definition = input.checks.find((item) => item.name === name);
     if (!worker || !definition || ++commands > 32) throw refused();
     const started = await actions.start(workspaceId, name, "pipeline", {
-      isolated: input.actionFiles(),
+      ...(!input.workspace && { isolated: input.actionFiles() }),
       ...(input.npmPin && { npmPin: input.npmPin }),
       expectedHash: definition.hash,
       signal: attempt.signal,
@@ -77,7 +77,7 @@ export function isolatedSession(
     const { text, start } = await actions.readLog(result.id, undefined);
     if (containsCredentialPattern(text)) throw refused();
     const tree = createHash("sha256")
-      .update(input.npmPin ? input.head + input.npmPin : "")
+      .update(input.workspace ? input.head : input.npmPin ? input.head + input.npmPin : "")
       .update(JSON.stringify([...files].sort(([a], [b]) => a.localeCompare(b))))
       .digest("hex");
     const log = `${name} ${result.id} (snapshot ${tree}) exit ${result.exitCode}\n${start ? "[tail]\n" : ""}${text}`;
@@ -126,7 +126,7 @@ export function isolatedSession(
         if (op === "delete") await input.edit(path);
         else if (typeof value.text === "string") await input.edit(path, value.text);
         else throw refused();
-        return "Updated isolated proposal";
+        return input.workspace ? "Updated assigned checkout" : "Updated isolated proposal";
       }
       case "ask":
         if (typeof value.question === "string" && ++questions <= 8)

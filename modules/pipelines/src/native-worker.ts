@@ -99,8 +99,9 @@ export async function nativeCheckout(
   { projects, workspaces }: NativeServices,
   workspaceId: string,
   attempt?: WorkerAttempt,
-  isolated = false,
+  access?: "workspace" | "isolated",
 ) {
+  const isolated = !!access;
   const workspace = workspaces.get(workspaceId);
   const { path: cwd, line, base } = workspace;
   const project = await projects.get(workspace.projectId);
@@ -144,6 +145,7 @@ export async function nativeCheckout(
   };
   const git = async (args: string[], input?: string) => {
     const binary = isolated && args[0] === "cat-file" && args[1] === "--batch";
+    const useAuthor = access === "workspace" && (args[0] === "commit-tree" || args[0] === "var");
     guard();
     const timeout = attempt
       ? Math.min(5000, Math.floor(attempt.deadline - performance.now()))
@@ -162,6 +164,7 @@ export async function nativeCheckout(
           "core.fsmonitor=false",
           "-c",
           "core.ignoreStat=false",
+          ...(useAuthor ? ["-c", "user.useConfigOnly=true"] : []),
           ...args,
         ],
         {
@@ -172,14 +175,10 @@ export async function nativeCheckout(
           killSignal: "SIGKILL",
           maxBuffer: (isolated ? 34 : 8) * 1024 * 1024,
           env: {
-            ...(isolated
-              ? {
-                  PATH: "/usr/bin",
-                  HOME: "/nonexistent",
-                  GIT_CONFIG_GLOBAL: "/dev/null",
-                  GIT_CONFIG_NOSYSTEM: "1",
-                }
-              : { PATH: process.env.PATH, HOME: process.env.HOME }),
+            PATH: isolated ? "/usr/bin" : process.env.PATH,
+            ...(isolated && !useAuthor
+              ? { HOME: "/nonexistent", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
+              : { HOME: process.env.HOME }),
             GIT_TERMINAL_PROMPT: "0",
             GIT_OPTIONAL_LOCKS: "0",
           },

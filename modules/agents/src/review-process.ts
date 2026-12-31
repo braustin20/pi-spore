@@ -153,7 +153,7 @@ export async function reviewProcess(
     exit(success: boolean): void;
   },
   signal: AbortSignal,
-  isolated = false,
+  access?: "isolated" | "workspace",
 ) {
   const dir = await mkdtemp(join(tmpdir(), "spore-review-"));
   const cwd = join(dir, "empty");
@@ -177,7 +177,7 @@ export async function reviewProcess(
     const launch = command ?? (await sandbox(root, path, cwd, signal));
     signal.throwIfAborted();
     await mkdir(cwd);
-    if (isolated) projectWiki(root, "antigravity", cwd);
+    if (access) projectWiki(root, "antigravity", cwd, access === "workspace");
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);

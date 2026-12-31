@@ -1517,7 +1517,7 @@ export const pipelinesModule: ServerModule = {
               effort,
             });
             const turn = insertTurn(run, stageIndex, stage, 1, "task", "worker", agent.id, {
-              modelNote: `Native ${nativeNames[runtime]} · ${effort} effort · scoped proposal`,
+              modelNote: `Native ${nativeNames[runtime]} · ${effort} effort · ${stage.access === "workspace" ? "workspace edits and host actions" : "scoped proposal"}`,
             });
             host.store.run(
               "UPDATE pipelines_runs SET worker_agent_id = ? WHERE id = ?",
@@ -1526,7 +1526,7 @@ export const pipelinesModule: ServerModule = {
             );
             agents.deliver(
               agent.id,
-              `${stage.access ? CODING_RULES : NATIVE_WORKER_RULES}\nTurn: ${turn}\n${stage.access && run.bug_fix ? "Bug fix: include regression evidence.\n" : ""}${correction}Worker packet (JSON):\n${input.packet}`,
+              `${stage.access ? CODING_RULES : NATIVE_WORKER_RULES}\n${stage.access === "workspace" ? "Writes and deletions immediately change the assigned checkout. Check and test run on the host. Do not access secrets.\n" : ""}Turn: ${turn}\n${stage.access && run.bug_fix ? "Bug fix: include regression evidence.\n" : ""}${correction}Worker packet (JSON):\n${input.packet}`,
             );
           },
         };
@@ -1745,7 +1745,8 @@ export const pipelinesModule: ServerModule = {
       const head = await ops.head(location);
       if (!head) return null;
       const npmPin =
-        stageOf(run, 0).access && actions.npmInput(workspaces.get(run.workspace_id).projectId)?.pin;
+        stageOf(run, 0).access === "isolated" &&
+        actions.npmInput(workspaces.get(run.workspace_id).projectId)?.pin;
       return {
         head,
         ...(npmPin && { npmPin }),
@@ -3176,7 +3177,7 @@ export const pipelinesModule: ServerModule = {
                   !retry &&
                   caller === undefined && { verificationRunId: `gate:${run.id}` }),
                 key: `${run.id}:${stage.name}:${round}:${occurrence}:${attempt}${suffix}`,
-                ...(stageOf(run, 0).access && (await isolatedGate(run))),
+                ...(stageOf(run, 0).access === "isolated" && (await isolatedGate(run))),
                 ...(definition
                   ? {
                       expectedHash: definition.hash,
@@ -3920,7 +3921,7 @@ export const pipelinesModule: ServerModule = {
         await requireNativePipeline(run);
         if (worker) {
           if (run.native_start !== input.pin) throw unavailable();
-          if (review?.task)
+          if (review?.task && !(input.workspace && input.edits.size))
             await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, input.head);
         } else {
           if (input.head !== run.head_id || input.pin !== review?.isolatedPins?.[turn.stage_index])
@@ -3961,14 +3962,14 @@ export const pipelinesModule: ServerModule = {
         async settle(tests, summary) {
           await validate();
           const snapshot = await gateSnapshot(run, true);
-          if (
-            !snapshot ||
-            snapshot.head !== input.head ||
-            (await isolatedWorker(run, attempt)).pin !== input.pin
-          )
-            throw unavailable();
+          if (!snapshot || snapshot.head !== input.head) throw unavailable();
+          if (input.workspace) await input.revalidate();
+          else if ((await isolatedWorker(run, attempt)).pin !== input.pin) throw unavailable();
           await requireNativePipeline(run);
           const head = await input.commit();
+          // Task verification requires a clean checkout, not the worker's pending edits.
+          if (input.workspace && review?.task)
+            await tasks.verify({ workspaceId, agentId: review.agentId }, review.task, head);
           await requireNativePipeline(run);
           if (!isDeepStrictEqual({ ...snapshot, head }, await gateSnapshot(run, true)))
             throw unavailable();
@@ -4757,7 +4758,8 @@ export const pipelinesModule: ServerModule = {
           );
         try {
           for (const stage of entry.stages.slice(only ? 1 : 0))
-            if (stage.access && stage.runtime) agents.checkProjectWiki(stage.runtime);
+            if (stage.access === "isolated" && stage.runtime)
+              agents.checkProjectWiki(stage.runtime);
         } catch (error) {
           throw new ApiError(422, "native_resource_unavailable", (error as Error).message);
         }
@@ -5111,7 +5113,7 @@ export const pipelinesModule: ServerModule = {
       let nativeStart: string | null = null;
       if (entry.stages.some((stage) => stage.access))
         tasks.checkIsolatedGrant(caller, candidate?.task);
-      if (entry.stages[0]?.access) {
+      if (entry.stages[0]?.access && (!only || entry.stages[0].access === "isolated")) {
         try {
           if (!eligible)
             throw new Error(
@@ -5124,11 +5126,12 @@ export const pipelinesModule: ServerModule = {
             request.brief,
             entry.stages.flatMap((s) => s.gates ?? []),
           );
-          await actions.checkIsolation(
-            input.checks.map((item) => item.action),
-            input.projectId,
-            input.npmPin,
-          );
+          if (!input.workspace)
+            await actions.checkIsolation(
+              input.checks.map((item) => item.action),
+              input.projectId,
+              input.npmPin,
+            );
           if (!only) nativeStart = input.pin;
         } catch (error) {
           throw new ApiError(422, "native_worker_unavailable", (error as Error).message);

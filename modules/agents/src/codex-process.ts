@@ -103,14 +103,14 @@ export async function codexProcess(
   signal: AbortSignal,
   receive: (line: string) => void,
   fail: (reason: string) => void,
-  isolated = false,
+  access?: "isolated" | "workspace",
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "spore-codex-"));
   const cleanup = () => rm(cwd, { recursive: true, force: true });
   try {
     const launch = command
       ? () => command
-      : await sandbox(root, signal, isolated ? join(cwd, wikiPath) : undefined);
+      : await sandbox(root, signal, access ? join(cwd, wikiPath) : undefined);
     const probe = launch(false);
     const result = await promisify(execFile)(probe.command, [...probe.args, "--version"], {
       cwd,
@@ -124,7 +124,7 @@ export async function codexProcess(
     if (!Check(Type.Literal(`codex-cli ${version}`), result.stdout.trim()))
       throw new Error(`Unsupported Codex CLI. Install codex-cli ${version}`);
     signal.throwIfAborted();
-    if (isolated) projectWiki(root, "codex", cwd);
+    if (access) projectWiki(root, "codex", cwd, access === "workspace");
     const app = launch(true);
     const child = spawn(
       app.command,

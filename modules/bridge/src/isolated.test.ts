@@ -248,6 +248,29 @@ async function answer(fixture: Awaited<ReturnType<typeof prepare>>) {
   return first;
 }
 
+it("stops before committing if a workspace check changes a pending edit", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex", true);
+  const { home, pipeline, sync, git, cwd, folder } = fixture;
+  userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+  writeFileSync(join(sync, "workspace"), "");
+  writeFileSync(
+    join(folder, ".pi-spore/config.toml"),
+    `[actions.check]
+run=["node","-e","require('node:fs').writeFileSync('a.txt','other edit')"]
+[actions.test]
+run=["node","test.mjs"]`,
+  );
+  const head = git("rev-parse", "HEAD");
+  const first = await answer(fixture);
+  const stopped = await first.wait();
+  expect(stopped.blocked).toBeTruthy();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("other edit");
+  expect(existsSync(join(sync, "reviewed"))).toBe(false);
+});
+
 it("runs proposed tests and final checks in real offline read-only sandboxes", {
   timeout: 60000,
 }, async (context) => {
@@ -408,6 +431,32 @@ it("refuses unprovisioned npm, changed approved fixtures, stale locks and linked
 });
 
 for (const runtime of ["antigravity", "codex"]) {
+  it(`edits the assigned checkout and runs project actions by default with ${runtime}`, {
+    timeout: 60000,
+  }, async () => {
+    const fixture = await prepare(runtime, true);
+    const { home, pipeline, sync, git, begin, skill, cwd } = fixture;
+    userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+    unlinkSync(skill);
+    writeFileSync(join(sync, "workspace"), "");
+    writeFileSync(join(cwd, "private.txt"), "withheld");
+    writeFileSync(join(cwd, "notes.md"), "Bearer\nexample-only");
+    writeFileSync(join(cwd, "docs/index.md"), "architecture.md\nBearer example-only");
+    git("add", "private.txt", "notes.md", "docs/index.md");
+    git("commit", "-qm", "fixture");
+    git("branch", "-f", "main", "HEAD");
+    const base = git("rev-parse", "HEAD");
+    const first = await answer(fixture);
+    const result = await first.wait();
+    expect(result.state, result.message).toBe("changes_requested");
+    expect(result.tests).toMatchObject([{ regression: true }]);
+    const pass = await (await begin(first.run.id)).wait();
+    expect(pass.blocked ?? pass.message ?? pass.state).toBe("passed");
+    expect(pass.gateRuns[0]?.state).toBe("passed");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("diff", "--name-only", base)).toBe("a.txt\nobsolete.txt\ntest.mjs");
+    expect(git("show", "HEAD:a.txt")).toBe("corrected");
+  });
   const proof = process.env.SPORE_ISOLATED_PROOF;
   if (proof)
     it(`runs the committed npm workspace through isolated ${runtime}`, {

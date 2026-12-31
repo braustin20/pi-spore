@@ -37,7 +37,11 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   const page = await read("read", { path });
   assert.match((await read("read", { path, offset: page.next })).text, /long reference/);
   assert.match((await read("search", { query: "long reference" })).text, /architecture.md/);
-  assert.doesNotMatch((await read("list")).text, /\.git|ignored|config.toml/);
+  assert.doesNotMatch(
+    (await read("list")).text,
+    /\.git|ignored|config.toml|private\.txt|notes\.md/,
+  );
+  assert.doesNotMatch((await read("read", { path: "docs/index.md" })).text, /example-only/);
   const git = JSON.parse((await read("git")).text);
   assert.equal(git.head, packet.head);
   if (!worker) {
@@ -101,7 +105,12 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
     await call({
       op: "write",
       path: "test.mjs",
-      text: `import assert from 'node:assert/strict';
+      text: existsSync(`${sync}/workspace`)
+        ? `import assert from 'node:assert/strict';
+import fs from 'node:fs';
+assert.ok(fs.existsSync('.git'));
+assert.match(fs.readFileSync('a.txt','utf8'),/fixed|corrected/,'wrong result');`
+        : `import assert from 'node:assert/strict';
 import fs from 'node:fs';
 assert.equal(process.cwd(),'/work');
 for(const name of ['.git','ignored.txt','/etc/passwd','/proc/1','/bin/sh','/broker'])assert.equal(fs.existsSync(name),false);
