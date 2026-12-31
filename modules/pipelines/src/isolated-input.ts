@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   constants as c,
   closeSync,
+  fchmodSync,
   fstatSync,
   fsyncSync,
   linkSync,
@@ -43,20 +44,21 @@ const editable = (path: string) =>
   !/(^|[./_-])(config|settings|hooks?|setup|scripts?|build|auth|keys?)([./_-]|$)/i.test(path);
 
 // Finish the write before replacing a pending edit. A hard link publishes a new file without clobbering one.
-function publish(target: string, text: string, replacing?: string) {
+function publish(target: string, text: string, replacing?: { identity: string; mode: number }) {
   const temp = join(dirname(target), `.spore-${randomUUID()}`);
-  const fd = openSync(temp, "wx", 0o644);
+  const fd = openSync(temp, "wx", replacing ? 0o600 : 0o644);
   let moved = false;
   try {
     try {
       writeFileSync(fd, text);
+      if (replacing) fchmodSync(fd, replacing.mode);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     if (replacing) {
       const current = lstatSync(target, { bigint: true });
-      if (`${current.dev}:${current.ino}:${current.ctimeNs}` !== replacing) throw unsafe();
+      if (`${current.dev}:${current.ino}:${current.ctimeNs}` !== replacing.identity) throw unsafe();
       renameSync(temp, target);
       moved = true;
     } else {
@@ -112,7 +114,7 @@ function file(
     const identity = `${dev}:${ino}:${ctimeNs}`;
     if (change) {
       if (change.next === undefined) unlinkSync(target);
-      else publish(target, change.next, identity);
+      else publish(target, change.next, { identity, mode: opened.mode & 0o777 });
     }
     return identity;
   } finally {

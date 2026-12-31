@@ -520,10 +520,14 @@ for (const runtime of ["antigravity", "codex"]) {
     git("branch", "-f", "main", "HEAD");
     vi.stubEnv("HOME", home);
     writeFileSync(join(home, ".gitconfig"), "[committer]\nname = Fixture Committer\n");
+    const mode = runtime === "codex" ? 0o600 : 0o640;
+    const source = join(cwd, "a.txt");
+    fs.chmodSync(source, mode);
     const base = git("rev-parse", "HEAD");
     const first = await answer(fixture);
     const result = await first.wait();
     expect(result.state, result.message).toBe("changes_requested");
+    expect(fs.statSync(source).mode & 0o777).toBe(mode);
     expect(result.tests).toMatchObject([{ regression: true }]);
     const pass = await (await begin(first.run.id)).wait();
     expect(pass.state, pass.blocked ?? pass.message).toBe(exit ? "failed" : "passed");
@@ -535,6 +539,7 @@ for (const runtime of ["antigravity", "codex"]) {
     expect(git("status", "--porcelain")).toBe("");
     expect(git("diff", "--name-only", base)).toBe("a.txt\nobsolete.txt\ntest.mjs");
     expect(git("show", "HEAD:a.txt")).toBe("corrected");
+    expect(fs.statSync(source).mode & 0o777).toBe(mode);
     expect(git("log", "-1", "--format=%an/%cn")).toBe("t/Fixture Committer");
   });
   const proof = process.env.SPORE_ISOLATED_PROOF;

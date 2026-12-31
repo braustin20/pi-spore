@@ -48,8 +48,9 @@ pipeline, a model override or worker reuse. Project collisions block the id.
   and committer, normal project setup and mandatory `check` and `test` actions. Extra local-only diagnostics
   can run as gates. A failed diagnostic stays visible and does not skip the remaining mandatory gates.
   Changing the effective Git author or committer stops the attempt. Each completed write or deletion takes
-  effect immediately. A failed replacement write leaves the previous edit intact. Unexpected working or
-  staged changes stop the worker. Inspect interrupted work manually; nothing resets it.
+  effect immediately. Replacements preserve file permission bits. If writing the replacement fails, the
+  previous edit stays intact. Unexpected working or staged changes stop the worker. Inspect interrupted work
+  manually; nothing resets it.
   The tool omits private, copied, ignored and binary files. It withholds credential-like source files and can
   show Markdown with matching lines withheld. Such files cannot be edited. Keep secrets out of tracked files.
 - **Isolated:** Add `access = "isolated"` to both native stages to use in-memory proposals, offline checks
