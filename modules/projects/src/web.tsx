@@ -408,11 +408,25 @@ function SettingsPage() {
             {error && <Notice tone="fail">{error}</Notice>}
             {modelsError && (
               <Notice tone="warn">
-                Could not load the model list: {modelsError}. Reload Settings before saving or
-                resetting model ladders and local targets.
+                Could not load the model list: {modelsError}. Reload Settings before saving Pi
+                models or local targets. Native-only ladders and role pins still work.
               </Notice>
             )}
             {!view && !error && <p className="text-muted">Loading...</p>}
+            {view && (
+              <div className="flex flex-col gap-1 rounded-md border border-line p-3 text-sm [overflow-wrap:anywhere]">
+                <strong>Pipeline routing</strong>
+                <span>
+                  Rungs default to Pi. Native routes need an explicit runtime in a user pipeline’s{" "}
+                  <code>runtimes</code> list. Order the ladders by preference; later plans may cost
+                  money. A role pin never falls back.
+                </span>
+                {view.latestStage && <span>Last stage decision: {view.latestStage}</span>}
+                <a className="text-accent-strong" href="#/usage">
+                  See decisions and skipped routes in Usage
+                </a>
+              </div>
+            )}
             {view && (
               <SettingsTable
                 entries={view.settings}

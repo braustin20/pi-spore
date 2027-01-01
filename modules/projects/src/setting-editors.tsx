@@ -133,7 +133,11 @@ function ObjectEditor(props: EditorProps) {
             {has || required ? (
               valueEditor({
                 name,
-                schema: field,
+                schema:
+                  name === "model" &&
+                  (object.runtime === "codex" || object.runtime === "antigravity")
+                    ? { ...field, format: undefined }
+                    : field,
                 value: object[name],
                 allowed: name === "thinking" ? support?.levels : undefined,
                 onChange: (next) => onChange({ ...object, [name]: next }),

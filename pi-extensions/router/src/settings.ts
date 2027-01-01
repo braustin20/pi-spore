@@ -74,6 +74,29 @@ export function thinkingLevelIssue(
 
 const LadderEntry = Type.Object(
   {
+    runtime: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal("pi", {
+            title: "Pi",
+            description: "Run with the Pi catalog and extensions.",
+          }),
+          Type.Literal("codex", {
+            title: "Codex",
+            description: "Native Codex CLI. Use codex/id with a supported effort.",
+          }),
+          Type.Literal("antigravity", {
+            title: "Antigravity",
+            description: "Native agy CLI. Use antigravity/id and low effort.",
+          }),
+        ],
+        {
+          title: "Runtime",
+          description:
+            "Omit for Pi. Native rungs require an allowed runtime in a trusted user pipeline. Use codex/id or antigravity/id and the native effort.",
+        },
+      ),
+    ),
     model: modelRef({
       title: "Model",
       description:
@@ -160,6 +183,33 @@ const RouterSection = Type.Object(
             "The model that reads each new task and answers six questions about it, such as whether it is bounded. The answers decide which rung takes the task. It sees the task text, so pick a model you trust with it. If it fails, the task goes to rung 3, the strongest.",
         },
         "classifier",
+      ),
+    ),
+    stageRoles: Type.Optional(
+      Type.Object(
+        {
+          worker: Type.Optional({
+            ...LadderEntry,
+            title: "Worker",
+            description: "Pin the implementation stage.",
+          }),
+          reviewer: Type.Optional({
+            ...LadderEntry,
+            title: "Reviewer",
+            description: "Pin independent review.",
+          }),
+          "adversarial-reviewer": Type.Optional({
+            ...LadderEntry,
+            title: "Adversarial reviewer",
+            description: "Pin adversarial review.",
+          }),
+        },
+        {
+          additionalProperties: false,
+          title: "Pipeline role pins",
+          description:
+            "Exact runtime, model and thinking for user stages with runtimes and no tier. No automatic substitution. Omit runtime for Pi.",
+        },
       ),
     ),
     ladders: Type.Optional(
@@ -305,6 +355,7 @@ export interface RouterSettings {
   classifier: string;
   /** Cloud plans in order of preference. The task goes to the first plan that is not full. */
   ladders: Ladder[];
+  stageRoles: NonNullable<Static<typeof RouterSection>["stageRoles"]>;
   localTargets: LocalTarget[];
   /** Least probability of every cheap "good" Jev answer for rung 1. */
   threshold: number;
@@ -353,6 +404,7 @@ export const DEFAULT_TIERS: Readonly<Record<string, Tier>> = {
 
 export const DEFAULT_SETTINGS: Readonly<RouterSettings> = {
   classifier: "openrouter/~typesafe/jev-latest",
+  stageRoles: {},
   ladders: [
     {
       plan: "claude",
@@ -446,6 +498,7 @@ export function resolveSettings(file: unknown, path: string): RouterSettings {
   const settings: RouterSettings = {
     classifier: router.classifier ?? DEFAULT_SETTINGS.classifier,
     ladders: router.ladders ?? DEFAULT_SETTINGS.ladders,
+    stageRoles: router.stageRoles ?? {},
     localTargets: router.localTargets ?? DEFAULT_SETTINGS.localTargets,
     threshold: router.threshold ?? DEFAULT_SETTINGS.threshold,
     heavyThreshold: router.heavyThreshold ?? DEFAULT_SETTINGS.heavyThreshold,
@@ -483,11 +536,33 @@ function checkRoutable(settings: RouterSettings, removed: ReadonlySet<string>, p
   settings.localTargets.forEach((target, i) => {
     check(`router.localTargets[${i}].model`, target.model);
   });
+  for (const [role, entry] of Object.entries(settings.stageRoles)) {
+    if (entry.model === "spore/auto")
+      throw new Error(`router.stageRoles.${role} requires a physical model`);
+    checkRuntime(entry, `router.stageRoles.${role}`);
+  }
   settings.ladders.forEach((ladder, i) => {
     ladder.rungs.forEach((entry, j) => {
-      check(`router.ladders[${i}].rungs[${j}].model`, entry.model);
+      const key = `router.ladders[${i}].rungs[${j}]`;
+      checkRuntime(entry, key);
+      check(`${key}.model`, entry.model);
     });
   });
+}
+
+export type StageRuntime = NonNullable<LadderEntry["runtime"]>;
+
+function checkRuntime({ runtime, model, thinking }: LadderEntry, path: string) {
+  if (!runtime || runtime === "pi") return;
+  const valid =
+    runtime === "codex"
+      ? /^codex\/[a-z0-9][a-z0-9.-]{0,79}$/.test(model) &&
+        ["low", "medium", "high", "xhigh"].includes(thinking)
+      : /^antigravity\/[a-z0-9][a-z0-9-]{0,79}$/.test(model) && thinking === "low";
+  if (!valid || /\/(auto|default)$/.test(model))
+    throw new Error(
+      `${path}: expected ${runtime}/<model id> and ${runtime === "codex" ? "low, medium, high or xhigh" : "low"} thinking`,
+    );
 }
 
 /** The parsed file, or `{}` when it does not exist. */

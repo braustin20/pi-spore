@@ -33,6 +33,7 @@ import {
 import { antigravity, type ReviewCommand } from "./antigravity.js";
 import { chatEvidence } from "./chat-evidence.js";
 import { codex } from "./codex.js";
+import { checkCodex } from "./codex-process.js";
 import {
   type AgentChangeListener,
   type Agents,
@@ -65,6 +66,7 @@ import { ModelCatalog } from "./model-catalog.js";
 import { projectWiki } from "./native-skill.js";
 import { nativeSession } from "./native-stage.js";
 import { type PiOptions, piRuntime } from "./pi-runtime.js";
+import { checkAntigravity } from "./review-process.js";
 import { FALLBACK_ROLES, listRoleModels, writeRoleModel } from "./role-models.js";
 import { type Runtime, requireCapability, requireOperation, unsupported } from "./runtime.js";
 import { declareAgentSettings } from "./settings.js";
@@ -706,6 +708,7 @@ export function createAgentsModule(
             stage.runtime ? null : (stage.model ?? null),
             stage,
           );
+          row.thinking = stage.thinking ?? null;
           if (stage.runtime) {
             if (
               !workbench ||
@@ -719,6 +722,11 @@ export function createAgentsModule(
             row.thinking = stage.effort;
           }
           return insert(row);
+        },
+        async checkNative(runtime, cli) {
+          if (!workbench) throw new Error("Native workbench unavailable");
+          if (runtime === "codex") await checkCodex(host.home.root, options.codexCommand, cli);
+          else await checkAntigravity(host.home.root, options.reviewCommand, cli);
         },
         roleDefaults: (role) => agents.roleDefaults(role),
         availableModels: (callerAgentId) => agents.availableModels(callerAgentId),

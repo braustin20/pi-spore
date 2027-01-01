@@ -536,6 +536,13 @@ function RoutingPanel({
   return (
     <Panel>
       <PanelHeader title="Routing decisions (spore/auto)" />
+      <p className="m-0 text-sm text-muted">
+        Stage choices are pinned before launch. Native Codex shares the Codex window. Antigravity
+        usage is unknown, separate from Pi and Google AI Ultra.{" "}
+        <a href="#/settings" className="text-accent-strong">
+          Configure ladders
+        </a>
+      </p>
       {routing.decisions.length === 0 ? (
         <p className="m-0 text-sm text-muted">
           No decisions yet. Pick the model spore/auto for an agent to use the router.
@@ -543,7 +550,7 @@ function RoutingPanel({
       ) : (
         <>
           <Table>
-            <thead>
+            <thead className="max-md:sr-only">
               <tr>
                 <TableHead>When</TableHead>
                 <TableHead>Rung</TableHead>
@@ -554,11 +561,14 @@ function RoutingPanel({
             </thead>
             <tbody>
               {paged.rows.map((decision) => (
-                <tr key={`${decision.at}-${decision.sessionId ?? ""}-${decision.kind}`}>
+                <tr
+                  className="max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1 max-md:border-b max-md:border-line max-md:py-2"
+                  key={`${decision.at}-${decision.sessionId ?? decision.agentId ?? decision.stage ?? ""}-${decision.kind}`}
+                >
                   <TableCell className="whitespace-nowrap text-xs text-muted">
                     {formatAge(loadedAt - decision.at)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">
+                  <TableCell className="font-mono text-xs whitespace-nowrap">
                     {decision.rung === undefined ? "–" : `rung ${decision.rung}`}
                   </TableCell>
                   <TableCell>
@@ -576,11 +586,16 @@ function RoutingPanel({
                         : `${placeOf(decision)} (${decision.kind})`}
                     </Chip>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">
+                  <TableCell className="font-mono text-xs [overflow-wrap:anywhere] max-md:w-full md:w-48">
+                    {decision.stage && (
+                      <div className="font-sans font-medium">
+                        {decision.stage} · {decision.runtime ?? "unavailable"}
+                      </div>
+                    )}
                     {decision.model ?? "none"}
                     {decision.thinking && ` (${decision.thinking})`}
                   </TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell className="text-xs [overflow-wrap:anywhere] max-md:w-full">
                     {decision.reasons.join("; ")}
                     {decision.estimate !== undefined && (
                       <span className="text-muted">

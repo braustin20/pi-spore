@@ -1,10 +1,12 @@
 import { GOOD, HEAVY_QUESTIONS, type JevAnswers, type Question } from "./jev.js";
-import type { LadderEntry, RouterSettings, ThinkingLevel } from "./settings.js";
+import type { LadderEntry, RouterSettings, StageRuntime, ThinkingLevel } from "./settings.js";
 import { ULTRA } from "./ultra.js";
 import type { PlanState } from "./usage.js";
 
 export interface DecideInput {
   settings: RouterSettings;
+  /** Without a stage policy only Pi can serve a request. */
+  skip?: (entry: LadderEntry) => string | undefined;
   /** The local target that would take the task, or why there is none. */
   local:
     | {
@@ -39,6 +41,7 @@ export interface Decision {
   model?: string;
   /** The thinking level the router uses for the model. Absent for `wait`. */
   thinking?: ThinkingLevel;
+  runtime?: StageRuntime;
   reasons: string[];
   /** Usage pressure on the first plan that is not full. */
   pressure: boolean;
@@ -49,7 +52,9 @@ export interface Decision {
 }
 
 /** Ultra is a physical provider pool, even on a mixed ladder or under a custom label. */
-export function usageKey(plan: string, model: string): string | undefined {
+export function usageKey(plan: string, model: string, runtime?: StageRuntime): string | undefined {
+  if (runtime === "codex") return "codex";
+  if (runtime === "antigravity") return undefined;
   if (model.startsWith(`${ULTRA}/`)) return ULTRA;
   return plan === ULTRA ? undefined : plan;
 }
@@ -62,28 +67,41 @@ export function ladderChoice(
   settings: RouterSettings,
   rung: Rung,
   plans: Readonly<Record<string, PlanState>>,
-): Pick<Decision, "route" | "plan" | "model" | "thinking" | "reasons" | "resetsAt"> {
+  skip: DecideInput["skip"] = ({ runtime }) =>
+    runtime && runtime !== "pi" ? "not a Pi rung" : undefined,
+): Pick<Decision, "route" | "plan" | "model" | "thinking" | "runtime" | "reasons" | "resetsAt"> {
   const reasons: string[] = [];
   const resets: number[] = [];
+  let skipped = false;
   for (const { plan, rungs } of settings.ladders) {
-    const { model, thinking } = rungs[rung - 1] as LadderEntry;
-    const key = usageKey(plan, model);
+    const entry = rungs[rung - 1] as LadderEntry;
+    const { model, thinking, runtime } = entry;
+    const why = skip(entry);
+    if (why) {
+      skipped = true;
+      reasons.push(`${plan} · ${runtime ?? "pi"} ${model}: ${why}`);
+      continue;
+    }
+    const key = usageKey(plan, model, runtime);
     const state = key ? plans[key] : undefined;
     if (state?.room === "full") {
       reasons.push(
         key === ULTRA
           ? `${plan}: Google AI Ultra monthly allowance exhausted`
-          : `${plan} plan is full`,
+          : `${key} plan is full${runtime === "codex" ? ` (${plan} · ${model})` : ""}`,
       );
       if (state.resetsAt !== undefined) resets.push(state.resetsAt);
       continue;
     }
-    if (state?.room !== "room") reasons.push(`${plan} usage unknown, treated as room`);
-    return { route: "cloud", plan, model, thinking, reasons };
+    if (state?.room !== "room")
+      reasons.push(
+        `${runtime === "antigravity" ? "Antigravity" : (key ?? plan)} usage unknown, treated as room`,
+      );
+    return { route: "cloud", plan, model, thinking, ...(runtime && { runtime }), reasons };
   }
   return {
     route: "wait",
-    reasons: [...reasons, "every plan is full"],
+    reasons: [...reasons, skipped ? "no eligible plan" : "every plan is full"],
     ...(resets.length > 0 ? { resetsAt: Math.min(...resets) } : {}),
   };
 }
@@ -142,8 +160,8 @@ function localBlock({ local, estimate, settings }: DecideInput): string | undefi
  */
 export function decide(input: DecideInput): Decision {
   const { settings, local, plans } = input;
-  const cheap = ladderChoice(settings, 1, plans);
-  const key = cheap.plan && cheap.model && usageKey(cheap.plan, cheap.model);
+  const cheap = ladderChoice(settings, 1, plans, input.skip);
+  const key = cheap.plan && cheap.model && usageKey(cheap.plan, cheap.model, cheap.runtime);
   const pressure = !!key && plans[key]?.pressure === true;
   const threshold = pressure ? settings.pressureThreshold : settings.threshold;
   const pressureNote = pressure
@@ -151,7 +169,7 @@ export function decide(input: DecideInput): Decision {
     : [];
 
   const { rung, why } = rungFor(input, threshold);
-  const choice = rung === 1 ? cheap : ladderChoice(settings, rung, plans);
+  const choice = rung === 1 ? cheap : ladderChoice(settings, rung, plans, input.skip);
   const rungReasons = why.map((reason) => `rung ${rung}: ${reason}`);
   const base = { rung, pressure, threshold };
 

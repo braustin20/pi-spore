@@ -286,6 +286,48 @@ async function answer(fixture: Awaited<ReturnType<typeof prepare>>, beforeAnswer
   return first;
 }
 
+it("routes isolated Codex work without Pi and preserves the independent role pin through a question", {
+  timeout: 30000,
+}, async () => {
+  const fixture = await prepare("codex");
+  const { home, server, pipeline } = fixture;
+  const manager = servers[0]?.agents.manager();
+  if (!manager) throw new Error("Missing test agent manager");
+  const catalog = vi.spyOn(manager, "availableModels").mockRejectedValue(new Error("No Pi"));
+  const stage = /runtime = "codex"\nmodel = "codex\/gpt-5.4"\neffort = "high"/;
+  userPipeline(
+    home,
+    "p",
+    pipeline
+      .replace(stage, 'runtimes = ["codex"]\ntier = "route"')
+      .replace(stage, 'runtimes = ["codex"]'),
+  );
+  const entry = { runtime: "codex", model: "codex/gpt-5.4", thinking: "high" };
+  const settings = join(home, "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({
+      router: {
+        stageRoles: { reviewer: entry },
+        ladders: [{ plan: "work", rungs: Array(3).fill(entry) }],
+      },
+    }),
+  );
+  const first = await answer(fixture, () => writeFileSync(settings, "{}"));
+  const result = await first.wait();
+  expect(result.state, result.blocked).toBe("changes_requested");
+  expect(result.turns).toMatchObject([
+    { role: "worker", routing: { runtime: "codex", rung: 3, thinking: "high" } },
+    { role: "reviewer", routing: { runtime: "codex", model: entry.model } },
+  ]);
+  expect(result.turns[0]?.agentId).not.toBe(result.turns[1]?.agentId);
+  expect(result.tests).toMatchObject([{ regression: true }]);
+  expect(catalog).not.toHaveBeenCalled();
+  expect((await server.request("POST", `/api/pipelines/runs/${first.run.id}/retry`)).status).toBe(
+    409,
+  );
+});
+
 it("rejects an agent-supplied Context7 query before any request", { timeout: 30000 }, async () => {
   const { home, sync, begin, pipeline } = await prepare("antigravity", true);
   userPipeline(

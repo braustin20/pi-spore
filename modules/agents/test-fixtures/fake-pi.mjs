@@ -115,6 +115,7 @@ const parseJson = (text, where) => {
 };
 
 let sessionFile = arg("--session");
+let stagePin;
 let lastEntryId = null;
 let entryCount = 0;
 /** With FAKE_PI_LAZY_SESSION=1, the lines of a new session that Pi has not written yet. */
@@ -144,6 +145,7 @@ if (forkSource) {
   entryCount = copied.length + 1;
 } else if (sessionFile) {
   const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
+  stagePin = parseJson(lines[0], sessionFile).stagePin;
   const last = parseJson(lines.at(-1) ?? "", sessionFile);
   if (last.parseError) {
     process.stderr.write(`${last.parseError}\n`);
@@ -156,7 +158,9 @@ if (forkSource) {
   mkdirSync(dir, { recursive: true });
   // The pid keeps two agents that start in the same millisecond (a parallel review group) apart, as Pi's uuid does.
   sessionFile = join(dir, `${Date.now()}_${process.pid}_fake.jsonl`);
-  const header = `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: process.cwd() })}\n`;
+  if (process.env.PI_SPORE_CHAT_KIND === "stage")
+    stagePin = { provider: arg("--provider"), id: arg("--model"), thinking: arg("--thinking") };
+  const header = `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: process.cwd(), stagePin })}\n`;
   if (process.env.FAKE_PI_LAZY_SESSION === "1") unwritten = header;
   else writeFileSync(sessionFile, header);
 }
@@ -176,14 +180,14 @@ const appendEntry = (entry) => {
 const appendMessage = (message) => appendEntry({ type: "message", message });
 
 let model = {
-  provider: arg("--provider") ?? "fake",
-  id: arg("--model") ?? "fake-1",
+  provider: stagePin?.provider ?? arg("--provider") ?? "fake",
+  id: stagePin?.id ?? arg("--model") ?? "fake-1",
   name: "Fake",
   contextWindow: 100000,
   reasoning: true,
   input: ["text", "image"],
 };
-let thinkingLevel = arg("--thinking") ?? "medium";
+let thinkingLevel = stagePin?.thinking ?? arg("--thinking") ?? "medium";
 const catalogPath = join(process.env.PI_SPORE_HOME ?? ".", "model-servers.json");
 const catalog = () =>
   existsSync(catalogPath)

@@ -114,7 +114,11 @@ it.each(["MCP", "Pi"])(
     const fake = synthetic();
     const server = await start({ runtime: fake.runtime });
     const owner = await workspace(server, "review");
-    userPipeline(server.paths.root, "p", withReview());
+    userPipeline(
+      server.paths.root,
+      "p",
+      withReview().replace('tier = "route"', 'model = "fake/local"'),
+    );
     await prompt(server, owner.agentId);
     const chat = await fake.take("orchestrator");
     const parent = await connect(chat.wire);

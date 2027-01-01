@@ -34,8 +34,8 @@ section, update this map in the same change.
   gates, linked passes and review evidence.
 - [9. Runs and lanes](architecture.md#9-runs-and-lanes): coordinator runs, lanes in waves, the integration branch,
   and merges.
-- [10. Model routing](architecture.md#10-model-routing): the `spore/auto` router, ladders, the local queue, and
-  calibration.
+- [10. Model routing](architecture.md#10-model-routing): stage runtime selection, the `spore/auto` router,
+  ladders, the local queue and calibration.
 - [11a. Usage module](architecture.md#11a-usage-module): Claude and Codex windows and Google AI Ultra allowance.
 - [11b. Home and questions (attention module)](architecture.md#11b-home-and-questions-attention-module): Home
   counts, active work, recent completions, questions, workspace inquiries, Project Agent threads, approvals and notifications.
@@ -138,7 +138,7 @@ section, update this map in the same change.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152, 0169, 0257 and 0265; changed in part by 0198 and 0244.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
-  changed by 0213, 0255, 0256, 0257 and 0266; eager catalog failure superseded by 0217.
+  changed by 0213, 0255, 0256, 0257, 0266 and 0282; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
   Accepted; superseded in part by 0164; amended by 0250 and 0263.
 - [0143](decisions/0143-phone-over-tailscale-serve.md): A phone reaches pi-spore through `tailscale serve`, checked
@@ -277,7 +277,7 @@ section, update this map in the same change.
   directly by default; helpers are reserved for exceptional investigations. Accepted; changes 0120 and 0194 investigation
   guidance only.
 - [0217](decisions/0217-validate-the-selected-route.md): Warn about stale router entries and fail only on selection.
-  Accepted; changes 0141.
+  Accepted; changes 0141; amended by 0282.
 - [0218](decisions/0218-project-agent.md): One Project Agent per project, with separate planner chats.
   Accepted; changes the entry and identity in 0174; amended by 0219, 0220, 0249 and 0250.
 - [0219](decisions/0219-project-status.md): Planners read live project status on demand through a read-only tool.
@@ -386,20 +386,20 @@ section, update this map in the same change.
 - [0269](decisions/0269-spore-display-name.md): Display the product name as `spore`. Accepted; supersedes only
   the display name in 0020.
 - [0270](decisions/0270-runtime-sessions.md): Bind chats to a runtime and isolate Pi RPC behind a session contract.
-  Accepted; supersedes 0002; amended by 0273, 0274 and 0277.
+  Accepted; supersedes 0002; amended by 0273, 0274, 0277 and 0282.
 - [0271](decisions/0271-linked-pipeline-passes.md): Keep explicit corrections in one pipeline history and reuse
   complete review evidence. Accepted; amends 0158, 0162, 0244 and 0265; amended by 0275.
 - [0272](decisions/0272-task-pr-inspection.md): Deliver complete Task PR evidence without a content scan. Accepted.
 - [0273](decisions/0273-native-review.md): Permit a one-shot native Antigravity reviewer. Accepted; amends 0270;
-  amended by 0274, 0276, 0277 and 0280.
+  amended by 0274, 0276, 0277, 0280 and 0282.
 - [0274](decisions/0274-native-worker.md): Accept one scoped Antigravity worker proposal for server-side checks
-  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275, 0276 and 0277.
+  and commit. Accepted; amends 0006, 0270 and 0273; amended by 0275, 0276, 0277 and 0282.
 - [0275](decisions/0275-deferred-gates-and-action-evidence.md): Defer trailing gates after requested changes and
   verify individual check and test results. Accepted; amends 0178, 0265, 0271 and 0274; amended by 0277.
 - [0276](decisions/0276-native-codex.md): Run one-shot Codex stages with isolated app-server and structured
-  output. Accepted; amends 0273 and 0274; amended by 0277 and 0280.
+  output. Accepted; amends 0273 and 0274; amended by 0277, 0280 and 0282.
 - [0277](decisions/0277-isolated-native-coding.md): Mediate opt-in native coding and snapshot review.
-  Accepted; amends 0006, 0270, 0273, 0274, 0275 and 0276; amended by 0278, 0279 and 0280.
+  Accepted; amends 0006, 0270, 0273, 0274, 0275 and 0276; amended by 0278, 0279, 0280 and 0282.
 - [0278](decisions/0278-isolated-npm-inputs.md): Pin offline npm inputs separately from native stages.
   Accepted; amends 0277.
 - [0279](decisions/0279-native-workspace-default.md): Default multi-file native workers to workspace edits and
@@ -408,6 +408,8 @@ section, update this map in the same change.
   Unity source access. Accepted; amends 0273, 0276, 0277 and 0279; amended by 0281.
 - [0281](decisions/0281-worker-unity-mcp.md): Grant full Unity MCP to a native worker with its own editor.
   Accepted; amends 0011 and 0280.
+- [0282](decisions/0282-stage-routing.md): Resolve automatic stages before launch with explicit runtime grants.
+  Accepted; amends 0141, 0217, 0270, 0273, 0274, 0276 and 0277. See [examples](native-coding.md#route-a-stage).
 
 ## Hermes operator docs
 

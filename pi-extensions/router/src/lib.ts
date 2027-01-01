@@ -7,14 +7,16 @@ export {
   type Question,
   WORKER_BRIEF,
 } from "./jev.js";
-export { pruneRecords, RoutingRecord, readRecords, routingFile } from "./records.js";
+export { appendRecord, pruneRecords, RoutingRecord, readRecords, routingFile } from "./records.js";
 export {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,
+  type LadderEntry,
   loadSettings,
   type RouterSettings,
   resolveSettings,
   routerSettingEntries,
+  type StageRuntime,
   splitModel,
   sporeHome,
   TIERS,
@@ -22,6 +24,7 @@ export {
   thinkingLevelIssue,
   tierOf,
 } from "./settings.js";
+export { routeStage, type StageClassifier } from "./stage.js";
 export {
   COLD_PREFILL_MIN_TOKENS,
   RouterStats,

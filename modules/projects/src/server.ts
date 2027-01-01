@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,
   type RouterSettings,
+  readRecords,
   resolveSettings,
   routerSettingEntries,
   thinkingLevelIssue,
@@ -66,10 +67,13 @@ function checkThinking(key: string, settings: RouterSettings, models: AgentModel
   };
   if (key === "router.ladders") {
     settings.ladders.forEach(({ rungs }, i) => {
-      rungs.forEach(({ model, thinking }, j) => {
-        check(`${key}[${i}].rungs[${j}]`, model, thinking);
+      rungs.forEach(({ runtime, model, thinking }, j) => {
+        if (!runtime || runtime === "pi") check(`${key}[${i}].rungs[${j}]`, model, thinking);
       });
     });
+  } else if (key === "router.stageRoles") {
+    for (const [role, { runtime, model, thinking }] of Object.entries(settings.stageRoles))
+      if (!runtime || runtime === "pi") check(`${key}.${role}`, model, thinking);
   } else {
     settings.localTargets.forEach(({ model, thinking }, i) => {
       check(`${key}[${i}]`, model, thinking);
@@ -271,7 +275,14 @@ export const projectsModule: ServerModule = {
       );
     };
 
-    host.routes.get("/settings", async (c) => c.json({ settings: await globalEntries() }));
+    host.routes.get("/settings", async (c) => {
+      const settings = await globalEntries();
+      const last = (await readRecords(host.home.root, 50)).records.find((record) => record.stage);
+      const latestStage =
+        last &&
+        `${last.stage} → ${last.model ? `${last.runtime} · ${last.model} (${last.thinking})` : "no route"}. ${last.reasons.join("; ")}`;
+      return c.json({ settings, latestStage });
+    });
 
     const changeOf = (body: SaveSettingRequest): { value: unknown } | { unset: true } =>
       "unset" in body ? { unset: true } : { value: body.value };
@@ -342,16 +353,22 @@ export const projectsModule: ServerModule = {
         );
       }
       if (!isObject(data.router)) return [];
-      const { localTargets, ladders } = data.router;
+      const { localTargets, ladders, stageRoles } = data.router;
       const rows =
         key === "router.ladders"
           ? (Array.isArray(ladders) ? ladders : []).flatMap((entry) =>
               isObject(entry) && Array.isArray(entry.rungs) ? entry.rungs : [],
             )
-          : localTargets;
+          : key === "router.stageRoles" && isObject(stageRoles)
+            ? Object.values(stageRoles)
+            : localTargets;
       if (!Array.isArray(rows)) return [];
       return rows.flatMap((entry) =>
-        isObject(entry) && typeof entry.model === "string" ? [entry.model] : [],
+        isObject(entry) &&
+        (!entry.runtime || entry.runtime === "pi") &&
+        typeof entry.model === "string"
+          ? [entry.model]
+          : [],
       );
     };
 
@@ -360,7 +377,13 @@ export const projectsModule: ServerModule = {
       const { key } = body;
       checkGlobalKey(key);
       let models: AgentModel[] | undefined;
-      if (key === "router.ladders" || key === "router.localTargets") {
+      const routerList =
+        key === "router.ladders" || key === "router.localTargets" || key === "router.stageRoles";
+      const needsPi =
+        "unset" in body
+          ? key !== "router.stageRoles"
+          : modelRefs(key, { router: { [key.slice(7)]: body.value } }).length > 0;
+      if (routerList && needsPi) {
         if (!listModels)
           throw new ApiError(503, "models_unavailable", "Pi model catalog is unavailable");
         models = await listModels();

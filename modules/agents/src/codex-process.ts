@@ -106,6 +106,48 @@ async function sandbox(
   });
 }
 
+export async function checkCodex(root: string, command?: ReviewCommand, cli?: "installed") {
+  const cwd = await mkdtemp(join(tmpdir(), "spore-probe-"));
+  try {
+    await prepare(root, command, AbortSignal.timeout(6000), cwd, cli);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+async function prepare(
+  root: string,
+  command: ReviewCommand | undefined,
+  signal: AbortSignal,
+  cwd: string,
+  cli?: "installed",
+  access?: "isolated" | "workspace",
+) {
+  const installed = cli && !command ? await installedCli("codex") : undefined;
+  const launch = command
+    ? () => command
+    : await sandbox(
+        installed ?? (await dedicated(root)),
+        signal,
+        access ? join(cwd, wikiPath) : undefined,
+      );
+  const probe = launch(false);
+  const result = await promisify(execFile)(probe.command, [...probe.args, "--version"], {
+    cwd,
+    env: {},
+    signal,
+    timeout: 5000,
+    maxBuffer: 4096,
+  }).catch(() => {
+    throw new Error(launchError);
+  });
+  if (!Check(Type.Literal(`codex-cli ${version}`), result.stdout.trim()))
+    throw new Error(`Unsupported Codex CLI. Install codex-cli ${version}`);
+  await installed?.verify();
+  signal.throwIfAborted();
+  return launch;
+}
+
 export async function codexProcess(
   root: string,
   command: ReviewCommand | undefined,
@@ -118,28 +160,7 @@ export async function codexProcess(
   const cwd = await mkdtemp(join(tmpdir(), "spore-codex-"));
   const cleanup = () => rm(cwd, { recursive: true, force: true });
   try {
-    const installed = cli && !command ? await installedCli("codex") : undefined;
-    const launch = command
-      ? () => command
-      : await sandbox(
-          installed ?? (await dedicated(root)),
-          signal,
-          access ? join(cwd, wikiPath) : undefined,
-        );
-    const probe = launch(false);
-    const result = await promisify(execFile)(probe.command, [...probe.args, "--version"], {
-      cwd,
-      env: {},
-      signal,
-      timeout: 5000,
-      maxBuffer: 4096,
-    }).catch(() => {
-      throw new Error(launchError);
-    });
-    if (!Check(Type.Literal(`codex-cli ${version}`), result.stdout.trim()))
-      throw new Error(`Unsupported Codex CLI. Install codex-cli ${version}`);
-    await installed?.verify();
-    signal.throwIfAborted();
+    const launch = await prepare(root, command, signal, cwd, cli, access);
     if (access) projectWiki(root, "codex", cwd, access === "workspace");
     const app = launch(true);
     const child = spawn(

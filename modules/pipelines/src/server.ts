@@ -15,12 +15,15 @@ import {
   type StepOutcome,
 } from "@pi-spore/module-api";
 import {
+  appendRecord,
   loadSettings,
   type PlanSnapshot,
   planState,
   type RouterSettings,
+  type RoutingRecord,
   readPlans,
   readRecords,
+  type StageClassifier,
   splitModel,
   TIERS,
   tierOf,
@@ -100,6 +103,13 @@ import {
   supportsReview,
 } from "./pr-review.js";
 
+import {
+  piLaunch,
+  type Routes,
+  resolvedStages,
+  reviewedWorker,
+  stageRouting,
+} from "./stage-routing.js";
 import { TaskVerificationError, taskReviews, unavailable } from "./task-review.js";
 
 export * from "./contract.js";
@@ -230,6 +240,7 @@ const MIGRATIONS = [
   "ALTER TABLE pipelines_runs ADD COLUMN contributors TEXT",
   "ALTER TABLE pipelines_turns ADD COLUMN native_digest TEXT",
   "ALTER TABLE pipelines_runs ADD COLUMN native_start TEXT",
+  "ALTER TABLE pipelines_runs ADD COLUMN stage_routes TEXT",
 ];
 
 class StaleGateEvidence extends Error {}
@@ -284,6 +295,7 @@ interface RunRow {
   stopped_at: number | null;
   review_invalid: number;
   native_start: string | null;
+  stage_routes: string | null;
   head_id: string | null;
   reuse_worker: number;
   contributors: string | null;
@@ -775,7 +787,7 @@ const errorNudgeMessage = (turnId: string, failure: string) =>
     `Turn: ${turnId}`,
   ].join("\n");
 
-export const pipelinesModule: ServerModule = {
+export const createPipelinesModule = (classifier?: StageClassifier): ServerModule => ({
   id: "pipelines",
   requires: ["projects", "workspaces", "agents", "artifacts", "attention", "actions"],
   core: false,
@@ -788,6 +800,9 @@ export const pipelinesModule: ServerModule = {
     const approvals = host.use(ApprovalsKey);
     const actions = host.use(ActionsKey);
     const userDir = join(host.home.root, "pipelines");
+    const select = stageRouting(host.home.root, agents, () => host.now(), classifier);
+    const routesOf = (run: RunRow): Routes =>
+      Object.assign(Object.create(null), run.stage_routes ? JSON.parse(run.stage_routes) : {});
     const bootId = host.newId();
     let laneLookup: Parameters<Pipelines["setLaneLookup"]>[0] | undefined;
     let runGatesLookup: Parameters<Pipelines["setRunGatesLookup"]>[0] | undefined;
@@ -1196,7 +1211,24 @@ export const pipelinesModule: ServerModule = {
     const isReviewer = (stage: PipelineStage) =>
       stage.role !== undefined && stage.role !== "worker";
     agents.addLaunchContext((agent) => {
-      if (agent.kind !== "stage" || agent.role !== "worker") return;
+      if (agent.kind !== "stage") return;
+      const open = host.store.get<TurnRow>(
+        "SELECT * FROM pipelines_turns WHERE agent_id = ? AND report IS NULL AND error IS NULL",
+        agent.id,
+      );
+      const route: RoutingRecord | undefined = open?.routing && JSON.parse(open.routing);
+      const local =
+        route?.route === "local" && route.runtime === "pi"
+          ? {
+              PI_SPORE_LOCAL_PIN: JSON.stringify({
+                model: route.model,
+                thinking: route.thinking,
+                rung: route.rung,
+                turn: open?.id,
+              }),
+            }
+          : undefined;
+      if (agent.role !== "worker") return local ? { env: local } : undefined;
       const task = host.store.get<TurnRow>(
         `SELECT t.* FROM pipelines_turns t JOIN pipelines_runs r ON r.id = t.run_id
          WHERE t.agent_id = ? AND r.worker_agent_id = t.agent_id AND r.state = 'running'
@@ -1205,18 +1237,9 @@ export const pipelinesModule: ServerModule = {
       );
       if (!task) return;
       const run = requireRun(task.run_id);
-      const [worker, ...downstream] = stagesOf(run);
-      const gates = downstream.flatMap((stage) => stage.gates ?? []);
-      if (
-        worker?.role !== "worker" ||
-        worker.worker === "reuse" ||
-        !downstream.some(isReviewer) ||
-        !gates.includes("check") ||
-        !gates.includes("test") ||
-        (run.bug_fix && !downstream.some((stage) => stage.fail_first === "artifact"))
-      )
-        return;
-      return { env: { PI_SPORE_REVIEWED_TASK: task.id } };
+      if (!reviewedWorker(stagesOf(run), !!run.bug_fix) || run.reuse_worker)
+        return local ? { env: local } : undefined;
+      return { env: { ...local, PI_SPORE_REVIEWED_TASK: task.id } };
     });
     const gateMembers = (run: RunRow, group: readonly number[]) =>
       group.filter((index) => stageOf(run, index).gates !== undefined);
@@ -1305,7 +1328,13 @@ export const pipelinesModule: ServerModule = {
         return candidateTier ? TIERS.indexOf(candidateTier) : -1;
       };
       const chosen = [
-        ...new Set(settings.ladders.flatMap((ladder) => ladder.rungs.map((rung) => rung.model))),
+        ...new Set(
+          settings.ladders.flatMap((ladder) =>
+            ladder.rungs
+              .filter((rung) => !rung.runtime || rung.runtime === "pi")
+              .map((rung) => rung.model),
+          ),
+        ),
       ]
         .filter((candidate) => candidate !== model && rank(candidate) >= TIERS.indexOf(tier))
         .sort((a, b) => rank(a) - rank(b))
@@ -1436,7 +1465,8 @@ export const pipelinesModule: ServerModule = {
         "error" in entry ||
         entry.source !== "user" ||
         entry.hash !== run.hash ||
-        JSON.stringify(entry.stages) !== run.stages ||
+        JSON.stringify(run.stage_routes ? resolvedStages(entry, routesOf(run)) : entry.stages) !==
+          run.stages ||
         run.source !== "user"
       )
         throw new Error("Native pipeline definition changed. Start a new pass.");
@@ -1538,8 +1568,9 @@ export const pipelinesModule: ServerModule = {
         .at(-1);
       const note = failed ? await handoffNote(run, failed) : "";
       const target = prOf(run)?.conflict;
-      const giveTask = (agentId: string, reused: boolean) => {
+      const giveTask = (agentId: string, reused: boolean, route?: RoutingRecord) => {
         const turnId = insertTurn(run, stageIndex, stage, 1, "task", "worker", agentId, {
+          route,
           attempts: failed && failed.attempts + 1,
         });
         host.store.run(
@@ -1573,15 +1604,38 @@ export const pipelinesModule: ServerModule = {
         model: string | undefined,
       ): Promise<StepOutcome<StageCheckpoint>> => {
         await verifyDispatch(run);
+        let route = routesOf(run)[stage.name];
+        if (failed?.routing) {
+          const previous: RoutingRecord = JSON.parse(failed.routing);
+          if (previous.runtime === "pi") route = previous;
+          if (route?.route === "local")
+            throw new Error("Local task grant spent. Start a fresh pass.");
+        }
+        if (!route && !model) {
+          const role = await agents.roleDefaults("worker");
+          if (role.provider && role.modelId) model = `${role.provider}/${role.modelId}`;
+        }
+        if (!route && (model === ROUTE_MODEL || (stage.thinking && model === stage.model))) {
+          route = await select(
+            workspaces.get(run.workspace_id),
+            run.asking_agent_id,
+            stage,
+            run.brief,
+            !failed && !run.reuse_worker && reviewedWorker(stagesOf(run), !!run.bug_fix),
+            model && model !== ROUTE_MODEL && stage.thinking
+              ? { model, thinking: stage.thinking }
+              : undefined,
+          );
+        }
         return {
           checkpoint: { boot: bootId },
           commit: () => {
             const agent = agents.createStage(run.workspace_id, {
               role: "worker",
               title: stageTitle(run, stage.name),
-              ...(model ? { model } : {}),
+              ...(route ? piLaunch(route) : model ? { model } : {}),
             });
-            giveTask(agent.id, false);
+            giveTask(agent.id, false, route);
           },
         };
       };
@@ -1602,7 +1656,10 @@ export const pipelinesModule: ServerModule = {
           },
         };
       }
-      const pinned = run.worker_model === null ? await pressuredPin(stage) : undefined;
+      const pinned =
+        run.worker_model === null && !routesOf(run)[stage.name]
+          ? await pressuredPin(stage)
+          : undefined;
       if (pinned) {
         return {
           wait: true,
@@ -1642,7 +1699,12 @@ export const pipelinesModule: ServerModule = {
       {
         modelNote,
         attempts = 1,
-      }: { modelNote?: string | undefined; attempts?: number | undefined } = {},
+        route = routesOf(run)[stage.name],
+      }: {
+        modelNote?: string | undefined;
+        attempts?: number | undefined;
+        route?: RoutingRecord | undefined;
+      } = {},
     ): string => {
       const turnId = host.newId();
       const digest = stage.runtime
@@ -1667,6 +1729,17 @@ export const pipelinesModule: ServerModule = {
         host.now(),
         digest ?? null,
       );
+      if (route) {
+        const record = { ...route, agentId };
+        host.store.run(
+          "UPDATE pipelines_turns SET routing = ? WHERE id = ?",
+          JSON.stringify(record),
+          turnId,
+        );
+        void appendRecord(host.home.root, record).catch(() =>
+          host.log.error("Cannot append stage route", { turnId }),
+        );
+      }
       return turnId;
     };
 
@@ -2299,8 +2372,10 @@ export const pipelinesModule: ServerModule = {
         const settings = await loadSettings(host.home.root);
         for (const stage of stagesOf(run).filter(isReviewer)) {
           const configured = await reviewerModel(stage, settings);
-          if (!configured.model || configured.model !== task.reviewers[stage.name])
-            throw unavailable();
+          const turn = effectiveRun.turns.find((t) => t.stage === stage.name && !t.error);
+          const selected =
+            configured.model === ROUTE_MODEL ? turn?.routing?.model : configured.model;
+          if (!selected || selected !== task.reviewers[stage.name]) throw unavailable();
         }
         return tasks.certify(
           task,
@@ -2643,7 +2718,13 @@ export const pipelinesModule: ServerModule = {
       }
       const written = turns.some((turn) => turn.kind === "review" && turn.round === round);
       let settings: RouterSettings | undefined;
-      const members: { index: number; stage: PipelineStage; model?: string; note?: string }[] = [];
+      const members: {
+        index: number;
+        stage: PipelineStage;
+        model?: string;
+        note?: string;
+        route?: RoutingRecord;
+      }[] = [];
       for (const index of group.filter((i) => isReviewer(stageOf(run, i)))) {
         if (liveTurn(turns, "review", index)) continue;
         const stage = stageOf(run, index);
@@ -2664,7 +2745,24 @@ export const pipelinesModule: ServerModule = {
           throw new Error(
             `stage ${stage.name}: set the reviewer model in the pi-subagents settings`,
           );
-        members.push({ index, stage, ...chosen });
+        let route = routesOf(run)[stage.name];
+        if (!route && (chosen.model === ROUTE_MODEL || (stage.thinking && chosen.model)))
+          route = await select(
+            workspaces.get(run.workspace_id),
+            run.asking_agent_id,
+            stage,
+            run.brief,
+            false,
+            stage.thinking && chosen.model
+              ? { model: chosen.model, thinking: stage.thinking }
+              : undefined,
+          );
+        members.push({
+          index,
+          stage,
+          ...chosen,
+          ...(route && { route, model: route.model as string }),
+        });
       }
       if (members.length && !pr?.only)
         await requireRecordedModel(run.worker_agent_id as string, "worker");
@@ -2887,7 +2985,11 @@ export const pipelinesModule: ServerModule = {
               ),
               ...(member.stage.runtime && { runtime: member.stage.runtime }),
               ...(member.stage.effort && { effort: member.stage.effort }),
-              ...(member.model ? { model: member.model } : {}),
+              ...(member.route
+                ? piLaunch(member.route)
+                : member.model
+                  ? { model: member.model }
+                  : {}),
             });
             const turnId = insertTurn(
               run,
@@ -2897,7 +2999,7 @@ export const pipelinesModule: ServerModule = {
               "review",
               role,
               agent.id,
-              { modelNote: member.note },
+              { modelNote: member.note, route: member.route },
             );
             const message = prompt(turnId);
             if (member.stage.access && containsCredentialPattern(message))
@@ -2923,6 +3025,7 @@ export const pipelinesModule: ServerModule = {
       const run = runOf(subject);
       if (!run) return { next: null };
       if (run.paused_at !== null) return { wait: true };
+      if (run.stage_routes) await requireNativePipeline(run);
       const stage = stageOf(run, subject.stageIndex);
       if (stage.role === "worker") return advanceWorker(run, stage, subject.stageIndex);
       await verifySnapshot(run);
@@ -4054,7 +4157,7 @@ export const pipelinesModule: ServerModule = {
           );
         }
       }
-      if (open?.role === "worker") {
+      if (open?.role === "worker" && !open.routing) {
         const { records } = await readRecords(host.home.root, 500);
         const decision = records.find((record) => record.agentId === open.agent_id);
         if (decision) {
@@ -4135,7 +4238,7 @@ export const pipelinesModule: ServerModule = {
         requireProofs(request.tests);
         const reportedAt = host.now();
         host.store.run(
-          "UPDATE pipelines_turns SET report = ?, reported_at = ?, routing = ?, model = ? WHERE id = ?",
+          "UPDATE pipelines_turns SET report = ?, reported_at = ?, routing = COALESCE(routing, ?), model = ? WHERE id = ?",
           JSON.stringify(request),
           reportedAt,
           routing,
@@ -4153,7 +4256,7 @@ export const pipelinesModule: ServerModule = {
         return {
           ...row,
           report: JSON.stringify(request),
-          routing,
+          routing: row.routing ?? routing,
           model,
           reported_at: reportedAt,
         };
@@ -4634,6 +4737,7 @@ export const pipelinesModule: ServerModule = {
           next.role !== reviewer.role ||
           modelOf(next) !== modelOf(reviewer) ||
           next.runtime !== reviewer.runtime ||
+          next.thinking !== reviewer.thinking ||
           next.effort !== reviewer.effort
         )
           throw new ApiError(
@@ -4745,6 +4849,57 @@ export const pipelinesModule: ServerModule = {
       };
       validateLink();
       if (previous?.bug_fix) request.bugFix = true;
+      const priorTask =
+        previous &&
+        turnRows(previous.id).find(
+          (t) => t.agent_id === previous.worker_agent_id && t.kind === "task" && !t.error,
+        );
+      const localWorker = priorTask?.routing && JSON.parse(priorTask.routing).route === "local";
+      if (localWorker && entry.stages[0]?.worker === "reuse")
+        throw new ApiError(
+          422,
+          "bad_pipeline",
+          "A local worker grant ends with its task. Start a fresh implementation pass.",
+        );
+      let routes: Routes | undefined;
+      if (entry.stages.some((stage) => stage.runtimes)) {
+        if (
+          entry.source !== "user" ||
+          laneLookup?.(workspaceId) ||
+          !ordinaryAsking(askingAgentId, workspaceId) ||
+          (entry.stages[0]?.runtimes && request.workerModel)
+        )
+          throw new ApiError(
+            422,
+            "bad_pipeline",
+            "Runtime selection requires an ordinary user pipeline without a routed worker override",
+          );
+        if (containsCredentialPattern(request.brief))
+          throw new ApiError(422, "bad_pipeline", "Private stage brief withheld before routing");
+        routes = Object.create(null) as Routes;
+        for (const stage of entry.stages) {
+          if (!stage.runtimes) continue;
+          const prior =
+            previous?.hash === entry.hash &&
+            previous.source === entry.source &&
+            previous.stage_routes
+              ? routesOf(previous)[stage.name]
+              : undefined;
+          routes[stage.name] =
+            prior && prior.route !== "local"
+              ? prior
+              : await select(
+                  workspace,
+                  askingAgentId,
+                  stage,
+                  request.brief,
+                  stage.role === "worker" &&
+                    !only &&
+                    reviewedWorker(entry.stages, !!request.bugFix),
+                );
+        }
+        entry.stages = resolvedStages(entry, routes);
+      }
       if (entry.stages.some((s) => s.access)) {
         if (
           laneLookup?.(workspaceId) ||
@@ -4869,6 +5024,7 @@ export const pipelinesModule: ServerModule = {
         fixBase = (await ops?.head(location)) ?? null;
       }
       const reuse =
+        !localWorker &&
         !nativeWorker &&
         !only &&
         previous?.worker_agent_id &&
@@ -5282,6 +5438,12 @@ export const pipelinesModule: ServerModule = {
           reuse ? 1 : 0,
           contributors.size ? JSON.stringify([...contributors]) : null,
         );
+        if (routes)
+          host.store.run(
+            "UPDATE pipelines_runs SET stage_routes = ? WHERE id = ?",
+            JSON.stringify(routes),
+            id,
+          );
         if (nativeStart)
           host.store.run(
             "UPDATE pipelines_runs SET native_start = ? WHERE id = ?",
@@ -5729,4 +5891,6 @@ export const pipelinesModule: ServerModule = {
       return c.json({ run: viewOf(requireRun(run.id)) });
     });
   },
-};
+});
+
+export const pipelinesModule = createPipelinesModule();

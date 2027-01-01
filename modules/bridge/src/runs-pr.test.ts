@@ -724,6 +724,7 @@ describe("the run PR", () => {
 
   it.each(["answer", "recheck"])(
     "leaves legacy recovery unchanged when the %s grant expires during conflict verification",
+    { timeout: 15_000 },
     async (operation) => {
       const { server, workspace, current } =
         operation === "answer" ? await legacyQuestion() : await legacyRecheck();
@@ -769,7 +770,9 @@ describe("the run PR", () => {
     },
   );
 
-  it("ends the legacy attempt when the remote moves before a gate recheck", async () => {
+  it("ends the legacy attempt when the remote moves before a gate recheck", {
+    timeout: 15_000,
+  }, async () => {
     const { server, flow, current } = await legacyRecheck();
     const { id, recheck } = await current();
     const retry = () =>

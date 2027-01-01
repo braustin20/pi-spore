@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
@@ -169,6 +177,34 @@ const withLadders = (change: (ladders: typeof DEFAULT_SETTINGS.ladders) => void)
 };
 
 describe("Router: first request of a session", () => {
+  it("enforces a preselected local turn without reclassification, queue bypass or cloud retry", async () => {
+    const env = {
+      ...reviewedEnv,
+      PI_SPORE_LOCAL_PIN: JSON.stringify({ model: STRATA, thinking: "high", turn: "t1", rung: 2 }),
+    };
+    const { router, health, announced } = harness({ env }, 100, LIVE);
+    const { ctx, classifyCalls } = fakeContext(cwd);
+    const request = userRequest(task(BRIEF));
+    const busy = await busyStrata(1);
+    await expect(router.route(request, ctx)).rejects.toThrow("queue full");
+    await busy.release();
+    const route = await router.route(request, ctx);
+    expect(ref(route)).toBe(STRATA);
+    expect(announced).toEqual([STRATA]);
+    await router.releaseAll();
+    health.ok = false;
+    await expect(
+      router.route(
+        userRequest(BRIEF, { reason: "continuation", state: route.state as RouterState }),
+        ctx,
+      ),
+    ).rejects.toThrow("does not answer");
+    await expect(
+      router.route(userRequest(task(BRIEF), { state: route.state as RouterState }), ctx),
+    ).rejects.toThrow("grant missing or spent");
+    expect(classifyCalls).toHaveLength(0);
+    expect(existsSync(routingFile(home))).toBe(false);
+  });
   it("routes a bounded task local, holds the slot, starts the target, and records why", async () => {
     const { router, announced } = harness();
     const { ctx, notices, classifyCalls } = fakeContext(cwd);

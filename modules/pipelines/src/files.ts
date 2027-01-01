@@ -116,7 +116,18 @@ export interface FailedPipeline {
 export type PipelineEntry = Pipeline | FailedPipeline;
 
 const TOP_KEYS = ["id", "stage"];
-const AGENT_KEYS = ["name", "role", "model", "tier", "access", "cli", "context7", "unity_mcp"];
+const AGENT_KEYS = [
+  "name",
+  "role",
+  "model",
+  "tier",
+  "access",
+  "cli",
+  "context7",
+  "unity_mcp",
+  "runtimes",
+  "thinking",
+];
 const WORKER_KEYS = [...AGENT_KEYS, "worker", "runtime", "effort", "file"];
 const REVIEWER_KEYS = [
   ...AGENT_KEYS,
@@ -177,9 +188,15 @@ export function parsePipeline(
   }
   if (file.id !== name) throw bad(`id "${file.id}" must equal the file name "${name}"`);
   const first = file.stage[0];
-  if (first?.role === "worker" && first.runtime && !first.file && first.access !== "isolated") {
+  if (
+    first?.role === "worker" &&
+    (first.runtime || (first.runtimes && !first.runtimes.includes("pi"))) &&
+    !first.file &&
+    first.access !== "isolated"
+  ) {
     for (const stage of file.stage) {
-      if (stage.runtime) stage.access ??= "workspace";
+      if (stage.runtime || (stage.runtimes && !stage.runtimes.includes("pi")))
+        stage.access ??= "workspace";
     }
   }
   checkStages(file.stage, name, source, bad);
@@ -219,30 +236,43 @@ function checkStages(
       if (!allowed.includes(key))
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
-    if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
     if (
-      stage.unity_mcp &&
-      (!stage.runtime || stage.role !== "worker" || stage.access !== "workspace")
+      stage.runtimes &&
+      (source !== "user" ||
+        BUILT_INS.some((entry) => entry.id === name) ||
+        stage.runtime ||
+        stage.model ||
+        stage.worker ||
+        stage.effort ||
+        stage.thinking)
     )
+      throw bad(
+        `${where}: runtimes requires a separate user pipeline without reuse or an explicit model, runtime or effort`,
+      );
+    if (
+      stage.thinking &&
+      (source !== "user" || stage.runtime || !stage.model || stage.model === ROUTE_MODEL)
+    )
+      throw bad(`${where}: thinking requires an explicit Pi model in a user pipeline`);
+    const native = stage.runtime || stage.runtimes?.some((runtime) => runtime !== "pi");
+    if (stage.file && !native) throw bad(`${where}: file requires a native worker`);
+    if (stage.unity_mcp && (!native || stage.role !== "worker" || stage.access !== "workspace"))
       throw bad(`${where}: Unity MCP requires a native workspace worker`);
-    if (stage.cli && (!stage.runtime || !stage.access))
+    if (stage.cli && (!native || !stage.access))
       throw bad(`${where}: cli requires a multi-file native stage`);
     if (
       stage.context7 &&
-      (!stage.runtime ||
+      (!native ||
         stage.access !== "workspace" ||
         !stage.context7.query.trim() ||
         containsCredentialPattern(JSON.stringify(stage.context7)))
     )
       throw bad(`${where}: Context7 requires a native workspace stage and a fixed public query`);
-    if (
-      stage.access &&
-      (!stage.runtime || stage.file || BUILT_INS.some((entry) => entry.id === name))
-    )
+    if (stage.access && (!native || stage.file || BUILT_INS.some((entry) => entry.id === name)))
       throw bad(`${where}: access needs a separate native user pipeline without file`);
     if (stage.access === "workspace" && stages[0]?.access !== "workspace")
       throw bad(`${where}: workspace review requires a workspace worker`);
-    if (stage.runtime) {
+    if (native) {
       if (stage.role === "worker") {
         if (BUILT_INS.some((entry) => entry.id === name) || stage.worker)
           throw bad(`${where}: a native worker needs a separate user pipeline without reuse`);
@@ -267,16 +297,15 @@ function checkStages(
           );
       }
       if (
-        source !== "user" ||
-        !nativePin(stage.runtime, stage.model, stage.effort) ||
-        stage.tier !== undefined
+        stage.runtime &&
+        (source !== "user" ||
+          !nativePin(stage.runtime, stage.model, stage.effort) ||
+          stage.tier !== undefined)
       )
         throw bad(
           `${where}: native review needs a user pipeline, model = "${stage.runtime}/<model id>" and explicit ${stage.runtime === "codex" ? "low, medium, high or xhigh" : "low"} effort without a tier`,
         );
     } else if (stage.effort) throw bad(`${where}: effort requires a native runtime`);
-    else if (stage.model?.startsWith("codex/"))
-      throw bad(`${where}: codex/ requires runtime = "codex"`);
     if (stage.model !== undefined && stage.tier !== undefined)
       throw bad(`${where}: set model or tier, not both`);
     if (stage.worker === "reuse" && (stage.model !== undefined || stage.tier !== undefined))
@@ -296,6 +325,10 @@ function checkStages(
   if (stages[0]?.role !== "worker") throw bad("the first stage must be the worker stage");
 }
 
+export function checkResolved(stages: PipelineStage[], id: string) {
+  checkStages(stages, id, "user", (reason) => new ApiError(422, "bad_pipeline", reason));
+}
+
 const noFolder = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 async function readFolder(dir: string, source: PipelineSource): Promise<PipelineEntry[]> {
@@ -310,7 +343,7 @@ async function readFolder(dir: string, source: PipelineSource): Promise<Pipeline
     try {
       const entry = parsePipeline(await readFile(path), id, source, path);
       if (
-        (entry.stages[0]?.runtime || entry.stages.some((s) => s.access)) &&
+        (entry.stages[0]?.runtime || entry.stages.some((s) => s.access || s.runtimes)) &&
         ((await realpath(path)) !== path || (await lstat(path)).nlink !== 1)
       )
         throw new ApiError(
@@ -335,7 +368,11 @@ export async function loadPipelines(userDir: string, projectDir: string): Promis
   for (const entry of await readFolder(userDir, "user")) byId.set(entry.id, entry);
   for (const entry of await readFolder(projectDir, "project")) {
     const user = byId.get(entry.id);
-    if (user && "stages" in user && (user.stages[0]?.runtime || user.stages.some((s) => s.access)))
+    if (
+      user &&
+      "stages" in user &&
+      (user.stages[0]?.runtime || user.stages.some((s) => s.access || s.runtimes))
+    )
       byId.set(entry.id, {
         id: entry.id,
         source: entry.source,

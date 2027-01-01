@@ -1,6 +1,6 @@
 import Type, { type Static } from "typebox";
 import { ActionRunStatus } from "./actions.js";
-import { ModelRef, StageRole } from "./agents.js";
+import { ModelRef, StageRole, ThinkingLevel } from "./agents.js";
 
 /** The line that starts the log tail in a failed gate's message; the web splits the message here. */
 export const GATE_LOG_HEADING = "Log (last 4 KB):";
@@ -41,6 +41,13 @@ export const PipelineStage = Type.Object(
     name: PipelineName,
     role: Type.Optional(StageRole),
     runtime: Type.Optional(NativeRuntime),
+    runtimes: Type.Optional(
+      Type.Array(Type.Union([Type.Literal("pi"), NativeRuntime]), {
+        minItems: 1,
+        uniqueItems: true,
+      }),
+    ),
+    thinking: Type.Optional(ThinkingLevel),
     effort: Type.Optional(NativeEffort),
     file: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
     access: Type.Optional(Type.Union([Type.Literal("isolated"), Type.Literal("workspace")])),
@@ -443,6 +450,10 @@ export const PipelineTurn = Type.Object({
         Type.Literal("wait"),
       ]),
       model: Type.Optional(Type.String()),
+      runtime: Type.Optional(Type.Union([Type.Literal("pi"), NativeRuntime])),
+      thinking: Type.Optional(ThinkingLevel),
+      rung: Type.Optional(Type.Integer({ minimum: 1, maximum: 3 })),
+      plan: Type.Optional(Type.String()),
       reasons: Type.Array(Type.String()),
     }),
   ),
