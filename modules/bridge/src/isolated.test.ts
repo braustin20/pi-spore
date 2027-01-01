@@ -35,6 +35,7 @@ import { asAgent, json, until } from "./testing.js";
 
 beforeEach(setUp);
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   syncBuiltinESMExports();
   vi.unstubAllEnvs();
@@ -252,6 +253,25 @@ async function answer(fixture: Awaited<ReturnType<typeof prepare>>, beforeAnswer
   return first;
 }
 
+it("rejects an agent-supplied Context7 query before any request", { timeout: 30000 }, async () => {
+  const { home, sync, begin, pipeline } = await prepare("antigravity", true);
+  userPipeline(
+    home,
+    "p",
+    pipeline.replaceAll(
+      'access = "isolated"',
+      'context7 = { libraryId = "/demo/library", query = "usage" }',
+    ),
+  );
+  writeFileSync(join(sync, "query-override"), "");
+  const run = await (await begin()).wait();
+  expect(run.blocked).toMatch(/refused|denied/);
+  expect(globalThis.fetch).not.toHaveBeenCalledWith(
+    "https://mcp.context7.com/mcp",
+    expect.anything(),
+  );
+});
+
 it("stops a workspace attempt when the effective Git committer changes", {
   timeout: 30000,
 }, async () => {
@@ -378,6 +398,48 @@ it("rejects a final reviewer verdict after snapshot Git settings change", {
   expect(stopped.turns.at(-1)?.report).toBeUndefined();
   expect(stopped.blocked).toBeTruthy();
 });
+
+it.each(["Scripts", "text asset"])(
+  "limits Unity asset changes to existing C# source: %s",
+  {
+    timeout: 30000,
+  },
+  async (scenario) => {
+    const fixture = await prepare("codex", true);
+    const { home, cwd, sync, git, pipeline, server, id } = fixture;
+    userPipeline(home, "p", pipeline.replaceAll('access = "isolated"', ""));
+    writeFileSync(join(sync, "workspace"), "");
+    for (const dir of ["Assets/Scripts", "Temp", "ProjectSettings"])
+      mkdirSync(join(cwd, dir), { recursive: true });
+    writeFileSync(join(cwd, "ProjectSettings/ProjectVersion.txt"), "editor version");
+    writeFileSync(join(cwd, "Assets/Scripts/Result.cs"), "class Result {}");
+    writeFileSync(join(cwd, "Assets/Scripts/Result.cs.meta"), "guid: fixture");
+    writeFileSync(join(cwd, "Assets/Notes.txt"), "unchanged");
+    writeFileSync(join(cwd, "Assets/Texture.png"), Buffer.alloc(5 * 1024 * 1024));
+    writeFileSync(join(cwd, ".gitignore"), "ignored.txt\nTemp/\n");
+    git("add", ".");
+    git("commit", "-qm", "Unity source");
+    git("branch", "-f", "main", "HEAD");
+    if (scenario === "text asset") {
+      writeFileSync(join(sync, "text-asset"), "");
+      const run = await (await fixture.begin()).wait();
+      expect(readFileSync(join(cwd, "Assets/Notes.txt"), "utf8")).toBe("unchanged");
+      expect(run.blocked).toMatch(/refused|denied/);
+      return;
+    }
+    const first = await answer(fixture);
+    const result = await first.wait();
+    expect(result.state, result.blocked ?? result.message).toBe("changes_requested");
+    expect(git("show", "HEAD:Assets/Scripts/Result.cs")).toBe(
+      "class Result { public const int Value = 1; }",
+    );
+    expect(git("diff", "--name-only", "main", "--", "Assets")).toBe("Assets/Scripts/Result.cs");
+    const lock = join(cwd, "Temp/UnityLockfile");
+    writeFileSync(lock, "");
+    expect(await (await startBugFix(server, id)).text()).toContain("Unity lock");
+    expect(existsSync(lock)).toBe(true);
+  },
+);
 
 it("reviews an existing Unity revision with isolated gates but no editor or local author", {
   timeout: 30000,
@@ -509,7 +571,37 @@ for (const runtime of ["antigravity", "codex"]) {
     );
     userPipeline(home, "p", diagnostic);
     expect((await startBugFix(server, id)).status).toBe(422);
-    userPipeline(home, "p", diagnostic.replaceAll('access = "isolated"', ""));
+    const requests: unknown[] = [];
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url !== "https://mcp.context7.com/mcp") return original(url, init);
+      const { id, method, params } = JSON.parse(String(init.body));
+      if (method === "initialize")
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "context7", version: "1" },
+          },
+        });
+      if (method === "notifications/initialized") return new Response(null, { status: 202 });
+      requests.push([method, params.name, params.arguments, init.redirect, init.credentials]);
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: { content: [{ type: "text", text: "public documentation" }] },
+      });
+    });
+    userPipeline(
+      home,
+      "p",
+      diagnostic.replaceAll(
+        'access = "isolated"',
+        'cli = "installed"\ncontext7 = { libraryId = "/demo/library", query = "usage" }',
+      ),
+    );
     unlinkSync(skill);
     writeFileSync(join(sync, "workspace"), "");
     writeFileSync(join(cwd, "private.txt"), "withheld");
@@ -541,6 +633,15 @@ for (const runtime of ["antigravity", "codex"]) {
     expect(git("show", "HEAD:a.txt")).toBe("corrected");
     expect(fs.statSync(source).mode & 0o777).toBe(mode);
     expect(git("log", "-1", "--format=%an/%cn")).toBe("t/Fixture Committer");
+    expect(requests).toEqual(
+      Array(4).fill([
+        "tools/call",
+        "query-docs",
+        { libraryId: "/demo/library", query: "usage" },
+        "error",
+        "omit",
+      ]),
+    );
   });
   const proof = process.env.SPORE_ISOLATED_PROOF;
   if (proof)

@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { ApiError } from "@pi-spore/module-api";
 import {
+  containsCredentialPattern,
   nativePin,
   PipelineFile,
   type PipelineSource,
@@ -115,7 +116,7 @@ export interface FailedPipeline {
 export type PipelineEntry = Pipeline | FailedPipeline;
 
 const TOP_KEYS = ["id", "stage"];
-const AGENT_KEYS = ["name", "role", "model", "tier", "access", "context7", "unity_mcp"];
+const AGENT_KEYS = ["name", "role", "model", "tier", "access", "cli", "context7", "unity_mcp"];
 const WORKER_KEYS = [...AGENT_KEYS, "worker", "runtime", "effort", "file"];
 const REVIEWER_KEYS = [
   ...AGENT_KEYS,
@@ -221,10 +222,16 @@ function checkStages(
     if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
     if (stage.unity_mcp)
       throw bad(`${where}: Unity MCP has no approved revision-bound editor target. Use Pi.`);
-    if (stage.context7)
-      throw bad(
-        `${where}: Context7 requires isolated MCP argument restrictions unavailable in these CLIs. Use Pi.`,
-      );
+    if (stage.cli && (!stage.runtime || !stage.access))
+      throw bad(`${where}: cli requires a multi-file native stage`);
+    if (
+      stage.context7 &&
+      (!stage.runtime ||
+        stage.access !== "workspace" ||
+        !stage.context7.query.trim() ||
+        containsCredentialPattern(JSON.stringify(stage.context7)))
+    )
+      throw bad(`${where}: Context7 requires a native workspace stage and a fixed public query`);
     if (
       stage.access &&
       (!stage.runtime || stage.file || BUILT_INS.some((entry) => entry.id === name))

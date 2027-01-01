@@ -10,8 +10,13 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   const modes = schema.properties.op.enum;
   for (const op of ["run", "ask", "write", "delete"]) assert.equal(modes.includes(op), worker);
   assert.equal(modes.includes("skill"), false);
-  assert.equal(modes.includes("context7"), false);
+  assert.equal(modes.includes("context7"), !!packet.context7);
   const read = async (op, args = {}) => JSON.parse(await call({ op, ...args }));
+  if (packet.context7) {
+    if (existsSync(`${sync}/query-override`)) await read("context7", { query: "different" });
+    assert.equal((await read("context7")).text, "public documentation");
+    assert.equal((await read("context7", { offset: 7 })).text, "documentation");
+  }
   if (existsSync(`${sync}/npm`)) {
     assert.match((await read("read", { path: "AGENTS.md" })).text, /AGENTS/);
     assert.match((await read("read", { path: "docs/index.md" })).text, /architecture/);
@@ -87,6 +92,19 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
           ]
         : [],
     };
+  }
+  if (packet.unity) {
+    assert.equal(
+      (await read("list", { path: "Assets/" })).text,
+      "Assets/Notes.txt\nAssets/Scripts/Result.cs",
+    );
+    if (existsSync(`${sync}/text-asset`))
+      await call({ op: "write", path: "Assets/Notes.txt", text: "modified" });
+    await call({
+      op: "write",
+      path: "Assets/Scripts/Result.cs",
+      text: "class Result { public const int Value = 1; }",
+    });
   }
   if (existsSync(`${sync}/escape`))
     await call({ op: "write", path: "../outside.txt", text: "bad" });

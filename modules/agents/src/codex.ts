@@ -254,7 +254,15 @@ function session(
         signal.throwIfAborted();
         turn.enableWorkspace();
       }
-      peer = await codexProcess(root, command, signal, receive, fail, isolated?.access);
+      peer = await codexProcess(
+        root,
+        command,
+        signal,
+        receive,
+        fail,
+        isolated?.access,
+        isolated?.cli,
+      );
       if (signal.aborted) await dispose();
       expect(
         Type.Object({

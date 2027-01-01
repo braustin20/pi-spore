@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import Type from "typebox";
 import { Check } from "typebox/value";
+import { installedCli } from "./installed-cli.js";
 import { projectWiki, wikiPath } from "./native-skill.js";
 import { nativeMounts, type ReviewCommand } from "./review-process.js";
 
@@ -37,7 +38,7 @@ const disabled = [
 const launchError =
   "Cannot launch isolated Codex. Check bubblewrap, system libraries and CLI installation.";
 
-async function sandbox(root: string, signal: AbortSignal, skill?: string) {
+async function dedicated(root: string) {
   const dir = join(root, "codex-stage");
   const binary = join(dir, "codex");
   const auth = join(dir, "login", "auth.json");
@@ -61,6 +62,14 @@ async function sandbox(root: string, signal: AbortSignal, skill?: string) {
     throw new Error(
       "Codex needs a private CLI file login at codex-stage/login/auth.json (mode 0600)",
     );
+  return { binary, auth };
+}
+
+async function sandbox(
+  { binary, auth }: { binary: string; auth: string },
+  signal: AbortSignal,
+  skill?: string,
+) {
   const mounts = [
     ...(await nativeMounts(binary, signal, false)),
     "--ro-bind",
@@ -84,7 +93,7 @@ async function sandbox(root: string, signal: AbortSignal, skill?: string) {
     "PATH",
     "/bin",
   ];
-  // Check the executable in isolation before exposing even its own dedicated login.
+  // Probe without exposing the login.
   return (signedIn: boolean) => ({
     command: "/usr/bin/bwrap",
     args: [
@@ -104,13 +113,19 @@ export async function codexProcess(
   receive: (line: string) => void,
   fail: (reason: string) => void,
   access?: "isolated" | "workspace",
+  cli?: "installed",
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "spore-codex-"));
   const cleanup = () => rm(cwd, { recursive: true, force: true });
   try {
+    const installed = cli && !command ? await installedCli("codex") : undefined;
     const launch = command
       ? () => command
-      : await sandbox(root, signal, access ? join(cwd, wikiPath) : undefined);
+      : await sandbox(
+          installed ?? (await dedicated(root)),
+          signal,
+          access ? join(cwd, wikiPath) : undefined,
+        );
     const probe = launch(false);
     const result = await promisify(execFile)(probe.command, [...probe.args, "--version"], {
       cwd,
@@ -123,6 +138,7 @@ export async function codexProcess(
     });
     if (!Check(Type.Literal(`codex-cli ${version}`), result.stdout.trim()))
       throw new Error(`Unsupported Codex CLI. Install codex-cli ${version}`);
+    await installed?.verify();
     signal.throwIfAborted();
     if (access) projectWiki(root, "codex", cwd, access === "workspace");
     const app = launch(true);

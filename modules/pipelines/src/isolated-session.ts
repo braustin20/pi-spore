@@ -8,6 +8,7 @@ import {
   workspaceTool,
 } from "@pi-spore/shared";
 import { Check } from "typebox/value";
+import { context7Docs } from "./context7.js";
 import type { isolatedInput } from "./isolated-input.js";
 import type { WorkerAttempt } from "./native-worker.js";
 
@@ -39,7 +40,8 @@ export function isolatedSession(
   },
 ) {
   const worker = stage.role === "worker";
-  const schema = workspaceTool(worker);
+  const schema = workspaceTool(worker, stage);
+  let docs: string | undefined;
   const { files, edits } = input;
   let busy = false,
     closed = false,
@@ -89,6 +91,15 @@ export function isolatedSession(
     await check();
     const { op, path, offset, query } = value;
     switch (op) {
+      case "context7":
+        if (
+          !stage.context7 ||
+          !input.workspace ||
+          Object.keys(value).some((key) => key !== "op" && key !== "offset")
+        )
+          throw refused();
+        docs ??= await context7Docs(stage.context7, attempt.signal);
+        return page(docs, offset);
       case "list":
         return page(
           [...files.keys()]

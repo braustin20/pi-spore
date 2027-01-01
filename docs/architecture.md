@@ -1043,6 +1043,11 @@ gates pass (ADR 0158, ADR 0265).
     without loading system or global Git configuration for the commit. Project checks, tests and
     committed gates run as ordinary **host actions**, not in the CLI or an offline sandbox. No npm profile or
     per-workspace approval. Code can execute before review. Do not use this for untrusted code.
+  - **Workspace resources** ([ADR 0280](decisions/0280-native-stage-resources.md)). A user stage can pin a
+    public Context7 library and query. The workspace operation accepts only an offset. The server calls the
+    fixed MCP endpoint once per requesting attempt and pages bounded text. The CLI gets no external server
+    configuration. For Unity, workspace snapshots omit assets and metadata. Workers check the worktree's
+    Unity lock before edits. Under Assets and Packages, only existing C# files can change. No live editor control.
   - **Isolated coding and exploration.** See [setup, examples and limits](native-coding.md). Explicit
     `access = "isolated"` replaces `file` on a native worker or adds read-only investigation to a native
     reviewer. `isolated-input.ts` builds the committed snapshot. `isolated-session.ts` rechecks the checkout,
@@ -1076,7 +1081,12 @@ gates pass (ADR 0158, ADR 0265).
     session ID (and Codex thread ID) with a fresh nonce and binds it to the stage turn and confirmed settings. Certification
     checks the persisted reference, agent, workspace, stage, turn and actual model and effort. An older
     configuration-only reference cannot certify work. Pi still requires its own session file.
-  - **Codex installation.** Use glibc Linux x64 or arm64, GNU `/usr/bin/readelf`, `/usr/bin/bwrap` with
+  - **Installed CLI option.** A multi-file stage with `cli = "installed"` uses `installed-cli.ts` to find a
+    standalone executable in fixed local and system bin directories and validate one private login file by
+    metadata. Check the version before mounting the file read-only, recheck file identities and start the
+    normal one-shot transport. Neither a personal home nor its settings are mounted. The dedicated setup
+    below applies when `cli` is absent. Never fall back between accounts. See [paths and versions](native-coding.md#installed-clis-and-workspace-resources).
+  - **Dedicated Codex installation.** Use glibc Linux x64 or arm64, GNU `/usr/bin/readelf`, `/usr/bin/bwrap` with
     user namespaces, system libraries and `/etc/ssl/certs/ca-certificates.crt`. Install the trusted
     standalone `codex-cli 0.179.0` ELF executable as `<PI_SPORE_HOME>/codex-stage/codex` (no wrapper or
     symlink). From an empty directory outside the project, provision a separate ChatGPT login with that
@@ -1115,7 +1125,7 @@ gates pass (ADR 0158, ADR 0265).
     The CLI help, feature flags, generated schemas and sandboxed version probe were checked offline.
     Tests use a fake stdio server and real workbench and Git. Live login, model availability, inference,
     streamed event ordering and provider-side enforcement have not been verified against an account.
-  - **Antigravity installation.** Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
+  - **Dedicated Antigravity installation.** Use glibc Linux on x64 or arm64. Install GNU binutils (`/usr/bin/readelf`) and `/usr/bin/bwrap` with
     user namespaces and `--tmp-overlay` support. Use standalone Node and the trusted official `agy` binary
     (protocol target: 1.6.4) at `<PI_SPORE_HOME>/antigravity-review/agy`. `review-libraries.ts` reads ELF
     metadata without running the CLI or `ldd`. It mounts only the loader and individual dependencies from
@@ -1130,7 +1140,7 @@ gates pass (ADR 0158, ADR 0265).
     before enabling. The production login path has not been verified against a live account.
   - `review-process.ts` starts `agy acp --sandbox --process-per-session --include-default-customizations=false
     --disable-telemetry` with an empty environment apart from sandbox settings, isolated processes, temporary
-    HOME overlay, read-only cwd (empty except for the skill in multi-file stages), runtime libraries,
+    HOME (an overlay for dedicated login seeds), read-only cwd (empty except for the skill in multi-file stages), runtime libraries,
     CA and resolver files, Node for the relay and a
     private Unix socket. Network access is shared, not filtered. The CLI is trusted with its own login.
     There is no checkout, host shell, inherited bridge credential, client filesystem or terminal. The inline agent
