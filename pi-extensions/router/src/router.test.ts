@@ -177,6 +177,33 @@ const withLadders = (change: (ladders: typeof DEFAULT_SETTINGS.ladders) => void)
 };
 
 describe("Router: first request of a session", () => {
+  it.each([1, 2])(
+    "keeps local rung %i on its own turn through question answers and retries",
+    async (rung) => {
+      const env = {
+        ...reviewedEnv,
+        PI_SPORE_LOCAL_PIN: JSON.stringify({ model: STRATA, thinking: "high", turn: "t1", rung }),
+      };
+      const { router } = harness({ env });
+      const { ctx } = fakeContext(cwd);
+      const send = (text: string, state?: RouterState) =>
+        router.route(userRequest(text, state ? { state } : {}), ctx);
+      const first = await send(task(BRIEF));
+      const state = first.state as RouterState;
+      const answer =
+        "Your orchestrator answered your question q1.\nQuestion: Which file?\nAnswer: math.ts\nGo on with the turn, then call report with this turn.\n\nTurn: t1";
+      expect(ref(await send(answer, state))).toBe(STRATA);
+      expect(ref(await router.route(userRequest(answer, { reason: "retry", state }), ctx))).toBe(
+        STRATA,
+      );
+      await expect(send(answer.replace("t1", "t2"), state)).rejects.toThrow(
+        "grant missing or spent",
+      );
+      await expect(send(task(BRIEF).replace("t1", "t2"))).rejects.toThrow("grant missing or spent");
+      await expect(send(task(BRIEF), state)).rejects.toThrow("grant missing or spent");
+      await router.releaseAll();
+    },
+  );
   it("enforces a preselected local turn without reclassification, queue bypass or cloud retry", async () => {
     const env = {
       ...reviewedEnv,

@@ -302,22 +302,22 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They appear in the picker
   after side chats. A busy, starting, or waiting stage agent sets the workspace's status line (section 13).
-  - `AgentsKey.createStage(workspaceId, { role, title, model? })` inserts the row and starts nothing, so the
-    pipelines module commits it with the `deliver` that starts it. `roleDefaults(role)` reads
+  - `AgentsKey.createStage(workspaceId, { role, title, model?, runtime?, effort?, thinking? })` inserts the row
+    and starts nothing. Pipelines commit the row with the `deliver` that starts it. `roleDefaults(role)` reads
     `subagents.agentOverrides.<role>`, with `planner` and `coordinator` falling back to `orchestrator` when they
     set neither model nor thinking (ADR 0175, ADR 0181); `availableModels(callerAgentId?)` lists the models Pi can run (a busy
     caller's own process answers, so it does not wait for a slot it holds); `modelsUsed(agentId)` lists the physical
     models Pi recorded on the agent's assistant messages; `sessionRoles(workspaceId)` lists the session file and role of each agent that has a session,
     so the `usage` module can split token use per role.
-  - The thinking level comes from the role default. Env adds `PI_SPORE_CHAT_KIND=stage` and `PI_SPORE_STAGE_ROLE`.
+  - Pi uses the selected rung or explicit thinking level, otherwise the role default. Native stages require a
+    pinned runtime, model and effort. Pi's environment adds `PI_SPORE_CHAT_KIND=stage` and `PI_SPORE_STAGE_ROLE`.
   - Reviewer roles are read-only like side chats: `--tools read,grep,find,ls,artifacts_list,artifacts_read,report,
     ask_coordinator,ask_orchestrator` (spore-bridge registers `ask_coordinator` only in a lane and
     `ask_orchestrator` only outside one), `--exclude-tools 'mcp__*'`, and a read-only token. A stage `worker` has
     Pi's normal tools less `contact_supervisor` (`--exclude-tools contact_supervisor`): that pi-subagents tool works
     only in a child pi-subagents started, so it always fails in a stage agent (ADR 0179).
-  - The model cannot change (`POST /api/agents/:id/model` answers 409 `stage_model_fixed`; the picker shows a
-    fixed model and still lets the user change effort). A stage whose agent failed continues on Retry, or gets a fresh agent on Fresh
-    agent (section 8, "Failed turns").
+  - The model and effort cannot change. Both operations answer 409 `stage_model_fixed`. A stage whose agent
+    failed continues on Retry, or gets a fresh agent on Fresh agent (section 8, "Failed turns").
   - `turnError(agentId)` says why the agent's last run failed, as `{ error, provider? }`: the error of a `failed`
     status, or the `errorMessage` of the last assistant message when Pi ended the turn with `stopReason: "error"` (a
     provider that refused, such as a full usage window), with that message's `provider`. While the agent is not busy,
@@ -1019,6 +1019,8 @@ gates pass (ADR 0158, ADR 0265).
   the exact `router.stageRoles` entry matching the stage role. A native option requires the same review and
   gate coverage as a native pin. Native-only resources exclude Pi. Resolve these stages at run admission,
   then validate the concrete stages and pin access, inputs and evidence as for a handwritten pipeline.
+  A review-only run skips worker selection. It retains a contributing pass's pin for evidence when available,
+  otherwise just the worker's name, role and gate isolation setting.
   `pipelines_runs.stage_routes` stores the decisions alongside the concrete `stages`. The file hash binds
   the unresolved source. Reapply the saved choices when checking the file, not current ladder preferences.
   Existing pipeline definitions without `runtimes` keep their stage, run and role overrides and approval
@@ -1864,7 +1866,8 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   Missing custom classifiers or credentials count as classifier failure. The estimate uses the task and named
   files. `Router.initial` and `planStates` share the rules below. Each ladder rung can name `runtime` (Pi by
   default). Native candidates require both a runtime on the rung and permission on the stage. A native-only
-  ladder needs no Pi catalog. The server checks Pi input and thinking support, or the native executable, login
+  stage needs no Pi catalog. A stage allowing Pi can still run locally even if all cloud rungs are native.
+  The server checks Pi input and thinking support, or the native executable, login
   setup and applicable skill. Native adapters confirm the actual model and effort at startup before work.
   Full plans are skipped. Only with both explicit `runtimes` and configured ladders can preflight failure try
   another authorized candidate. A bad pin, exhaustion or failed startup stops work. No retry on a new runtime.
@@ -1874,8 +1877,9 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   matching plan label. Report unknown as room.
 - Cloud Pi stages launch on the physical model. Only a local selection uses `spore/auto` to enforce an exact
   `PI_SPORE_LOCAL_PIN` from the open turn. The extension checks the real prompt budget, target, task grant,
-  queue, health and lock without classifying again or escalating. A local worker grant cannot be reused for
-  corrections. A changed target or failed check stops work. Plain Pi routing ignores non-Pi rungs.
+  queue, health and lock without classifying again or escalating. The pin binds both local rungs to the same
+  open turn through answers and retries. A resumed virtual stage with a local pin must restore the saved physical
+  model and thinking level. A local worker grant cannot be reused for corrections. A changed target or failed check stops work. Plain Pi routing ignores non-Pi rungs.
 - On every request the Pi extension checks the whole settings file. Invalid settings and forbidden routes still stop the
   request. A missing ladder model or an unsupported thinking level on a rung or local target gives a chat warning and
   a reason on any decision record, with the setting path (such as `router.ladders[2].rungs[1].thinking`). A missing

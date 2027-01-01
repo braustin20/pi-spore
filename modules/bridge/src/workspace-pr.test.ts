@@ -294,6 +294,31 @@ async function refinement(script: Record<string, unknown[]>, test = "pass", home
 }
 
 describe("reviewing a declined PR", () => {
+  it("reviews a mixed pipeline without resolving its unavailable automatic worker", async () => {
+    const { server, run, edit, covered } = await refinement({ reviewer: [approve] });
+    edit("refined");
+    const codex = { runtime: "codex", model: "codex/gpt-5.4", thinking: "high" };
+    const router = {
+      ladders: [{ plan: "codex", rungs: Array(3).fill(codex) }],
+      stageRoles: { reviewer: { model: "fake/mid", thinking: "medium" } },
+    };
+    writeFileSync(join(server.paths.root, "settings.json"), JSON.stringify({ router }));
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview('runtimes = ["pi"]').replace('tier = "route"', 'tier = "route"\nruntimes = ["codex", "pi"]')}
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"`,
+    );
+    const result = await run({ ...review, pipeline: "p" });
+    expect(result.state, result.blocked).toBe("passed");
+    expect(result.stages[0]).toEqual({ name: "implement", role: "worker" });
+    expect(result.turns).toMatchObject([{ role: "reviewer", routing: { model: "fake/mid" } }]);
+    expect(await covered()).toBe(true);
+  });
+
   it("corrects a task across an unrelated pass without adopting its tests or allowing forks", async () => {
     const { run, call, edit } = await refinement({
       worker: [DONE, { summary: "Other", tests: [{ name: "other" }] }, DONE],

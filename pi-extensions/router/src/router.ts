@@ -70,6 +70,20 @@ export interface RouterState {
   decidedAt: number;
   reasons: string[];
   reviewedTask?: string;
+  stageTurn?: string;
+}
+
+export function parseLocalPin(value: string) {
+  return parse(
+    Type.Object({
+      model: Type.String({ minLength: 1 }),
+      thinking: Type.String({ minLength: 1 }),
+      rung: Type.Union([Type.Literal(1), Type.Literal(2)]),
+      turn: Type.String({ minLength: 1 }),
+    }),
+    JSON.parse(value),
+    "local stage pin",
+  );
 }
 
 export type RouterRequest = ModelRouteRequest<RouterState>;
@@ -209,7 +223,7 @@ export class Router {
     const settings = await loadSettings(this.deps.home);
     const pin = this.deps.env.PI_SPORE_LOCAL_PIN;
     if (pin && this.deps.env.PI_SPORE_CHAT_KIND === "stage")
-      return this.localStage(JSON.parse(pin), request, ctx, settings);
+      return this.localStage(pin, request, ctx, settings);
     const warnings = checkCatalog(settings, ctx);
     if (warnings.length) ctx.ui.notify(`spore/auto: ${warnings.join("; ")}`, "warning");
     const routing = { ctx, settings, warnings };
@@ -227,42 +241,38 @@ export class Router {
   }
 
   private async localStage(
-    raw: unknown,
+    raw: string,
     request: RouterRequest,
     ctx: ExtensionContext,
     settings: RouterSettings,
   ): Promise<ModelRoute<RouterState>> {
-    const { model, thinking, rung, turn } = parse(
-      Type.Object({
-        model: Type.String(),
-        thinking: Type.String(),
-        rung: Type.Union([Type.Literal(1), Type.Literal(2)]),
-        turn: Type.String({ minLength: 1 }),
-      }),
-      raw,
-      "local stage pin",
-    );
+    const { model, thinking, rung, turn } = parseLocalPin(raw);
     const target = settings.localTargets.find((t) => t.model === model && t.thinking === thinking);
     if (!target)
       throw new RouterConfigError(`Pinned local target ${model} (${thinking}) is unavailable`);
     const route = checkedRoute(ctx, "local stage pin", model, target.thinking);
-    const first = !request.state;
-    if (
-      rung === 2 &&
-      (this.reviewedTask !== turn ||
-        (first &&
-          (request.reason !== "user" ||
-            lastUserText(request.messages).match(/^Turn: (.+)$/m)?.[1] !== turn)) ||
-        (!first && (request.reason === "user" || request.state?.reviewedTask !== turn)))
-    )
-      throw new RouterConfigError("Local reviewed task grant missing or spent; start a fresh pass");
+    const { state, reason } = request;
+    const message = lastUserText(request.messages);
+    const promptTurn = message.match(/^Turn: (.+)$/m)?.[1];
+    // Follow-ups from the pipeline end with the open turn. A new task puts it before the brief.
+    const sameTurn = state
+      ? (state.stageTurn ?? state.reviewedTask) === turn &&
+        state.model === model &&
+        state.thinking === thinking &&
+        state.rung === rung &&
+        (reason === "user"
+          ? message.trimEnd().endsWith(`\nTurn: ${turn}`) && !message.includes(WORKER_BRIEF)
+          : !promptTurn || promptTurn === turn)
+      : reason === "user" && promptTurn === turn;
+    if (!sameTurn || (rung === 2 && this.reviewedTask !== turn))
+      throw new RouterConfigError("Local task grant missing or spent; start a fresh pass");
     if (hasImages(request) && !route.model.input.includes("image"))
       throw new RouterConfigError(`${model} cannot inspect images`);
-    if (first) {
+    if (!state) {
       const estimate = await estimateTokens(
         ctx.getSystemPrompt(),
         request.messages,
-        lastUserText(request.messages),
+        message,
         ctx.cwd,
       );
       if (
@@ -284,7 +294,7 @@ export class Router {
         thinking: target.thinking,
         failures: 0,
         decidedAt: this.deps.now(),
-        ...(rung === 2 && { reviewedTask: turn }),
+        stageTurn: turn,
         reasons: ["Pipeline stage pin"],
       },
     };

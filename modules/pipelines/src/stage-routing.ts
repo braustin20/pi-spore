@@ -31,11 +31,12 @@ export function reviewedWorker(stages: PipelineStage[], bugFix: boolean) {
   );
 }
 
-export function resolvedStages(entry: Pipeline, routes: Routes) {
+export function resolvedStages(entry: Pipeline, routes: Routes, reviewOnly: boolean) {
   const stages = entry.stages.map((stage) => {
     if (!stage.runtimes) return stage;
     const { runtimes, tier: _tier, ...rest } = stage;
     const route = routes[stage.name];
+    if (!route && reviewOnly && stage.role === "worker") return stage;
     if (!route?.runtime || !runtimes.includes(route.runtime) || !route.model)
       throw new Error(`Missing route for ${stage.name}`);
     if (route.runtime === "pi")
@@ -52,10 +53,16 @@ export function resolvedStages(entry: Pipeline, routes: Routes) {
     };
   });
   const first = stages[0];
-  if (first?.runtime && !first.file && first.access !== "isolated") {
+  if (
+    first?.access === "workspace" ||
+    (first?.runtime && !first.file && first.access !== "isolated")
+  ) {
     for (const stage of stages) if (stage.runtime) stage.access ??= "workspace";
   }
   checkResolved(stages, entry.id);
+  // No worker launches, but its access still determines gate isolation.
+  if (reviewOnly && first?.runtimes)
+    stages[0] = { name: first.name, role: "worker", ...(first.access && { access: first.access }) };
   return stages;
 }
 

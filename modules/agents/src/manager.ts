@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type AgentTokens, ApiError, type EventHub, type Logger } from "@pi-spore/module-api";
+import { parseLocalPin } from "@pi-spore/router";
 import {
   type Agent,
   type AgentDialog,
@@ -1381,16 +1382,20 @@ export class AgentManager {
       checkAlive();
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))
         throw new Error("Runtime did not restore the selected model");
-      if (
-        record.kind === "stage" &&
-        (runtime.id === "pi" || live.nativeStage) &&
-        record.model &&
-        (`${state.model?.provider}/${state.model?.id}` !== record.model ||
-          (record.thinking && state.thinkingLevel !== record.thinking))
-      )
-        throw new Error(
-          `Runtime did not confirm stage model ${record.model}${record.thinking ? ` (${record.thinking})` : ""}`,
-        );
+      if (record.kind === "stage" && (runtime.id === "pi" || live.nativeStage)) {
+        // A virtual Pi session may restore its physical model rather than its launch ref.
+        const pin = context.env?.PI_SPORE_LOCAL_PIN;
+        const expected =
+          resume && record.model === "spore/auto" ? (pin ? parseLocalPin(pin) : undefined) : record;
+        if (
+          expected?.model &&
+          (`${state.model?.provider}/${state.model?.id}` !== expected.model ||
+            (expected.thinking && state.thinkingLevel !== expected.thinking))
+        )
+          throw new Error(
+            `Runtime did not confirm stage model ${expected.model}${expected.thinking ? ` (${expected.thinking})` : ""}`,
+          );
+      }
       if (resume && state.ref !== resume)
         throw new Error("Runtime did not restore the requested session");
       if (!state.ref || state.ref === fork)

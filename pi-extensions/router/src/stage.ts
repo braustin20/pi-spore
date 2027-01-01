@@ -149,10 +149,8 @@ export async function routeStage(policy: StagePolicy): Promise<RoutingRecord> {
     estimate: estimate.total,
     local: { missing: "checking eligibility" },
   });
-  const hasPi =
-    runtimes.includes("pi") &&
-    settings.ladders.some((l) => (l.rungs[rung - 1]?.runtime ?? "pi") === "pi");
-  const models = hasPi && (rung === 1 || (reviewed && rung === 2)) ? await pi() : [];
+  const localAllowed = runtimes.includes("pi") && settings.localTargets.length > 0;
+  const models = localAllowed && (rung === 1 || (reviewed && rung === 2)) ? await pi() : [];
   const target = settings.localTargets.find((t) => lookup(models, t.model));
   const local = target && lookup(models, target.model);
   const { decision, details } = await Router.initial({
@@ -170,7 +168,7 @@ export async function routeStage(policy: StagePolicy): Promise<RoutingRecord> {
         ? { ...target, contextWindow: Math.min(target.contextWindow, local.contextWindow) }
         : target,
     supported: local?.input,
-    missing: hasPi ? missing : "no Pi local route enabled",
+    missing: localAllowed ? missing : "no Pi local route enabled",
     classify: (prior) => (prior ? ask(prior) : Promise.resolve(jev)),
   });
   const reasons = [...decision.reasons];

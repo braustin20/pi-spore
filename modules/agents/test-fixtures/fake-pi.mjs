@@ -146,6 +146,13 @@ if (forkSource) {
 } else if (sessionFile) {
   const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
   stagePin = parseJson(lines[0], sessionFile).stagePin;
+  if (stagePin?.provider === "spore" && stagePin.id === "auto") {
+    const physical = lines
+      .map((line) => parseJson(line, sessionFile))
+      .findLast((entry) => entry.type === "model_change");
+    if (physical)
+      stagePin = { provider: physical.provider, id: physical.modelId, thinking: physical.thinking };
+  }
   const last = parseJson(lines.at(-1) ?? "", sessionFile);
   if (last.parseError) {
     process.stderr.write(`${last.parseError}\n`);
@@ -525,6 +532,18 @@ async function scripted(text) {
     position = Number(readFileSync(cursorFile, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+  if (process.env.PI_SPORE_LOCAL_PIN && model.provider === "spore" && model.id === "auto") {
+    const pin = JSON.parse(process.env.PI_SPORE_LOCAL_PIN);
+    const slash = pin.model.indexOf("/");
+    model = { ...model, provider: pin.model.slice(0, slash), id: pin.model.slice(slash + 1) };
+    thinkingLevel = pin.thinking;
+    appendEntry({
+      type: "model_change",
+      provider: model.provider,
+      modelId: model.id,
+      thinking: thinkingLevel,
+    });
   }
   const entry = script[role]?.[position];
   if (entry === undefined) {

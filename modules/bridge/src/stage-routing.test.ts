@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   DONE,
   getRun,
+  IMPLEMENT,
   modelOf,
   scratch,
   scriptEnv,
@@ -30,20 +31,88 @@ name="gates"
 gates=["check","test"]
 fail_first="artifact"`;
 
+const routine = async () => ({
+  stopReason: "stop",
+  answers: Object.fromEntries(
+    Object.entries({
+      bounded: "bounded",
+      explicit: "explicit",
+      visual: "nonvisual",
+      straightforward: "straightforward",
+      foundational: "routine",
+      design: "given",
+    }).map(([key, choice]) => [key, { type: "choice", probabilities: { [choice]: 1 } }]),
+  ),
+});
+
+const local = { ...pi, contextWindow: 100000, budget: 0.5, concurrency: 1 };
+
+it("resumes a virtual worker on its saved physical local model and rejects another target", async () => {
+  const classifier = vi.fn(routine);
+  const server = await start({
+    classifier,
+    env: scriptEnv({ worker: ["crash", DONE, "crash", DONE] }),
+  });
+  const { workspaceId } = await workspace(server, "resume-local");
+  userPipeline(server.paths.root, "p", IMPLEMENT);
+  writeFileSync(
+    join(server.paths.root, "settings.json"),
+    JSON.stringify({ router: { localTargets: [local] } }),
+  );
+  for (const mismatch of [false, true]) {
+    const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+    const current = () => getRun(server, run.id);
+    await until(async () => !!(await current()).blocked);
+    const turn = (await current()).turns[0];
+    expect(turn?.routing).toMatchObject({ route: "local", model: local.model });
+    const session = server.store.get<{ session_file: string }>(
+      "SELECT session_file FROM agents_agents WHERE id = ?",
+      turn?.agentId as string,
+    )?.session_file as string;
+    const text = readFileSync(session, "utf8");
+    expect(text).toContain('"modelId":"mid"');
+    if (mismatch) writeFileSync(session, text.replace('"modelId":"mid"', '"modelId":"strong"'));
+    await json(await server.request("POST", `/api/pipelines/runs/${run.id}/retry`));
+    await until(async () => {
+      const next = await current();
+      return next.state === "passed" || (!!next.blocked && next.turns[0]?.attempts === 2);
+    });
+    const result = await current();
+    if (mismatch) expect(result.blocked).toContain("fake/mid");
+    else {
+      expect(result.state, result.blocked).toBe("passed");
+      expect(result.turns).toMatchObject([
+        { id: turn?.id, agentId: turn?.agentId, model: local.model, attempts: 2 },
+      ]);
+    }
+  }
+  expect(classifier).toHaveBeenCalledTimes(2);
+});
+
+it("admits a permitted local target even when every cloud rung is native", async () => {
+  const server = await start({
+    classifier: routine,
+    env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Checked", verdict: "approve" }] }),
+  });
+  const { workspaceId } = await workspace(server, "mixed-local");
+  userPipeline(server.paths.root, "p", pipeline);
+  const router = {
+    localTargets: [local],
+    ladders: [{ plan: "native", rungs: Array(3).fill(codex) }],
+  };
+  writeFileSync(join(server.paths.root, "settings.json"), JSON.stringify({ router }));
+  const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
+  await until(async () => !!(await getRun(server, run.id)).turns[0]?.report);
+  expect((await getRun(server, run.id)).turns[0]?.routing).toMatchObject({
+    route: "local",
+    runtime: "pi",
+    model: local.model,
+    rung: 1,
+  });
+});
+
 it("uses the classified rung in configured order after full and missing native candidates", async () => {
-  const classifier = vi.fn(async () => ({
-    stopReason: "stop",
-    answers: Object.fromEntries(
-      Object.entries({
-        bounded: "bounded",
-        explicit: "explicit",
-        visual: "nonvisual",
-        straightforward: "straightforward",
-        foundational: "routine",
-        design: "given",
-      }).map(([key, choice]) => [key, { type: "choice", probabilities: { [choice]: 1 } }]),
-    ),
-  }));
+  const classifier = vi.fn(routine);
   const server = await start({
     classifier,
     env: scriptEnv({ worker: [DONE], reviewer: [{ summary: "Checked", verdict: "approve" }] }),

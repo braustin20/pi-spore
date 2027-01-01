@@ -1465,8 +1465,9 @@ export const createPipelinesModule = (classifier?: StageClassifier): ServerModul
         "error" in entry ||
         entry.source !== "user" ||
         entry.hash !== run.hash ||
-        JSON.stringify(run.stage_routes ? resolvedStages(entry, routesOf(run)) : entry.stages) !==
-          run.stages ||
+        JSON.stringify(
+          run.stage_routes ? resolvedStages(entry, routesOf(run), !!prOf(run)?.only) : entry.stages,
+        ) !== run.stages ||
         run.source !== "user"
       )
         throw new Error("Native pipeline definition changed. Start a new pass.");
@@ -4877,14 +4878,28 @@ export const createPipelinesModule = (classifier?: StageClassifier): ServerModul
         if (containsCredentialPattern(request.brief))
           throw new ApiError(422, "bad_pipeline", "Private stage brief withheld before routing");
         routes = Object.create(null) as Routes;
+        const savedRoutes = (pass?: RunRow) =>
+          pass?.hash === entry.hash &&
+          pass.source === entry.source &&
+          pass.asking_agent_id === askingAgentId &&
+          pass.stage_routes
+            ? routesOf(pass)
+            : undefined;
+        const priorRoutes = savedRoutes(previous);
         for (const stage of entry.stages) {
           if (!stage.runtimes) continue;
-          const prior =
-            previous?.hash === entry.hash &&
-            previous.source === entry.source &&
-            previous.stage_routes
-              ? routesOf(previous)[stage.name]
-              : undefined;
+          const prior = priorRoutes?.[stage.name];
+          if (only && stage.role === "worker") {
+            // Retain a contributor's concrete definition for evidence, without testing its availability.
+            const contributor = request.contributingRunIds?.[0];
+            const saved =
+              prior ??
+              (contributor || request.taskReview
+                ? savedRoutes(selectedRun(workspaceId, contributor))?.[stage.name]
+                : undefined);
+            if (saved) routes[stage.name] = saved;
+            continue;
+          }
           routes[stage.name] =
             prior && prior.route !== "local"
               ? prior
@@ -4893,12 +4908,10 @@ export const createPipelinesModule = (classifier?: StageClassifier): ServerModul
                   askingAgentId,
                   stage,
                   request.brief,
-                  stage.role === "worker" &&
-                    !only &&
-                    reviewedWorker(entry.stages, !!request.bugFix),
+                  stage.role === "worker" && reviewedWorker(entry.stages, !!request.bugFix),
                 );
         }
-        entry.stages = resolvedStages(entry, routes);
+        entry.stages = resolvedStages(entry, routes, only);
       }
       if (entry.stages.some((s) => s.access)) {
         if (

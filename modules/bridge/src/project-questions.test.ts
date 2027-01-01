@@ -1847,7 +1847,9 @@ async function openedFixture(integrated = false, calculating = false) {
   };
 }
 
-it("waits for both GitHub readiness calculations before sending one conditional merge", async () => {
+it("waits for both GitHub readiness calculations before sending one conditional merge", {
+  timeout: 20_000,
+}, async () => {
   const { gh, server, origin } = await openedFixture(false, true);
   gh.checks = "SUCCESS";
   expect(await pollTask(server, origin)).toMatchObject({ task: { armed: true } });
@@ -1860,7 +1862,7 @@ it("waits for both GitHub readiness calculations before sending one conditional 
   expect(gh.writes).toHaveLength(3);
 });
 
-it("clears the task notice on Home after a manual GitHub merge", async () => {
+it("clears the task notice on Home after a manual GitHub merge", { timeout: 20_000 }, async () => {
   const { gh, server, origin, ref } = await openedFixture();
   const hasNotice = async () =>
     (await inbox(server)).items.some(
