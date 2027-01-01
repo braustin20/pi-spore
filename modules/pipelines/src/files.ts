@@ -220,8 +220,11 @@ function checkStages(
         throw bad(`${where}: key "${key}" is not allowed on a ${kind} stage`);
     }
     if (stage.file && !stage.runtime) throw bad(`${where}: file requires a native worker`);
-    if (stage.unity_mcp)
-      throw bad(`${where}: Unity MCP has no approved revision-bound editor target. Use Pi.`);
+    if (
+      stage.unity_mcp &&
+      (!stage.runtime || stage.role !== "worker" || stage.access !== "workspace")
+    )
+      throw bad(`${where}: Unity MCP requires a native workspace worker`);
     if (stage.cli && (!stage.runtime || !stage.access))
       throw bad(`${where}: cli requires a multi-file native stage`);
     if (

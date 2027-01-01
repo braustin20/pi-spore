@@ -134,6 +134,7 @@ export const projectsModule: ServerModule = {
         providers.push(provider);
         providers.sort((a, b) => b.priority - a.priority);
       },
+      workerEditor: (id) => traits.find((trait) => trait.id === id)?.openWorkerEditor,
       registerTrait(trait) {
         if (traits.some((existing) => existing.id === trait.id)) {
           throw new Error(`Project trait "${trait.id}" is registered twice`);

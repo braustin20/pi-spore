@@ -24,6 +24,7 @@ import {
 } from "./editors.js";
 import { pause, registerGates, TEST_DEADLINE_MS } from "./gates.js";
 import { libraryBee, registerRepair } from "./repair.js";
+import { workerEditor } from "./worker-editor.js";
 
 export * from "./contract.js";
 
@@ -64,6 +65,8 @@ export const unityTrait: TraitDefinition = {
 export interface UnityModuleOptions {
   /** The `unity` CLI. Default: `unity` on the PATH. */
   unity?: UnityCommand;
+  relay?: UnityCommand;
+  workerStop?: UnityCommand;
   /** Lists processes to find editors by `-projectpath`. Default: `/proc`. */
   processes?: ListProcesses;
   /** How a test gate waits between looks at the editor. Default: a timer that a cancel ends. */
@@ -85,7 +88,6 @@ export function createUnityModule(options: UnityModuleOptions = {}): ServerModul
       host.store.migrate("unity", MIGRATIONS);
       const projects = host.use(ProjectsKey);
       const workspaces = host.use(WorkspacesKey);
-      projects.registerTrait(unityTrait);
       const unity = options.unity ?? { command: "unity", args: [] };
       const editors = createEditors({
         store: host.store,
@@ -96,6 +98,19 @@ export function createUnityModule(options: UnityModuleOptions = {}): ServerModul
         projects,
         workspaces,
         env: options.env ?? process.env,
+      });
+      projects.registerTrait({
+        ...unityTrait,
+        openWorkerEditor: workerEditor(
+          workspaces,
+          editors,
+          options.processes ?? listProcesses,
+          options.sleep ?? pause,
+          host.log,
+          host.exec,
+          options.relay,
+          options.workerStop,
+        ),
       });
       host.provide(UnityEditorsKey, editors);
       const actions = host.use(ActionsKey);

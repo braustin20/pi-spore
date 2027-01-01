@@ -58,7 +58,24 @@ if (command === "status") {
   mkdirSync(join(target, "Temp"), { recursive: true });
   writeFileSync(join(target, "Temp", "UnityLockfile"), "");
   save();
+} else if (command === "worker-stop") {
+  if (!rest.length) process.exit(0);
+  const [pid, path, marker] = rest;
+  const opened = state.calls.findLast((call) => call[0] === "open");
+  if (state.replaceOnClose) state.instances[0].pid = 9002;
+  if (
+    String(state.instances[0].pid) !== pid ||
+    state.instances[0].projectPath !== path ||
+    opened[2] !== `--args=${marker}`
+  ) {
+    save();
+    process.exit(1);
+  }
+  state.instances = [];
+  rmSync(join(path, "Temp", "UnityLockfile"), { force: true });
+  save();
 } else if (command === "close") {
+  if (state.replaceOnClose) state.instances[0].pid = 9002;
   if (state.closeFails) {
     save();
     // A string is the exact text of the failure, for tests of how close reads the CLI's output.

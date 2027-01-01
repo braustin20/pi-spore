@@ -1047,7 +1047,8 @@ gates pass (ADR 0158, ADR 0265).
     public Context7 library and query. The workspace operation accepts only an offset. The server calls the
     fixed MCP endpoint once per requesting attempt and pages bounded text. The CLI gets no external server
     configuration. For Unity, workspace snapshots omit assets and metadata. Workers check the worktree's
-    Unity lock before edits. Under Assets and Packages, only existing C# files can change. No live editor control.
+    Unity lock before edits. Under Assets and Packages, workspace writes can replace only existing C# files.
+    A worker can opt into a [dedicated Unity editor](native-coding.md#full-unity-mcp-for-workspace-workers).
   - **Isolated coding and exploration.** See [setup, examples and limits](native-coding.md). Explicit
     `access = "isolated"` replaces `file` on a native worker or adds read-only investigation to a native
     reviewer. `isolated-input.ts` builds the committed snapshot. `isolated-session.ts` rechecks the checkout,
@@ -3262,8 +3263,16 @@ See [ADR 0011](decisions/0011-unity-support.md).
     nothing.
   - Other modules use the `UnityEditorsKey` interface: `editors(projectId)`, `open(workspaceId, owner)`,
     `close(projectId, path)`.
-  - Later: an agent that needs the editor (for unity-mcp work) creates an Approval and opens Unity only after a
-    yes. If another agent holds the lease, it waits. If the user holds it, the Approval asks to share or close it.
+  - [Native workspace workers](decisions/0281-worker-unity-mcp.md): `unity_mcp = true` in a user pipeline
+    authorizes an exclusive worker-owned editor. The Unity trait registers its opener through `Projects`.
+    It requires an unused project lease and launches `unity open` with a fresh process marker. Check the
+    lease, worktree, marker, process ID and lock before exposing a relay command. The pipeline starts a
+    temporary stdio MCP client with the worktree and PID pinned, and exposes the relay's catalog and calls
+    through the existing scoped operation. Neither provider gets the relay process or a workbench credential.
+    Close automatically before checks or on request. On cancellation try to clean up. Recheck ownership
+    before shutdown. A fixed Python helper opens a Linux pidfd, checks the marker and path again, sends
+    SIGTERM through that handle and waits up to 30 seconds. No SIGKILL or `unity close` fallback. On failure
+    leave the editor for manual handling. Other editors still require the existing explicit user confirmation.
 - Test gates (R10.6, [ADR 0156](decisions/0156-unity-test-gates.md)). The module provides the actions
   `unity-test-editmode` and `unity-test-playmode` for Unity projects (section 13, provided actions). A pipeline
   gate stage lists them like any action. A run:
@@ -3287,7 +3296,7 @@ See [ADR 0011](decisions/0011-unity-support.md).
 - API under `/api/unity`: `GET /workspaces/:id` (Unity or not, the editor version, open editors, stale lock
   files, the lease, and `tests`: the last 5 gate runs with mode, status, and the report path), `POST /workspaces/:id/open`, `POST /editors/close` `{ projectId, path, confirm: true }`. The
   workspace view has a Unity panel for Unity projects.
-- unity-mcp per worktree: the relay accepts `--project-path`. Agents get `PI_SPORE_UNITY_PROJECT=<worktree>`, and
+- Pi's unity-mcp per worktree: the relay accepts `--project-path`. Pi agents get `PI_SPORE_UNITY_PROJECT=<worktree>`, and
   `~/.unity/relay/unity-mcp.sh` passes it on when set (ADR 0011).
 - A Unity project's pipeline lists the test gates in a gate stage, for example
   `gates = ["check", "unity-test-editmode"]`. To run both modes, list them in one gate stage (ADR 0178 rule 18).

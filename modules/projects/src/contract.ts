@@ -188,6 +188,13 @@ export interface VcsProvider {
   integrate?: IntegrateOps;
 }
 
+export interface WorkerEditor {
+  command: string;
+  args: string[];
+  check(): Promise<void>;
+  close(): Promise<void>;
+}
+
 /** A project trait that a module detects and acts on, such as Unity. */
 export interface TraitDefinition {
   id: string;
@@ -199,6 +206,11 @@ export interface TraitDefinition {
   copyWarnings?(projectPath: string): Promise<string[]>;
   /** Fixes up a new copy after its gitignored files landed, before the workspace exists. */
   afterCopy?(copyPath: string): Promise<void>;
+  openWorkerEditor?(
+    workspaceId: string,
+    signal: AbortSignal,
+    current: () => void,
+  ): Promise<WorkerEditor>;
 }
 
 export interface ResolvedProjectConfig extends ProjectConfigView {
@@ -219,6 +231,7 @@ export interface Projects {
   registerModels(list: () => Promise<AgentModel[]>, checkSelection?: (ref: string) => void): void;
   registerVcs(provider: VcsProvider): void;
   registerTrait(trait: TraitDefinition): void;
+  workerEditor(trait: string): TraitDefinition["openWorkerEditor"];
   addRemovalGuard(guard: RemovalGuard): void;
   /** Throws ApiError 404 if there is no such project. */
   get(id: string): Promise<Project>;

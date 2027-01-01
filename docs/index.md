@@ -8,7 +8,7 @@ section, update this map in the same change.
 - [vision.md](vision.md): the requirements, numbered R1 to R19, and what is out of scope for v1.
 - [design.md](design.md): the visual design, [default Ink theme](design.md#default-theme-ink), type, shape, layout, components, and accessibility.
 - [native-coding.md](native-coding.md): native CLI setup, workspace edits and host checks, Context7, Unity
-  source editing, isolated stages, pinned offline npm inputs, action verification and review evidence.
+  source editing and full worker MCP access, isolated stages, offline npm inputs, checks and review evidence.
 - [open-questions.md](open-questions.md): unsettled points, each with where it is used.
 - [messaging.md](messaging.md): shared loopback and CLI, remote setup, private transfer, HTTP examples,
   firewall, contract, automatic Project Agent answers, trusted server refresh receipts, Home actions, rollback,
@@ -75,7 +75,7 @@ section, update this map in the same change.
 - [0009](decisions/0009-model-routing.md): A router virtual model sends bounded tasks to local models. Accepted;
   superseded in part by 0141 and amended by 0256 and 0257.
 - [0010](decisions/0010-local-model-queue.md): Local models run one job at a time; others wait. Accepted.
-- [0011](decisions/0011-unity-support.md): Unity support as a module: copy, editor lease, batch-mode gates.
+- [0011](decisions/0011-unity-support.md): Unity support as a module: copy, editor lease, batch-mode gates. Amended by 0281.
   Accepted.
 - [0012](decisions/0012-kanban.md): Kanban board in the workbench database replaces todos. Accepted.
 - [0013](decisions/0013-roles-from-pi-subagents.md): Role defaults come from the pi-subagents setup. Accepted.
@@ -405,7 +405,9 @@ section, update this map in the same change.
 - [0279](decisions/0279-native-workspace-default.md): Default multi-file native workers to workspace edits and
   host checks. Accepted; amends 0277; amended by 0280.
 - [0280](decisions/0280-native-stage-resources.md): Select installed CLI logins, fixed Context7 requests and
-  Unity source access. Accepted; amends 0273, 0276, 0277 and 0279.
+  Unity source access. Accepted; amends 0273, 0276, 0277 and 0279; amended by 0281.
+- [0281](decisions/0281-worker-unity-mcp.md): Grant full Unity MCP to a native worker with its own editor.
+  Accepted; amends 0011 and 0280.
 
 ## Hermes operator docs
 

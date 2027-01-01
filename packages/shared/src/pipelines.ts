@@ -301,6 +301,7 @@ export const CodingReport = Type.Object(
 export type CodingReport = Static<typeof CodingReport>;
 
 export function workspaceTool(worker: boolean, stage?: PipelineStage) {
+  const unity = worker && stage?.access === "workspace" && stage.unity_mcp;
   return Type.Object(
     {
       op: Type.String({
@@ -310,12 +311,21 @@ export function workspaceTool(worker: boolean, stage?: PipelineStage) {
           "read",
           "git",
           ...(stage?.context7 ? ["context7"] : []),
+          ...(unity
+            ? ["unity_open", "unity_tools", "unity_call", "unity_result", "unity_close"]
+            : []),
           ...(worker ? ["write", "delete", "run", "ask"] : []),
         ],
       }),
       path: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
       query: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
       offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 32 * 1024 * 1024 })),
+      ...(unity
+        ? {
+            tool: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+            arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+          }
+        : {}),
       ...(worker
         ? {
             action: Type.Optional(Type.Union([Type.Literal("check"), Type.Literal("test")])),

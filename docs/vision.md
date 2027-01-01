@@ -23,7 +23,7 @@ not built in v1.
   runs host actions by default. Explicit isolated stages keep disposable checks; file grants stay single-file.
   Neither CLI gets a direct checkout mount or host shell. Multi-file stages use the project-wiki skill and may
   select the installed CLI and its read-only file login. Workspace stages can use a fixed public Context7 query.
-  Workspace workers may edit Unity source with the editor closed. Unsupported
+  Workspace workers may edit Unity source with the editor closed or with a dedicated worker editor (R10.7). Unsupported
   capabilities fail closed. A change in file protection revokes snapshot access even at the same revision.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata
@@ -272,6 +272,8 @@ not built in v1.
   - If the user has the editor open, the gate waits, or asks the user for permission to close it.
   - If another agent holds the lease, the gate waits until that agent releases it.
 - R10.7 Agents reach the editor of their own worktree through unity-mcp. They never reach another project's editor.
+  A user pipeline may authorize a native workspace worker to launch an exclusive editor, use its full MCP tool
+  catalog and close that same editor without further prompts. This does not authorize closing a user's editor.
 
 ## R11. Kanban
 

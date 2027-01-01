@@ -12,7 +12,6 @@ import {
   ValidationError,
 } from "@pi-spore/shared";
 import Type from "typebox";
-import type { UnityEditors } from "./contract.js";
 
 export const MIGRATIONS = [
   `CREATE TABLE unity_leases (
@@ -169,9 +168,7 @@ export interface EditorsOptions {
   status?: boolean;
 }
 
-export function createEditors(deps: EditorsDeps): UnityEditors & {
-  scan(projectId: string, options?: EditorsOptions): Promise<ProjectEditors>;
-} {
+export function createEditors(deps: EditorsDeps) {
   const runUnity = async (
     args: readonly string[],
     cwd: string,
@@ -273,11 +270,16 @@ export function createEditors(deps: EditorsDeps): UnityEditors & {
   const describe = (editor: OpenEditor) =>
     `${editor.workspaceId ? "workspace" : "the main checkout"} ${editor.path}`;
 
+  const opening = new Set<string>();
   return {
     scan,
-    editors: (projectId) => scan(projectId),
+    editors: (projectId: string) => scan(projectId),
 
-    async open(workspaceId, owner) {
+    async open(
+      workspaceId: string,
+      owner: EditorLease["owner"],
+      worker?: { marker: string; current(): void },
+    ) {
       const workspace = deps.workspaces.get(workspaceId);
       if (workspace.state === "archived")
         throw new ApiError(409, "bad_state", "The workspace is archived");
@@ -287,6 +289,19 @@ export function createEditors(deps: EditorsDeps): UnityEditors & {
 
       const target = resolve(workspace.path);
       const state = await scan(project.id);
+      if (
+        opening.has(project.id) ||
+        (worker &&
+          (state.warnings.length ||
+            state.editors.length ||
+            state.lease ||
+            state.staleLocks.includes(target)))
+      )
+        throw new ApiError(
+          409,
+          "editor_open",
+          "Unity MCP needs an exclusive editor. Leave existing editors untouched.",
+        );
       const others = state.editors.filter((editor) => editor.path !== target);
       if (others.length > 0) {
         const held =
@@ -331,14 +346,34 @@ export function createEditors(deps: EditorsDeps): UnityEditors & {
           "The pi-spore server has no DISPLAY or WAYLAND_DISPLAY, so Unity cannot open a window. In a desktop terminal, run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`, then `pi-spore restart`.",
         );
       }
-      const result = await runUnity(["open", target], project.path, 60_000);
-      if (result.code !== 0) {
-        throw new ApiError(503, "unity_open_failed", `unity open failed: ${output(result)}`);
+      worker?.current();
+      opening.add(project.id);
+      try {
+        const result = await runUnity(
+          ["open", target, ...(worker ? [`--args=${worker.marker}`] : [])],
+          project.path,
+          60_000,
+        );
+        if (result.code !== 0) {
+          throw new ApiError(503, "unity_open_failed", `unity open failed: ${output(result)}`);
+        }
+        return { lease: save(leaseRow(null)), alreadyOpen: false };
+      } finally {
+        opening.delete(project.id);
       }
-      return { lease: save(leaseRow(null)), alreadyOpen: false };
     },
 
-    async close(projectId, path) {
+    relinquish(lease: EditorLease) {
+      deps.store.run(
+        "UPDATE unity_leases SET owner = 'user' WHERE project_id = ? AND workspace_id = ? AND path = ? AND owner = 'agent' AND opened_at = ?",
+        lease.projectId,
+        lease.workspaceId ?? null,
+        lease.path,
+        lease.openedAt,
+      );
+    },
+
+    async close(projectId: string, path: string) {
       const target = resolve(path);
       const state = await scan(projectId);
       if (!state.editors.some((editor) => editor.path === target)) {
