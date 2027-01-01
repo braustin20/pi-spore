@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { ActionsKey } from "@pi-spore/mod-actions/server";
+import { createUnityModule } from "@pi-spore/mod-unity/server";
 import type { ServerModule } from "@pi-spore/module-api";
 import type { ActionRun, PipelineRun } from "@pi-spore/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -89,7 +90,35 @@ const fakeActions: ServerModule = {
   },
 };
 
-async function prepare(runtime: string, real = false) {
+function fakeUnity(file: string) {
+  writeFileSync(file, JSON.stringify({ instances: [], calls: [] }));
+  const fake = (path: string) => ({
+    command: process.execPath,
+    args: [fileURLToPath(new URL(path, import.meta.url)), file],
+  });
+  return createUnityModule({
+    unity: fake("../../unity/test-fixtures/fake-unity.mjs"),
+    workerStop: {
+      command: process.execPath,
+      args: [...fake("../../unity/test-fixtures/fake-unity.mjs").args, "worker-stop"],
+    },
+    relay: fake("../test-fixtures/fake-unity-relay.mjs"),
+    env: { DISPLAY: ":fixture" },
+    sleep: async () => {
+      throw new Error("Unexpected wait for Unity");
+    },
+    processes: async () => {
+      const { instances, calls } = JSON.parse(readFileSync(file, "utf8"));
+      const opened = calls.findLast((args: string[]) => args[0] === "open");
+      return instances.map(({ projectPath, pid }: { projectPath: string; pid: number }) => ({
+        pid,
+        argv: ["Unity", "-projectPath", projectPath, opened?.[2]?.slice(7) ?? ""],
+      }));
+    },
+  });
+}
+
+async function prepare(runtime: string, real = false, unity = false) {
   const codex = runtime === "codex";
   const sync = join(scratch, "protocol");
   mkdirSync(sync);
@@ -103,7 +132,7 @@ async function prepare(runtime: string, real = false) {
   const home = join(scratch, "home");
   const launch = {
     home,
-    extraModules: real ? [] : [fakeActions],
+    extraModules: unity ? [fakeUnity(join(sync, "editor"))] : real ? [] : [fakeActions],
     ...(codex ? { codexCommand: command } : { reviewCommand: command }),
   };
   const server = await start(launch);
@@ -119,9 +148,13 @@ run=["node","test.mjs"]`,
   git(folder, "config", "user.name", "t");
   git(folder, "config", "user.email", "t@t");
   mkdirSync(join(folder, "docs"));
+  if (unity) {
+    mkdirSync(join(folder, "ProjectSettings"));
+    writeFileSync(join(folder, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.1.1");
+  }
   for (const [path, text] of Object.entries({
     "AGENTS.md": "Follow the index",
-    ".gitignore": "ignored.txt",
+    ".gitignore": unity ? "ignored.txt\nTemp/\n" : "ignored.txt",
     "obsolete.txt": "obsolete",
     "docs/index.md": "architecture.md",
     "docs/architecture.md": `${"x".repeat(17000)}long reference${"y".repeat(600000)}`,
@@ -398,6 +431,80 @@ it("rejects a final reviewer verdict after snapshot Git settings change", {
   expect(stopped.turns.at(-1)?.report).toBeUndefined();
   expect(stopped.blocked).toBeTruthy();
 });
+
+it.each(["codex", "antigravity", "replacement", "existing", "cancelled", "replaced at close"])(
+  "scopes the complete Unity relay and editor lifetime: %s",
+  { timeout: 45000 },
+  async (scenario) => {
+    const fixture = await prepare(scenario === "antigravity" ? scenario : "codex", true, true);
+    const { home, sync, pipeline, cwd, begin, git } = fixture;
+    const file = join(sync, "editor");
+    writeFileSync(join(sync, "workspace"), "");
+    userPipeline(
+      home,
+      "p",
+      pipeline
+        .replace('access = "isolated"', "unity_mcp = true")
+        .replace('access = "isolated"', ""),
+    );
+    if (scenario === "antigravity") writeFileSync(join(sync, "close-editor"), "");
+    if (scenario === "existing") {
+      const user = { projectPath: fixture.folder, pid: 9001, state: "ready" };
+      writeFileSync(file, JSON.stringify({ instances: [user], calls: [] }));
+      const run = await (await begin()).wait();
+      expect(run.blocked).toMatch(/refused|denied/);
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      expect(state.instances).toEqual([user]);
+      expect(state.calls.map((args: string[]) => args[0])).toEqual(["status"]);
+      expect(existsSync(`${file}.calls`)).toBe(false);
+      return;
+    }
+    if (scenario === "replaced at close") {
+      writeFileSync(join(sync, "close-editor"), "");
+      writeFileSync(file, JSON.stringify({ instances: [], calls: [], replaceOnClose: true }));
+      const run = await (await begin()).wait();
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      expect(state.instances).toMatchObject([{ projectPath: cwd, pid: 9002 }]);
+      expect(run.blocked).toMatch(/refused|denied/);
+      expect(state.calls.some((args: string[]) => args[0] === "close")).toBe(false);
+      return;
+    }
+    if (scenario === "cancelled") {
+      const run = await (await begin()).wait();
+      expect(run.turns[0]?.question).toBeDefined();
+      await json(await fixture.server.request("POST", `/api/pipelines/runs/${run.id}/cancel`));
+      await until(
+        () =>
+          !existsSync(join(cwd, "Temp/UnityLockfile")) &&
+          JSON.parse(readFileSync(file, "utf8")).instances.length === 0,
+      );
+    } else if (scenario === "replacement") {
+      writeFileSync(`${file}.replace`, "");
+      const run = await (await begin()).wait();
+      expect(run.blocked).toMatch(/refused|denied/);
+      expect(git("status", "--porcelain")).toBe("");
+    } else {
+      const run = await (await answer(fixture)).wait();
+      expect(run.state, run.blocked ?? run.message).toBe("changes_requested");
+    }
+    const { instances, calls } = JSON.parse(readFileSync(file, "utf8"));
+    expect(readFileSync(`${file}.calls`, "utf8")).toBe("called\n");
+    expect(calls.filter((args: string[]) => args[0] === "open")).toMatchObject([
+      [
+        "open",
+        cwd,
+        expect.stringMatching(/^--args=-sporeWorker-/),
+        "--no-banner",
+        "--non-interactive",
+      ],
+    ]);
+    expect(calls.some((args: string[]) => args[0] === "close")).toBe(false);
+    expect(calls.filter((args: string[]) => args[0] === "worker-stop")).toHaveLength(
+      scenario === "replacement" ? 0 : 1,
+    );
+    expect(instances).toHaveLength(scenario === "replacement" ? 1 : 0);
+  },
+);
 
 it.each(["Scripts", "text asset"])(
   "limits Unity asset changes to existing C# source: %s",

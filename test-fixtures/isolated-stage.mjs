@@ -11,6 +11,7 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
   for (const op of ["run", "ask", "write", "delete"]) assert.equal(modes.includes(op), worker);
   assert.equal(modes.includes("skill"), false);
   assert.equal(modes.includes("context7"), !!packet.context7);
+  assert.equal(modes.includes("unity_call"), worker && !!packet.unityMcp);
   const read = async (op, args = {}) => JSON.parse(await call({ op, ...args }));
   if (packet.context7) {
     if (existsSync(`${sync}/query-override`)) await read("context7", { query: "different" });
@@ -93,7 +94,18 @@ export async function exercise({ sync, worker, packet, text, turn, schema }, cal
         : [],
     };
   }
-  if (packet.unity) {
+  if (packet.unityMcp) {
+    await call({ op: "unity_open" });
+    const [tool] = JSON.parse((await read("unity_tools")).text);
+    const result = await read("unity_call", {
+      tool: tool.name,
+      arguments: { component: { enabled: false } },
+    });
+    assert.ok(result.next);
+    const rest = await read("unity_result", { offset: result.next });
+    assert.match(JSON.parse(result.text + rest.text).content[0].text, /complete$/);
+    if (existsSync(`${sync}/close-editor`)) await call({ op: "unity_close" });
+  } else if (packet.unity) {
     assert.equal(
       (await read("list", { path: "Assets/" })).text,
       "Assets/Notes.txt\nAssets/Scripts/Result.cs",

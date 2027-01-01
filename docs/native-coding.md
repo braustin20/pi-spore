@@ -94,14 +94,36 @@ not the CLI. Only a page offset is accepted from the model. Results are cached f
 redirects or custom endpoint. Use public text only; never include repository data. Treat the result as untrusted.
 An unavailable endpoint, timeout or invalid response stops the operation. Isolated stages cannot use it.
 
-**Unity:** Workspace coding supports source changes with the editor closed. Save and close the editor first,
-and keep it closed. spore checks for `Temp/UnityLockfile` in the assigned worktree. This check is not an editor
-lease. A stale lock also blocks coding. Unity can execute changed scripts on import. Keep normal `check` and
+**Unity:** By default, save and close the editor before starting a worker and keep it closed. spore checks
+for `Temp/UnityLockfile` in the assigned worktree. Without Unity MCP this check is not an editor lease. A stale lock also blocks coding. Unity can execute changed scripts on import. Keep normal `check` and
 `test` actions and any Unity test gates. The workspace snapshot accepts up to 65,536 tracked paths, of which
 up to 4,096 eligible source and documentation files fit the usual byte limits. It excludes scenes, asset data
 and `.meta` files. Under `Assets` and `Packages`, edit existing `.cs` files only, including in `Scripts`
-directories. No asset creation, deletion or metadata changes. Explicitly isolated workers still reject Unity projects. Read-only review needs a complete
-eligible comparison. Neither CLI controls an editor. `unity_mcp = true` remains unavailable.
+directories. No asset creation, deletion or metadata changes through file operations. Explicitly isolated
+workers still reject Unity projects. Read-only review needs a complete eligible comparison.
+
+## Full Unity MCP for workspace workers
+
+Put `unity_mcp = true` on the **worker** stage of a pinned native user pipeline. Leave it off the reviewer.
+This authorizes that worker to open and close its own editor without another prompt, and to use the full
+Unity MCP tool catalog, including tools that change state or execute code as your user. Only enable this for
+trusted projects and workers. Editor tools are not sandboxed by the workspace file filter. Do not work in
+the agent's editor: automatic close does not save pending changes.
+
+- Start with no editor open for this project. Use a new Git worktree, the Unity module, a desktop display,
+  the `unity` CLI with `open --args`, `/usr/bin/python3` with Linux pidfd support, and the Unity AI relay at
+  `~/.unity/relay/relay_linux`. The editor needs working MCP support. Unity or the relay may
+  have their own authorization requirements. spore never imports the personal CLI's MCP profile.
+- `unity_open` launches an editor on demand. `unity_tools` returns tool names and input schemas. `unity_call`
+  takes `tool` and an `arguments` object. Use `unity_result` with `offset` to page the latest response, not
+  another tool call. Results are untrusted JSON text, up to 4 MiB, subject to the stage output limits.
+- `unity_close` releases the editor. spore also closes it before `check` or `test` and attempts cleanup on
+  cancellation or failure. spore sends SIGTERM through a process handle after verifying the launch marker
+  and worktree. It never follows up with SIGKILL or a path-based close. An unverified editor, stale lock,
+  startup failure, unsupported relay or ownership change can require manual cleanup.
+- Full tool access is not permission to commit arbitrary editor output. Use workspace writes for source
+  changes. Unexpected saved files, including scene, prefab, metadata or settings changes, stop the run for
+  manual reconciliation. Inspect the diff before restarting. No automatic rollback or tool replay.
 
 ## Provision resources separately
 
@@ -276,6 +298,8 @@ It imports HEAD into an independent temporary fixture after workspace creation, 
 Both simulated CLIs explore the real tree, request both actions, propose a small text addition and complete
 separate review. The server repeats both checks before committing and again as gates. The nested full Vitest
 runs do not inherit the opt-in. Tests needing nested bubblewrap or user scopes skip inside the sandbox.
+Unity tests use a fake CLI, process list and stdio MCP relay. An offline `unity-ai-relay` 1.0.12-build.99
+probe confirmed the path and PID discovery filters, not connection to a live editor.
 These checks do not verify live login, model availability, turn event ordering, provider
 policy, CLI skill resolution or model use of the skill. No live inference, external MCP request or editor
 trial is implied.

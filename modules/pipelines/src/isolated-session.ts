@@ -7,6 +7,7 @@ import {
   type TestProof,
   workspaceTool,
 } from "@pi-spore/shared";
+import Type from "typebox";
 import { Check } from "typebox/value";
 import { context7Docs } from "./context7.js";
 import type { isolatedInput } from "./isolated-input.js";
@@ -42,7 +43,7 @@ export function isolatedSession(
   const worker = stage.role === "worker";
   const schema = workspaceTool(worker, stage);
   let docs: string | undefined;
-  const { files, edits } = input;
+  const { files, edits, editor } = input;
   let busy = false,
     closed = false,
     calls = 0,
@@ -59,6 +60,10 @@ export function isolatedSession(
   async function run(name: string) {
     const definition = input.checks.find((item) => item.name === name);
     if (!worker || !definition || ++commands > 32) throw refused();
+    if (editor?.active) {
+      await editor.close();
+      await check();
+    }
     const started = await actions.start(workspaceId, name, "pipeline", {
       ...(!input.workspace && { isolated: input.actionFiles() }),
       ...(input.npmPin && { npmPin: input.npmPin }),
@@ -91,6 +96,28 @@ export function isolatedSession(
     await check();
     const { op, path, offset, query } = value;
     switch (op) {
+      case "unity_open":
+      case "unity_close":
+      case "unity_tools":
+        if (!editor || Object.keys(value).length !== 1) throw refused();
+        if (op === "unity_tools") return page(editor.save(await editor.tools()));
+        if (op === "unity_open") await editor.start();
+        else await editor.close();
+        return op === "unity_open" ? "Worker editor open" : "Worker editor closed";
+      case "unity_call":
+        if (
+          !editor ||
+          typeof value.tool !== "string" ||
+          (value.arguments !== undefined &&
+            !Check(Type.Record(Type.String(), Type.Unknown()), value.arguments)) ||
+          Object.keys(value).some((key) => !["op", "tool", "arguments"].includes(key))
+        )
+          throw refused();
+        return page(editor.save(await editor.call(value.tool, value.arguments ?? {})));
+      case "unity_result":
+        if (!editor || Object.keys(value).some((key) => key !== "op" && key !== "offset"))
+          throw refused();
+        return page(editor.result(), offset);
       case "context7":
         if (
           !stage.context7 ||
@@ -166,6 +193,8 @@ export function isolatedSession(
         return result;
       } catch (error) {
         closed = true;
+        await editor?.close();
+        if (editor) throw refused();
         throw error;
       } finally {
         busy = false;
