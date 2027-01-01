@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -6,7 +6,11 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { promisify } from "node:util";
 import { reviewLibraries } from "@pi-spore/module-api/node";
+import Type from "typebox";
+import { Check } from "typebox/value";
+import { installedCli } from "./installed-cli.js";
 import { projectWiki } from "./native-skill.js";
 
 export interface ReviewCommand {
@@ -43,13 +47,7 @@ export async function nativeMounts(binary: string, signal: AbortSignal, relay: b
   ];
 }
 
-// No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
-async function sandbox(
-  root: string,
-  socket: string,
-  cwd: string,
-  signal: AbortSignal,
-): Promise<ReviewCommand> {
+async function dedicated(root: string) {
   const dir = join(root, "antigravity-review");
   const home = join(dir, "home");
   const binary = join(dir, "agy");
@@ -73,10 +71,53 @@ async function sandbox(
     throw new Error(
       "Use an isolated Antigravity login seed with only credential files and no customizations",
     );
+  return { binary, login: ["--overlay-src", home, "--tmp-overlay", "/home/reviewer"] };
+}
+
+async function local(signal: AbortSignal) {
+  const { binary, auth, relative, verify } = await installedCli("agy");
+  const args = [
+    ...(await nativeMounts(binary, signal, false)),
+    "--ro-bind",
+    binary,
+    "/bin/agy",
+    "--dir",
+    "/home/reviewer",
+    "--setenv",
+    "HOME",
+    "/home/reviewer",
+    "--",
+    "/bin/agy",
+    "--version",
+  ];
+  const result = await promisify(execFile)("/usr/bin/bwrap", args, {
+    env: {},
+    signal,
+    timeout: 5000,
+    maxBuffer: 4096,
+  }).catch(() => {
+    throw new Error("Cannot probe installed agy. Check bubblewrap and system libraries.");
+  });
+  if (!Check(Type.Literal("1.6.4"), result.stdout.trim())) throw new Error("Install agy 1.6.4");
+  return { binary, login: ["--ro-bind", auth, `/home/reviewer/${relative}`], verify };
+}
+
+// No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
+async function sandbox(
+  root: string,
+  socket: string,
+  cwd: string,
+  signal: AbortSignal,
+  cli?: "installed",
+): Promise<ReviewCommand> {
+  const installed = cli ? await local(signal) : undefined;
+  const { binary, login } = installed ?? (await dedicated(root));
+  const mounts = await nativeMounts(binary, signal, true);
+  await installed?.verify();
   return {
     command: "/usr/bin/bwrap",
     args: [
-      ...(await nativeMounts(binary, signal, true)),
+      ...mounts,
       "--ro-bind",
       binary,
       "/bin/agy",
@@ -86,10 +127,7 @@ async function sandbox(
       "--ro-bind",
       socket,
       "/broker",
-      "--overlay-src",
-      home,
-      "--tmp-overlay",
-      "/home/reviewer",
+      ...login,
       "--ro-bind",
       cwd,
       "/review",
@@ -154,6 +192,7 @@ export async function reviewProcess(
   },
   signal: AbortSignal,
   access?: "isolated" | "workspace",
+  cli?: "installed",
 ) {
   const dir = await mkdtemp(join(tmpdir(), "spore-review-"));
   const cwd = join(dir, "empty");
@@ -174,7 +213,7 @@ export async function reviewProcess(
   };
   try {
     signal.throwIfAborted();
-    const launch = command ?? (await sandbox(root, path, cwd, signal));
+    const launch = command ?? (await sandbox(root, path, cwd, signal, cli));
     signal.throwIfAborted();
     await mkdir(cwd);
     if (access) projectWiki(root, "antigravity", cwd, access === "workspace");

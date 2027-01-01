@@ -194,6 +194,7 @@ export interface Workbench {
     isolated?: {
       binding: string;
       access: "isolated" | "workspace";
+      cli?: "installed";
       worker: boolean;
       schema: ReturnType<typeof workspaceTool>;
       open(deadline: number): Promise<void>;

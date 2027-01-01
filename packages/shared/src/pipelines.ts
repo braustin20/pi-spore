@@ -44,6 +44,7 @@ export const PipelineStage = Type.Object(
     effort: Type.Optional(NativeEffort),
     file: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
     access: Type.Optional(Type.Union([Type.Literal("isolated"), Type.Literal("workspace")])),
+    cli: Type.Optional(Type.Literal("installed")),
     unity_mcp: Type.Optional(Type.Literal(true)),
     context7: Type.Optional(
       Type.Object(
@@ -299,7 +300,7 @@ export const CodingReport = Type.Object(
 );
 export type CodingReport = Static<typeof CodingReport>;
 
-export function workspaceTool(worker: boolean) {
+export function workspaceTool(worker: boolean, stage?: PipelineStage) {
   return Type.Object(
     {
       op: Type.String({
@@ -308,6 +309,7 @@ export function workspaceTool(worker: boolean) {
           "search",
           "read",
           "git",
+          ...(stage?.context7 ? ["context7"] : []),
           ...(worker ? ["write", "delete", "run", "ask"] : []),
         ],
       }),

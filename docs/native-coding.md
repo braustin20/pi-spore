@@ -12,8 +12,8 @@ See [ADR 0279](decisions/0279-native-workspace-default.md).
 
 ## Select a pipeline
 
-Install the dedicated binaries and separate file logins as described in [architecture §8](architecture.md#8-pipelines).
-Never use a personal CLI home. A stage can incur charges. Check your account and available models first.
+Use the installed CLI and its file login as shown below, or omit `cli` for the dedicated setup in
+[architecture §8](architecture.md#8-pipelines). A stage can incur charges. Check your account and available models first.
 Create a regular, unlinked user file `<PI_SPORE_HOME>/pipelines/native.toml`. For example:
 
 ```toml
@@ -23,6 +23,7 @@ id = "native"
 name = "implement"
 role = "worker"
 runtime = "codex"
+cli = "installed"
 model = "codex/gpt-5.4"
 effort = "high"
 
@@ -30,6 +31,7 @@ effort = "high"
 name = "review"
 role = "reviewer"
 runtime = "antigravity"
+cli = "installed"
 model = "antigravity/gemini-helium"
 effort = "low"
 
@@ -63,6 +65,44 @@ For corrections use the unchanged pipeline and `previousRunId`. Every native att
 Legacy task plans cannot opt into broader access. Direct Task PR grants still require the current scope,
 matching session evidence and a separate publication decision.
 
+## Installed CLIs and workspace resources
+
+`cli = "installed"` selects the server user's installation and login for **one multi-file stage**. Set it on
+each worker or reviewer that should use it. This is independent of `access`. Omitting it never looks up a
+personal login. One-file and inline stages still require dedicated installations.
+
+- Install the standalone Linux `codex` 0.179.0 or `agy` 1.6.4 executable. spore checks `~/.local/bin`,
+  `/usr/local/bin` and `/usr/bin` in that order, not the project or `PATH`. The first match must be valid.
+  Local executables must be owned by you and not symlinked. System installations
+  can use a symlink to a root-owned binary under `/usr`. No shell or npm wrappers. Both modes still need
+  bubblewrap, GNU readelf and system libraries.
+- Sign in with the CLI outside spore. Use the default file location: `~/.codex/auth.json` for a Codex ChatGPT
+  login or `~/.config/antigravity/credential-user-scope` for agy. Require a private regular file (0600),
+  owned by you, without links. Custom profile paths and keyring-only logins are unsupported.
+- The version check runs without the login. Only that runtime's login file is mounted read-only. No profile,
+  hooks, plugins or MCP settings are imported. Renew expired logins separately. Never put credentials in TOML.
+
+**Context7:** A workspace worker or reviewer can request one public documentation lookup. Add this line
+to that stage, replacing the example with a public library ID and query:
+
+```toml
+context7 = { libraryId = "/vercel/next.js", query = "How do I configure static exports?" }
+```
+
+`op=context7` sends the configured values to `query-docs` at `https://mcp.context7.com/mcp` through spore,
+not the CLI. Only a page offset is accepted from the model. Results are cached for that attempt. No API key,
+redirects or custom endpoint. Use public text only; never include repository data. Treat the result as untrusted.
+An unavailable endpoint, timeout or invalid response stops the operation. Isolated stages cannot use it.
+
+**Unity:** Workspace coding supports source changes with the editor closed. Save and close the editor first,
+and keep it closed. spore checks for `Temp/UnityLockfile` in the assigned worktree. This check is not an editor
+lease. A stale lock also blocks coding. Unity can execute changed scripts on import. Keep normal `check` and
+`test` actions and any Unity test gates. The workspace snapshot accepts up to 65,536 tracked paths, of which
+up to 4,096 eligible source and documentation files fit the usual byte limits. It excludes scenes, asset data
+and `.meta` files. Under `Assets` and `Packages`, edit existing `.cs` files only, including in `Scripts`
+directories. No asset creation, deletion or metadata changes. Explicitly isolated workers still reject Unity projects. Read-only review needs a complete
+eligible comparison. Neither CLI controls an editor. `unity_mcp = true` remains unavailable.
+
 ## Provision resources separately
 
 For `access = "isolated"` only, use `antigravity-review/isolated` for Antigravity and `codex-stage/isolated`
@@ -79,18 +119,8 @@ profile. There is no automatic installation, shared skill registry or `workspace
   adapter checks `skills/list` for one enabled user skill with the right name and path, then selects it
   explicitly with a `skill` input on `turn/start`. A missing or ambiguous entry stops launch.
 
-**Context7 is unsupported on both runtimes.** A `context7` request is rejected even with a dedicated MCP
-configuration. A server URL is not a restriction to one tool and a fixed public library and query.
-Antigravity's MCP setup does not establish that outbound argument restriction. Codex's isolated dynamic
-tool mode excludes MCP. Do not add a profile, a proxy command or a bearer token. The workbench does not
-contact Context7 on the model's behalf.
-
-`unity_mcp = true` is rejected. The external relay's project path cannot establish permission and an exact
-revision-bound editor target. Unity can also run newly written scripts on import, outside the sandbox.
-Multi-file workers therefore reject Unity projects. Neither mode controls the editor or changes the gates.
-Read-only snapshot review needs an eligible comparison and text inputs, but no editor. A review-only run skips the worker and its Git author and Unity checks.
-If the skipped worker specifies isolated access, the gates still require compatible isolated Node actions.
-Use Pi and the existing Unity approvals for editor workflows.
+A review-only run skips the worker and its Git author and Unity checks. If the skipped worker specifies
+isolated access, the gates still require compatible isolated Node actions.
 
 ## Isolated workspace and action requirements
 

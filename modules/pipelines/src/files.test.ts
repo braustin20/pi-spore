@@ -71,7 +71,8 @@ describe("pipeline files", () => {
     expect(refusal(`${review}\nunity_mcp = true`)).toContain("Unity MCP");
     expect(
       refusal(`${review}\ncontext7 = { libraryId = "/demo/library", query = "usage" }`),
-    ).toContain("requires isolated");
+    ).toContain("Context7 requires a native workspace");
+    expect(refusal(`${review}\ncli = "installed"`)).toContain("multi-file native");
     expect(refusal(worker, "project")).toContain("model is not allowed");
     for (const path of [
       "../escape.ts",

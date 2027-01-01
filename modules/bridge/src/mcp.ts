@@ -191,7 +191,8 @@ export function openWorkbench(host: ServerHost): OpenWorkbench {
             worker: coding,
             access: selection.access ?? stale(),
             binding: isolatedBinding(stage.turn, selection),
-            schema: workspaceTool(coding),
+            ...(selection.cli && { cli: selection.cli }),
+            schema: workspaceTool(coding, selection),
             async open(deadline: number) {
               requireCurrent();
               session = await pipelines.openIsolated(

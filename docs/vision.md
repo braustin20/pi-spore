@@ -21,7 +21,9 @@ not built in v1.
   worker. Each stage is independent. Pin runtime, model, effort, access and requested resources without fallback.
   A native worker without a file or access setting edits the assigned workspace through scoped operations and
   runs host actions by default. Explicit isolated stages keep disposable checks; file grants stay single-file.
-  Neither CLI gets a direct checkout mount or host shell. Multi-file stages use the project-wiki skill. Unsupported
+  Neither CLI gets a direct checkout mount or host shell. Multi-file stages use the project-wiki skill and may
+  select the installed CLI and its read-only file login. Workspace stages can use a fixed public Context7 query.
+  Workspace workers may edit Unity source with the editor closed. Unsupported
   capabilities fail closed. A change in file protection revokes snapshot access even at the same revision.
   Pi loads the same auth, models, settings, skills, extensions, prompt templates, AGENTS.md files, and MCP config
   as the `pi` CLI. Extensions that work in `pi` today (Strata

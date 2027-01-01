@@ -471,6 +471,7 @@ function session(
         },
         signal,
         isolated?.access,
+        isolated?.cli,
       ).then(async (process) => {
         peer = process;
         if (signal.aborted) await dispose();
