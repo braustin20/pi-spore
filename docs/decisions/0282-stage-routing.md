@@ -1,7 +1,8 @@
 # 0282. Resolve pipeline routes before launching the stage
 
 - Status: Accepted
-- Amends [0141](0141-router-ladders.md), [0217](0217-validate-the-selected-route.md),
+- Amends [0140](0140-pipeline-stage-agents.md), [0141](0141-router-ladders.md),
+  [0217](0217-validate-the-selected-route.md), [0256](0256-reviewed-local-implementation.md),
   [0270](0270-runtime-sessions.md), [0273](0273-native-review.md), [0274](0274-native-worker.md),
   [0276](0276-native-codex.md) and [0277](0277-isolated-native-coding.md).
 
@@ -13,8 +14,9 @@ Provider names are not authority to run a CLI or to grant it any tools.
 
 ## Decision
 
-Make the server resolve automatic stages. Reuse the router's classifier questions, rung decision, local policy
-and plan windows. Omitted rung runtime means Pi. Only a separate user pipeline may give a stage a `runtimes`
+The server classifies automatic stages before launch. This replaces the assumption in 0140 that only a Pi
+process can call the classifier. Reuse the router's classifier questions, rung decision, local policy and plan
+windows. Omitted rung runtime means Pi. Only a separate user pipeline may give a stage a `runtimes`
 allowlist. With `tier = "route"` it admits eligible rungs in configured ladder order. Without a tier it requires
 an exact `router.stageRoles` pin. Explicit stage pins stand alone. A project definition cannot opt in, shadow
 one of these pipelines or set a pin. Neither chat routing nor a coordinator can opt into native work this way.
@@ -25,7 +27,10 @@ not permission to change a pin. Check capability and resource restrictions again
 Persist its routes with the run before dispatch and keep the original definition hash. Keep the decision on
 the turn separately from the actual answering model. Start Pi on the selected model and thinking level;
 for a local target only, use the extension to enforce the saved choice, task grant, budget and lease in the
-process that owns the request. The extension cannot pick a different stage route.
+process that owns the request. The extension cannot pick a different stage route. In particular, 0256's
+escalation from local rung 2 to cloud rung 3 does not apply after a pinned stage launches. Compaction and
+extension calls use the same pin even though Pi supplies no branch state for those requests. A mismatch
+stops the request instead of switching targets.
 
 Native model and effort negotiation is part of startup, before submitting work. Failure there stops the stage,
 even if a different CLI might work. Never fall back across a launched session, resume a native session, replay a

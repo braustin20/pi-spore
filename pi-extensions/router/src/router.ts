@@ -159,7 +159,7 @@ function lookup(ctx: ExtensionContext, ref: string): Model<Api> | undefined {
 }
 
 const ladderPath = (i: number, j: number) => `router.ladders[${i}].rungs[${j}]`;
-function ladderEntry(settings: RouterSettings, rung: Rung, index = 0) {
+function ladderEntry(settings: RouterSettings, rung: Rung, index: number) {
   const { plan, rungs } = settings.ladders[index] as RouterSettings["ladders"][number];
   return { plan, entry: rungs[rung - 1] as LadderEntry, setting: ladderPath(index, rung - 1) };
 }
@@ -251,40 +251,56 @@ export class Router {
     if (!target)
       throw new RouterConfigError(`Pinned local target ${model} (${thinking}) is unavailable`);
     const route = checkedRoute(ctx, "local stage pin", model, target.thinking);
-    const { state, reason } = request;
-    const message = lastUserText(request.messages);
-    const promptTurn = message.match(/^Turn: (.+)$/m)?.[1];
-    // Follow-ups from the pipeline end with the open turn. A new task puts it before the brief.
-    const sameTurn = state
-      ? (state.stageTurn ?? state.reviewedTask) === turn &&
-        state.model === model &&
-        state.thinking === thinking &&
-        state.rung === rung &&
-        (reason === "user"
-          ? message.trimEnd().endsWith(`\nTurn: ${turn}`) && !message.includes(WORKER_BRIEF)
-          : !promptTurn || promptTurn === turn)
-      : reason === "user" && promptTurn === turn;
-    if (!sameTurn || (rung === 2 && this.reviewedTask !== turn))
-      throw new RouterConfigError("Local task grant missing or spent; start a fresh pass");
+    const { state, reason, previous } = request;
+    const denied = "Local task grant missing or spent; start a fresh pass";
+    if (rung === 2 && this.reviewedTask !== turn) throw new RouterConfigError(denied);
     if (hasImages(request) && !route.model.input.includes("image"))
       throw new RouterConfigError(`${model} cannot inspect images`);
-    if (!state) {
-      const estimate = await estimateTokens(
-        ctx.getSystemPrompt(),
-        request.messages,
-        message,
-        ctx.cwd,
-      );
+    if (reason === "direct") {
+      // Pi passes no branch state and sizes compaction input only after resolving the model.
       if (
-        estimate.total >
-        Math.floor(Math.min(target.contextWindow, route.model.contextWindow) * target.budget)
+        previous &&
+        (`${previous.model.provider}/${previous.model.id}` !== model ||
+          (previous.thinkingLevel !== undefined && previous.thinkingLevel !== thinking))
       )
-        throw new RouterConfigError(`Actual stage prompt exceeds ${model} local budget`);
+        throw new RouterConfigError(
+          `Previous response does not match local stage pin ${model} (${thinking})`,
+        );
+    } else {
+      const message = lastUserText(request.messages);
+      const promptTurn = message.match(/^Turn: (.+)$/m)?.[1];
+      // Follow-ups from the pipeline end with the open turn. A new task puts it before the brief.
+      const sameTurn = state
+        ? (state.stageTurn ?? state.reviewedTask) === turn &&
+          state.model === model &&
+          state.thinking === thinking &&
+          state.rung === rung &&
+          (reason === "user"
+            ? message.trimEnd().endsWith(`\nTurn: ${turn}`) && !message.includes(WORKER_BRIEF)
+            : !promptTurn || promptTurn === turn)
+        : reason === "user" && promptTurn === turn;
+      if (!sameTurn) throw new RouterConfigError(denied);
+      if (!state) {
+        const estimate = await estimateTokens(
+          ctx.getSystemPrompt(),
+          request.messages,
+          message,
+          ctx.cwd,
+        );
+        if (
+          estimate.total >
+          Math.floor(Math.min(target.contextWindow, route.model.contextWindow) * target.budget)
+        )
+          throw new RouterConfigError(`Actual stage prompt exceeds ${model} local budget`);
+      }
+    }
+    if (!state && !this.held.has(model)) {
       const queue = await this.deps.locks().queue(model, target.concurrency);
       if (queue.busy && queue.waiting >= settings.maxQueued)
         throw new RouterConfigError(`${model} local queue full`);
     }
     await this.holdLocal(target, ctx, request.signal);
+    if (reason === "direct") return route;
     return {
       ...route,
       state: {
@@ -345,7 +361,7 @@ export class Router {
         ctx,
         "previous response",
         `${model.provider}/${model.id}`,
-        thinkingLevel ?? state?.thinking ?? ladderEntry(settings, 1).entry.thinking,
+        thinkingLevel ?? state?.thinking ?? (await this.fallbackEntry(settings, 1)).entry.thinking,
         SESSION_HINT,
       );
     }
@@ -679,7 +695,10 @@ export class Router {
     let index = settings.ladders.findIndex(
       ({ rungs }) => (rungs[rung - 1]?.runtime ?? "pi") === "pi",
     );
-    if (index < 0) throw new NoRoomError(`No Pi ladder for rung ${rung}`);
+    if (index < 0)
+      throw new NoRoomError(
+        `No Pi ladder for rung ${rung}; configure a Pi entry in router.ladders`,
+      );
     const reasons: string[] = [];
     // Preserve first-ladder fallback unless it could bypass a confirmed Ultra rejection.
     if (settings.ladders.some(({ rungs }) => rungs[rung - 1]?.model.startsWith(`${ULTRA}/`))) {

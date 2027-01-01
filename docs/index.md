@@ -137,6 +137,7 @@ section, update this map in the same change.
 - [0130](decisions/0130-merge-on-the-users-word.md): An agent merges a PR only on the user's word. Accepted.
 - [0140](decisions/0140-pipeline-stage-agents.md): Pipeline stages run on stage agents; Jev answers inside the
   report tool. Accepted; superseded in part by 0152, 0169, 0257 and 0265; changed in part by 0198 and 0244.
+  Amended by 0282 for server-side stage classification.
 - [0141](decisions/0141-router-ladders.md): The router picks a rung on a ladder of cloud plans. Accepted;
   changed by 0213, 0255, 0256, 0257, 0266 and 0282; eager catalog failure superseded by 0217.
 - [0142](decisions/0142-merge-button.md): pi-spore merges a PR only when the user clicks Merge and confirms.
@@ -358,7 +359,8 @@ section, update this map in the same change.
 - [0255](decisions/0255-route-by-remaining-judgment.md): Classify implementation by the judgment still needed.
   Accepted; amends 0141 and 0144 and supersedes 0173; amended by 0256.
 - [0256](decisions/0256-reviewed-local-implementation.md): Allow reviewed intermediate implementation on the
-  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0255; amended by 0257.
+  local target. Accepted; amends 0009, 0141, 0144, 0213 and 0255; amended by 0257 and by 0282 to prevent
+  escalation after a pinned stage launches.
 - [0257](decisions/0257-tier-independent-review.md): Independent review does not depend on model tier.
   Accepted; supersedes 0152 and parts of 0023 and 0140; amends 0009, 0141, 0158, 0162, 0178 and 0256.
 - [0258](decisions/0258-pinned-pr-conflict-repair.md): Only a verified implementation task may merge the pinned
@@ -409,7 +411,8 @@ section, update this map in the same change.
 - [0281](decisions/0281-worker-unity-mcp.md): Grant full Unity MCP to a native worker with its own editor.
   Accepted; amends 0011 and 0280.
 - [0282](decisions/0282-stage-routing.md): Resolve automatic stages before launch with explicit runtime grants.
-  Accepted; amends 0141, 0217, 0270, 0273, 0274, 0276 and 0277. See [examples](native-coding.md#route-a-stage).
+  Accepted; amends 0140, 0141, 0217, 0256, 0270, 0273, 0274, 0276 and 0277.
+  See [examples](native-coding.md#route-a-stage).
 
 ## Hermes operator docs
 

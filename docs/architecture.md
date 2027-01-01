@@ -1879,7 +1879,10 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
   `PI_SPORE_LOCAL_PIN` from the open turn. The extension checks the real prompt budget, target, task grant,
   queue, health and lock without classifying again or escalating. The pin binds both local rungs to the same
   open turn through answers and retries. A resumed virtual stage with a local pin must restore the saved physical
-  model and thinking level. A local worker grant cannot be reused for corrections. A changed target or failed check stops work. Plain Pi routing ignores non-Pi rungs.
+  model and thinking level. A local worker grant cannot be reused for corrections. Stateless direct calls
+  (compaction or extension requests) use the stage pin and lease, not fresh task admission. A previous
+  physical model or thinking level must match the pin when supplied. A changed target or failed check
+  stops work. Plain Pi routing ignores non-Pi rungs.
 - On every request the Pi extension checks the whole settings file. Invalid settings and forbidden routes still stop the
   request. A missing ladder model or an unsupported thinking level on a rung or local target gives a chat warning and
   a reason on any decision record, with the setting path (such as `router.ladders[2].rungs[1].thinking`). A missing
@@ -1937,17 +1940,18 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      does not parse adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
      only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
-     on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
-     that answered last, at its level. A new worker brief on a local pin is classified again without authorization.
+     on it, to keep the prompt cache. Outside pinned stages, direct requests use the last physical model and
+     level. If its level is missing, take only the level from the Pi rung 1 fallback. A new worker brief on
+     an unpinned local session is classified again without authorization.
      Local rung 2 stores the authorized turn id. A different launch grant, a new user message without a brief
      or an image the pinned model cannot inspect escalates to cloud rung 3.
-- On any rung below 3, a context overflow or the second failed request in a row moves
+- Except for pinned stages, on any rung below 3 a context overflow or the second failed request in a row moves
   the session up one rung, on the first plan with room. A `queue_wait_timeout` error (Strata busy, spike Q3) does not
   count as a failure. Rung 3 does not escalate.
-- If the router fails itself in another way, it routes to the first ladder's rung 3, pins the session there, records
-  `kind: "error"` with the message, and shows a warning. A direct request without a previous model normally uses
-  the first ladder's rung 1. If the fallback rung includes freshly exhausted Ultra, both paths use the first plan
-  with room instead, or wait ([ADR 0266](decisions/0266-google-ultra-allowance.md)).
+- Outside pinned stages, an internal router error uses the first Pi entry on rung 3, pins the session there,
+  records `kind: "error"` with the message and shows a warning. Direct requests without a previous model use
+  the first Pi entry on rung 1. A missing Pi rung stops the request. If the fallback rung includes freshly
+  exhausted Ultra, both paths use the first Pi plan with room instead, or wait ([ADR 0266](decisions/0266-google-ultra-allowance.md)).
 - Every decision is appended to `~/.pi-spore/usage/routing.jsonl`: time, kind (`initial`, `escalation`, `error`),
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
   probabilities (including `textInputs` and `imageInputs` when asked), the estimate and budget, `threshold` and

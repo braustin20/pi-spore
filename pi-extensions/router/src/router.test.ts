@@ -204,6 +204,45 @@ describe("Router: first request of a session", () => {
       await router.releaseAll();
     },
   );
+  it.each([1, 2])(
+    "keeps stateless direct requests on the local rung %i stage pin",
+    async (rung) => {
+      const env = {
+        ...(rung === 2 ? reviewedEnv : { ...workerEnv, PI_SPORE_CHAT_KIND: "stage" }),
+        PI_SPORE_LOCAL_PIN: JSON.stringify({ model: STRATA, thinking: "high", turn: "t1", rung }),
+      };
+      const { router, announced } = harness({ env });
+      const { ctx, classifyCalls } = fakeContext(cwd);
+      const first = await router.route(userRequest(task(BRIEF)), ctx);
+      const summary = userRequest("history".repeat(50_000), {
+        reason: "direct",
+        previous: { model: first.model },
+      });
+      const compact = await router.route(summary, ctx);
+      expect([ref(compact), compact.thinkingLevel, compact.state]).toEqual([
+        STRATA,
+        "high",
+        undefined,
+      ]);
+      expect(announced).toEqual([STRATA]);
+      await router.releaseAll();
+      const direct = userRequest("extension request", { reason: "direct" });
+      const other = ctx.modelRegistry.find("openai", "gpt-6-luna");
+      assert.isDefined(other);
+      await expect(router.route({ ...direct, previous: { model: other } }, ctx)).rejects.toThrow(
+        STRATA,
+      );
+      if (rung === 2) {
+        const expired = harness({ env: { ...env, PI_SPORE_REVIEWED_TASK: "t2" } });
+        await expect(expired.router.route(direct, ctx)).rejects.toThrow("grant missing or spent");
+      }
+      expect(ref(await router.route(direct, ctx))).toBe(STRATA);
+      expect(announced).toEqual([STRATA, STRATA]);
+      expect(classifyCalls).toHaveLength(0);
+      await router.releaseAll();
+    },
+  );
+
   it("enforces a preselected local turn without reclassification, queue bypass or cloud retry", async () => {
     const env = {
       ...reviewedEnv,
@@ -1125,6 +1164,29 @@ describe("Router: later requests", () => {
       ctx,
     );
     expect(bare.thinkingLevel).toBe("high");
+  });
+
+  it("fills missing direct effort from a Pi rung only and refuses a native-only ladder", async () => {
+    const { router } = harness();
+    const { ctx } = fakeContext(cwd);
+    const model = ctx.modelRegistry.find("openai", "gpt-6-luna");
+    assert.isDefined(model);
+    const native = {
+      plan: "native",
+      rungs: Array(3).fill({ runtime: "codex", model: "codex/gpt-5.4", thinking: "low" }),
+    };
+    const direct = userRequest("summary", { reason: "direct", previous: { model } });
+    writeSettings({ ladders: [native, DEFAULT_SETTINGS.ladders[0]] });
+    const route = await router.route(direct, ctx);
+    expect([ref(route), route.thinkingLevel, route.state]).toEqual([LUNA, "high", undefined]);
+    expect(ref(await router.route(userRequest("", { reason: "direct" }), ctx))).toBe(HAIKU);
+    writeSettings({ ladders: [native] });
+    await expect(router.route(direct, ctx)).rejects.toThrow("No Pi ladder for rung 1");
+    const known = await router.route(
+      { ...direct, previous: { model, thinkingLevel: "medium" } },
+      ctx,
+    );
+    expect(known.thinkingLevel).toBe("medium");
   });
 
   it("sends a direct request with no previous model to the first ladder's rung 1", async () => {
