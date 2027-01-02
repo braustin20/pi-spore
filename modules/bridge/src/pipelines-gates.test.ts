@@ -1354,7 +1354,10 @@ describe("the pipelines interface (start, afterRunEnded)", () => {
   it("refuses a workerModel Pi cannot run, and takes spore/auto, which Pi need not list", async () => {
     const { module, startThrough, runsOfThrough } = probe();
     const server = await start({
-      env: { ...scriptEnv({ worker: [DONE] }), FAKE_PI_MODELS: "fake/one" },
+      env: {
+        ...scriptEnv({ worker: [DONE] }),
+        FAKE_PI_MODELS: "fake/one,claude-bridge/claude-opus-5-5",
+      },
       extraModules: [module],
     });
     const { workspaceId } = await workspace(server, "unknownmodel");

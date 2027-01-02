@@ -10,6 +10,8 @@ import type {
   ModelRoute,
   ModelRouteRequest,
 } from "@earendil-works/pi-coding-agent";
+import Type from "typebox";
+import { Check } from "typebox/value";
 import {
   type DecideInput,
   type Decision,
@@ -20,7 +22,7 @@ import {
   type Rung,
   usageKey,
 } from "./decide.js";
-import { contentText, estimateTokens } from "./estimate.js";
+import { contentText, type Estimate, estimateTokens } from "./estimate.js";
 import { hasImages, reviewedInputs } from "./inputs.js";
 import {
   INPUT_QUESTION,
@@ -36,6 +38,7 @@ import {
   type LadderEntry,
   type LocalTarget,
   loadSettings,
+  parse,
   type RouterSettings,
   splitModel,
   type ThinkingLevel,
@@ -68,6 +71,35 @@ export interface RouterState {
   decidedAt: number;
   reasons: string[];
   reviewedTask?: string;
+  stageTurn?: string;
+}
+
+function parseLocalPin(value: string) {
+  return parse(
+    Type.Object({
+      model: Type.String({ minLength: 1 }),
+      thinking: Type.String({ minLength: 1 }),
+      rung: Type.Union([Type.Literal(1), Type.Literal(2)]),
+      turn: Type.String({ minLength: 1 }),
+    }),
+    JSON.parse(value),
+    "local stage pin",
+  );
+}
+
+export function checkLocalResume(raw: string, saved: unknown) {
+  const { model, thinking, rung, turn } = parseLocalPin(raw);
+  const expected = Type.Object({
+    route: Type.Literal("local"),
+    model: Type.Literal(model),
+    thinking: Type.Literal(thinking),
+    rung: Type.Literal(rung),
+    stageTurn: Type.Literal(turn),
+  });
+  if (!Check(expected, saved))
+    throw new Error(
+      `Saved route does not match local stage pin ${model} (${thinking}) for this turn`,
+    );
 }
 
 export type RouterRequest = ModelRouteRequest<RouterState>;
@@ -143,7 +175,7 @@ function lookup(ctx: ExtensionContext, ref: string): Model<Api> | undefined {
 }
 
 const ladderPath = (i: number, j: number) => `router.ladders[${i}].rungs[${j}]`;
-function ladderEntry(settings: RouterSettings, rung: Rung, index = 0) {
+function ladderEntry(settings: RouterSettings, rung: Rung, index: number) {
   const { plan, rungs } = settings.ladders[index] as RouterSettings["ladders"][number];
   return { plan, entry: rungs[rung - 1] as LadderEntry, setting: ladderPath(index, rung - 1) };
 }
@@ -169,7 +201,7 @@ function checkCatalog(settings: RouterSettings, ctx: ExtensionContext): string[]
   };
   settings.ladders.forEach((ladder, i) => {
     ladder.rungs.forEach((entry, j) => {
-      check(ladderPath(i, j), entry);
+      if (!entry.runtime || entry.runtime === "pi") check(ladderPath(i, j), entry);
     });
   });
   settings.localTargets.forEach((target, i) => {
@@ -205,6 +237,9 @@ export class Router {
   async route(request: RouterRequest, ctx: ExtensionContext): Promise<ModelRoute<RouterState>> {
     // Settings errors end the request: there is no ladder to fall back to.
     const settings = await loadSettings(this.deps.home);
+    const pin = this.deps.env.PI_SPORE_LOCAL_PIN;
+    if (pin && this.deps.env.PI_SPORE_CHAT_KIND === "stage")
+      return this.localStage(pin, request, ctx, settings);
     const warnings = checkCatalog(settings, ctx);
     if (warnings.length) ctx.ui.notify(`spore/auto: ${warnings.join("; ")}`, "warning");
     const routing = { ctx, settings, warnings };
@@ -219,6 +254,82 @@ export class Router {
         throw error;
       return this.fallBack(request, routing, error);
     }
+  }
+
+  private async localStage(
+    raw: string,
+    request: RouterRequest,
+    ctx: ExtensionContext,
+    settings: RouterSettings,
+  ): Promise<ModelRoute<RouterState>> {
+    const { model, thinking, rung, turn } = parseLocalPin(raw);
+    const target = settings.localTargets.find((t) => t.model === model && t.thinking === thinking);
+    if (!target)
+      throw new RouterConfigError(`Pinned local target ${model} (${thinking}) is unavailable`);
+    const route = checkedRoute(ctx, "local stage pin", model, target.thinking);
+    const { state, reason, previous } = request;
+    const denied = "Local task grant missing or spent; start a fresh pass";
+    if (rung === 2 && this.reviewedTask !== turn) throw new RouterConfigError(denied);
+    if (hasImages(request) && !route.model.input.includes("image"))
+      throw new RouterConfigError(`${model} cannot inspect images`);
+    if (reason === "direct") {
+      // Pi passes no branch state and sizes compaction input only after resolving the model.
+      if (
+        previous &&
+        (`${previous.model.provider}/${previous.model.id}` !== model ||
+          (previous.thinkingLevel !== undefined && previous.thinkingLevel !== thinking))
+      )
+        throw new RouterConfigError(
+          `Previous response does not match local stage pin ${model} (${thinking})`,
+        );
+    } else {
+      const message = lastUserText(request.messages);
+      const promptTurn = message.match(/^Turn: (.+)$/m)?.[1];
+      // Follow-ups from the pipeline end with the open turn. A new task puts it before the brief.
+      const sameTurn = state
+        ? (state.stageTurn ?? state.reviewedTask) === turn &&
+          state.model === model &&
+          state.thinking === thinking &&
+          state.rung === rung &&
+          (reason === "user"
+            ? message.trimEnd().endsWith(`\nTurn: ${turn}`) && !message.includes(WORKER_BRIEF)
+            : !promptTurn || promptTurn === turn)
+        : reason === "user" && promptTurn === turn;
+      if (!sameTurn) throw new RouterConfigError(denied);
+      if (!state) {
+        const estimate = await estimateTokens(
+          ctx.getSystemPrompt(),
+          request.messages,
+          message,
+          ctx.cwd,
+        );
+        if (
+          estimate.total >
+          Math.floor(Math.min(target.contextWindow, route.model.contextWindow) * target.budget)
+        )
+          throw new RouterConfigError(`Actual stage prompt exceeds ${model} local budget`);
+      }
+    }
+    if (!state && !this.held.has(model)) {
+      const queue = await this.deps.locks().queue(model, target.concurrency);
+      if (queue.busy && queue.waiting >= settings.maxQueued)
+        throw new RouterConfigError(`${model} local queue full`);
+    }
+    await this.holdLocal(target, ctx, request.signal);
+    if (reason === "direct") return route;
+    return {
+      ...route,
+      state: {
+        route: "local",
+        rung,
+        model,
+        thinking: target.thinking,
+        failures: 0,
+        decidedAt: this.deps.now(),
+        stageTurn: turn,
+        reasons: ["Pipeline stage pin"],
+      },
+    };
   }
 
   /** Records plan windows from a provider response's headers. */
@@ -266,7 +377,7 @@ export class Router {
         ctx,
         "previous response",
         `${model.provider}/${model.id}`,
-        thinkingLevel ?? state?.thinking ?? ladderEntry(settings, 1).entry.thinking,
+        thinkingLevel ?? state?.thinking ?? (await this.fallbackEntry(settings, 1)).entry.thinking,
         SESSION_HINT,
       );
     }
@@ -361,7 +472,7 @@ export class Router {
     routing: Routing,
   ): Promise<ModelRoute<RouterState>> {
     const { ctx, settings } = routing;
-    const plans = await this.planStates(settings);
+    const plans = await Router.planStates(settings, this.deps);
     const message = lastUserText(request.messages);
     const worker = this.deps.env.PI_SPORE_STAGE_ROLE === "worker";
     const target = settings.localTargets.find((candidate) => lookup(ctx, candidate.model));
@@ -378,59 +489,20 @@ export class Router {
       !request.state &&
       request.reason === "user" &&
       message.match(/^Turn: (.+)$/m)?.[1] === this.reviewedTask;
-    let jev = await this.classify(settings, brief, ctx, request.signal);
-    let budget: number | undefined;
-    let local: DecideInput["local"] = { missing: "no local target in the catalog" };
-    let measured: Measured | undefined;
-    const statsReasons: string[] = [];
-    if (target) {
-      try {
-        const stats = await readRouterStats(this.deps.home);
-        if (stats) measured = measureLocal(stats, target.model, estimate.total, this.deps.now());
-      } catch (error) {
-        measured = { model: target.model, ignored: errorText(error) };
-        statsReasons.push(`router stats ignored: ${errorText(error)}`);
-      }
-      budget = Math.floor(target.contextWindow * target.budget);
-      try {
-        const queue = await this.deps.locks().queue(target.model, target.concurrency);
-        const { calls, prefillTps, firstTokenSeconds } = measured ?? {};
-        local = {
-          model: target.model,
-          budget,
-          thinking: target.thinking,
-          queue,
-          ...(calls !== undefined && prefillTps !== undefined && firstTokenSeconds !== undefined
-            ? { measured: { calls, prefillTps, firstTokenSeconds } }
-            : {}),
-        };
-      } catch (error) {
-        local = { missing: errorText(error) };
-      }
-    }
-
-    const input = { settings, local, estimate: estimate.total, plans };
-    let decision = decide({ ...input, jev });
-    if (decision.rung === 2 && reviewed && !("error" in jev)) {
-      jev = await this.classify(settings, brief, ctx, request.signal, jev);
-      let inputs: DecideInput["reviewed"];
-      if (!("error" in jev)) {
-        const required = await reviewedInputs(ctx.cwd, brief, estimate.namedFiles, jev, settings);
-        const supported = target && lookup(ctx, target.model)?.input;
-        const images = required === "image" || hasImages(request);
-        if (required === "missing reference") inputs = required;
-        else if (
-          target &&
-          (!supported?.includes("text") || (images && !supported.includes("image")))
-        )
-          inputs = "unsupported input";
-        else inputs = "ready";
-      }
-      decision = decide({ ...input, jev, ...(inputs ? { reviewed: inputs } : {}) });
-    }
-    if (statsReasons.length > 0) {
-      decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
-    }
+    const { decision: initial, details } = await Router.initial({
+      settings,
+      plans,
+      estimate,
+      brief,
+      reviewed,
+      cwd: ctx.cwd,
+      images: hasImages(request),
+      target,
+      supported: target && lookup(ctx, target.model)?.input,
+      deps: this.deps,
+      classify: (prior) => this.classify(settings, brief, ctx, request.signal, prior),
+    });
+    let decision = initial;
     if (decision.route === "local" && target) {
       checkedRoute(
         ctx,
@@ -456,20 +528,114 @@ export class Router {
         };
       }
     }
-
     return this.finish(routing, {
       at: this.deps.now(),
       kind: "initial",
       ...decisionFields(decision),
-      estimate: estimate.total,
-      ...(budget !== undefined ? { budget } : {}),
-      jev,
-      threshold: decision.threshold,
-      heavyThreshold: settings.heavyThreshold,
-      pressure: decision.pressure,
-      ...(measured ? { measured } : {}),
-      usage: Object.values(plans).flatMap((plan) => plan.notes),
+      ...details,
     });
+  }
+
+  static async initial({
+    settings,
+    plans,
+    estimate,
+    brief,
+    reviewed,
+    cwd,
+    images: attached,
+    target,
+    supported,
+    deps,
+    classify,
+    skip,
+    missing,
+  }: {
+    settings: RouterSettings;
+    plans: DecideInput["plans"];
+    estimate: Estimate;
+    brief: string;
+    reviewed: boolean;
+    cwd: string;
+    images: boolean;
+    target: LocalTarget | undefined;
+    supported: readonly string[] | undefined;
+    deps: Pick<RouterDeps, "home" | "locks" | "now">;
+    classify(prior?: JevAnswers): Promise<JevAnswers | { error: string }>;
+    skip?: DecideInput["skip"];
+    missing?: string;
+  }) {
+    let jev = await classify();
+    let budget: number | undefined;
+    let local: DecideInput["local"] = { missing: missing ?? "no local target in the catalog" };
+    let measured: Measured | undefined;
+    const statsReasons: string[] = [];
+    if (target) {
+      try {
+        const stats = await readRouterStats(deps.home);
+        if (stats) measured = measureLocal(stats, target.model, estimate.total, deps.now());
+      } catch (error) {
+        measured = { model: target.model, ignored: errorText(error) };
+        statsReasons.push(`router stats ignored: ${errorText(error)}`);
+      }
+      budget = Math.floor(target.contextWindow * target.budget);
+      try {
+        const queue = await deps.locks().queue(target.model, target.concurrency);
+        const { calls, prefillTps, firstTokenSeconds } = measured ?? {};
+        local = {
+          model: target.model,
+          budget,
+          thinking: target.thinking,
+          queue,
+          ...(calls !== undefined && prefillTps !== undefined && firstTokenSeconds !== undefined
+            ? { measured: { calls, prefillTps, firstTokenSeconds } }
+            : {}),
+        };
+      } catch (error) {
+        local = { missing: errorText(error) };
+      }
+    }
+
+    const input: DecideInput = {
+      settings,
+      local,
+      estimate: estimate.total,
+      plans,
+      ...(skip && { skip }),
+    };
+    let decision = decide({ ...input, jev });
+    if (decision.rung === 2 && reviewed && !("error" in jev)) {
+      jev = await classify(jev);
+      let inputs: DecideInput["reviewed"];
+      if (!("error" in jev)) {
+        const required = await reviewedInputs(cwd, brief, estimate.namedFiles, jev, settings);
+        const images = required === "image" || attached;
+        if (required === "missing reference") inputs = required;
+        else if (
+          target &&
+          (!supported?.includes("text") || (images && !supported.includes("image")))
+        )
+          inputs = "unsupported input";
+        else inputs = "ready";
+      }
+      decision = decide({ ...input, jev, ...(inputs ? { reviewed: inputs } : {}) });
+    }
+    if (statsReasons.length > 0) {
+      decision = { ...decision, reasons: [...decision.reasons, ...statsReasons] };
+    }
+    return {
+      decision,
+      details: {
+        estimate: estimate.total,
+        ...(budget !== undefined ? { budget } : {}),
+        jev,
+        threshold: decision.threshold,
+        heavyThreshold: settings.heavyThreshold,
+        pressure: decision.pressure,
+        ...(measured ? { measured } : {}),
+        usage: Object.values(plans).flatMap((plan) => plan.notes),
+      },
+    };
   }
 
   /** Moves a session up one rung, on the first plan with room, and records why. */
@@ -480,7 +646,7 @@ export class Router {
   ): Promise<ModelRoute<RouterState>> {
     const { settings } = routing;
     await this.releaseTarget(state.model);
-    const plans = await this.planStates(settings);
+    const plans = await Router.planStates(settings, this.deps);
     const rung = (state.rung + 1) as Rung;
     const choice = ladderChoice(settings, rung, plans);
     const decision: Decision = {
@@ -542,16 +708,25 @@ export class Router {
   }
 
   private async fallbackEntry(settings: RouterSettings, rung: Rung) {
-    let index = 0;
+    let index = settings.ladders.findIndex(
+      ({ rungs }) => (rungs[rung - 1]?.runtime ?? "pi") === "pi",
+    );
+    if (index < 0)
+      throw new NoRoomError(
+        `No Pi ladder for rung ${rung}; configure a Pi entry in router.ladders`,
+      );
     const reasons: string[] = [];
     // Preserve first-ladder fallback unless it could bypass a confirmed Ultra rejection.
     if (settings.ladders.some(({ rungs }) => rungs[rung - 1]?.model.startsWith(`${ULTRA}/`))) {
-      const plans = await this.planStates(settings);
+      const plans = await Router.planStates(settings, this.deps);
       if (plans[ULTRA]?.room === "full") {
         const choice = ladderChoice(settings, rung, plans);
         if (!choice.model) throw new NoRoomError(`No plan has room: ${choice.reasons.join("; ")}`);
         index = settings.ladders.findIndex(
-          ({ plan, rungs }) => plan === choice.plan && rungs[rung - 1]?.model === choice.model,
+          ({ plan, rungs }) =>
+            plan === choice.plan &&
+            rungs[rung - 1]?.model === choice.model &&
+            (rungs[rung - 1]?.runtime ?? "pi") === "pi",
         );
         reasons.push(...choice.reasons);
       }
@@ -639,11 +814,14 @@ export class Router {
     }
   }
 
-  private async planStates(settings: RouterSettings): Promise<Record<string, PlanState>> {
+  static async planStates(
+    settings: RouterSettings,
+    deps: Pick<RouterDeps, "home" | "now">,
+  ): Promise<Record<string, PlanState>> {
     const names = new Set<string>();
     for (const { plan, rungs } of settings.ladders) {
       for (const entry of rungs) {
-        const key = usageKey(plan, entry.model);
+        const key = usageKey(plan, entry.model, entry.runtime);
         if (key) names.add(key);
       }
     }
@@ -652,11 +830,11 @@ export class Router {
       weekly: settings.pressure.weekly,
       fiveHour: settings.pressure.fiveHour,
     };
-    const now = this.deps.now();
+    const now = deps.now();
     const states: Record<string, PlanState> = {};
     for (const plan of [...names].sort()) {
       try {
-        const snapshot = await readPlan(this.deps.home, plan);
+        const snapshot = await readPlan(deps.home, plan);
         if (plan === ULTRA && snapshot) {
           const view = ultraView(snapshot, now, options.maxAgeMs);
           const full = view?.exhaustion && !view.exhaustion.stale;

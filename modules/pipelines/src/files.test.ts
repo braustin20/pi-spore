@@ -94,6 +94,15 @@ describe("pipeline files", () => {
       expect(refusal(codex.replace("codex/gpt-5.4", wrong))).toContain("native review needs");
     expect(refusal(review.replace('"low"', '"high"'))).toContain("native review needs");
     expect(refusal(codex.replace('"low"', '"max"'))).toContain("effort");
+    const auto = review.replace(native, 'runtimes = ["pi", "codex"]\ntier = "route"');
+    expect(refusal(auto, "project")).toContain("separate user pipeline");
+    expect(refusal(`${auto}\nunity_mcp = true`)).toContain("Unity MCP");
+    expect(refusal(`${auto}\ncli = "installed"`)).toContain("multi-file");
+    expect(
+      refusal(
+        `${auto}\naccess = "isolated"\ncontext7 = { libraryId = "/demo/library", query = "usage" }`,
+      ),
+    ).toContain("Context7");
   });
   it("lets a project file win over a user file with the same id", async () => {
     write(userDir, "p", implementOnly("p"));

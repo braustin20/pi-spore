@@ -340,7 +340,7 @@ export function recordModelCalls(
   const store = async (call: ModelCall): Promise<void> => {
     const local = await localModel(call.provider, call.model);
     const rung =
-      call.requestedModel === "spore/auto"
+      call.requestedModel === "spore/auto" || call.kind === "stage"
         ? await orNull(call, "rung", async () =>
             rungOf(await routingRecords(), call.agentId, call.startedAt),
           )

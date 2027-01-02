@@ -10,7 +10,11 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import {
+  createPipelinesModule,
+  type Pipelines,
+  PipelinesKey,
+} from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -119,7 +123,7 @@ export async function makeServer(home?: string, startAt?: number, firstId = 1000
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: async () => ({}),
-    baseEnv: { PATH: process.env.PATH },
+    baseEnv: { PATH: process.env.PATH, FAKE_PI_MODELS: "claude-bridge/claude-opus-5-5" },
     idleStopMs: 60_000,
     startTimeoutMs: 5_000,
   });
@@ -133,7 +137,7 @@ export async function makeServer(home?: string, startAt?: number, firstId = 1000
       attentionModule,
       actionsModule,
       artifactsModule,
-      pipelinesModule,
+      createPipelinesModule(async () => undefined),
       runsModule,
       memoryModule,
       bridgeModule,

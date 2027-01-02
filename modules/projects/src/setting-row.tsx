@@ -103,8 +103,14 @@ function SettingRow({
   const jsonText = draft && (draft.json ?? (form ? undefined : pretty(draft.value)));
   const models = useModels();
   const unavailable = useUnavailableModel();
-  const routerList = key === "router.ladders" || key === "router.localTargets";
-  const needsCatalog = routerList && !models;
+  const routerList =
+    key === "router.ladders" || key === "router.localTargets" || key === "router.stageRoles";
+  const needsCatalog =
+    routerList &&
+    !models &&
+    (jsonText === undefined
+      ? modelRefs(schema, draft?.value ?? value).length > 0
+      : key === "router.localTargets");
   const invalidThinking =
     routerList && models && jsonText === undefined && hasUnsupportedThinking(models, draft?.value);
 
@@ -242,7 +248,7 @@ function SettingRow({
                 Edit
               </Button>
               <Button
-                disabled={busy || stale || needsCatalog}
+                disabled={busy || stale || (routerList && !models && key !== "router.stageRoles")}
                 onClick={() => void run(() => ({ key, unset: true }))}
               >
                 Reset

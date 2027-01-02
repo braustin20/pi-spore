@@ -64,7 +64,10 @@ export const SettingEntry = Type.Object({
 export type SettingEntry = Static<typeof SettingEntry>;
 
 /** Every setting with its source, from `~/.pi-spore/settings.json` and the defaults. */
-export const SettingsView = Type.Object({ settings: Type.Array(SettingEntry) });
+export const SettingsView = Type.Object({
+  settings: Type.Array(SettingEntry),
+  latestStage: Type.Optional(Type.String()),
+});
 export type SettingsView = Static<typeof SettingsView>;
 
 /** One setting change from the Settings page: set `key` to `value`, or unset it. */

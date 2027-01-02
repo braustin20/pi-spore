@@ -17,6 +17,8 @@ export interface SessionHistory {
   messages: ChatMessage[];
   /** Stable prefix fingerprints for paged history. */
   branch: string[];
+  /** Latest spore/auto router state on the active branch, separate from the selected model. */
+  autoState?: unknown;
   model?: AgentModel;
   thinkingLevel?: string;
 }

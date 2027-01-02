@@ -90,7 +90,7 @@ describe("a pipeline run", () => {
     expect(listed.pipelines.find((entry) => entry.id === "p")?.hash).not.toBe(run.hash);
   });
 
-  it("runs the implement stage on a worker stage agent on spore/auto until it reports, then passes", async () => {
+  it("launches the worker on the heavy Pi rung when classification fails and accepts its report", async () => {
     const server = await start({ env: scriptEnv({ worker: [DONE] }) });
     const { workspaceId, agentId } = await workspace(server, "implement");
     userPipeline(server.paths.root, "p", IMPLEMENT);
@@ -118,9 +118,9 @@ describe("a pipeline run", () => {
     const { argv } = launched as { argv: string[] };
     expect(argv.slice(argv.indexOf("--provider"), argv.indexOf("--provider") + 4)).toEqual([
       "--provider",
-      "spore",
+      "claude-bridge",
       "--model",
-      "auto",
+      "claude-opus-5-5",
     ]);
     const brief = await json<BridgeArtifactFile>(
       await asAgent(
@@ -194,7 +194,11 @@ describe("a pipeline run", () => {
       },
     });
     const { workspaceId } = await workspace(server, "routed");
-    userPipeline(server.paths.root, "p", IMPLEMENT);
+    userPipeline(
+      server.paths.root,
+      "p",
+      IMPLEMENT.replace('tier = "route"', 'model = "fake/strong"'),
+    );
 
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     await until(async () => (await getRun(server, run.id)).state === "passed");
@@ -659,7 +663,7 @@ describe("each turn's model", () => {
     expect(running.turns[0]).toMatchObject({ agentId: workerId, model: "strata/qwen" });
     expect(running.turns[0]?.report).toBeUndefined();
     // The agent still runs on the stage's model: the turn shows the physical model of its answer.
-    expect(modelOf(workerId)).toBe("spore/auto");
+    expect(modelOf(workerId)).toBe("claude-bridge/claude-opus-5-5");
   });
 
   it("sends the Pipeline tab a runs event with the model when the stage agent answers", async () => {

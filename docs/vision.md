@@ -18,7 +18,7 @@ not built in v1.
 - R1.3 pi-spore replaces Orca for agent and Unity work: worktrees, setup, terminals, Unity launch, agent status.
 - R1.4 Each workbench chat belongs to one runtime. Pi is the default and runs all orchestrators. Only a
   user pipeline can explicitly select Antigravity or Codex for a one-shot reviewer or scoped implementation
-  worker. Each stage is independent. Pin runtime, model, effort, access and requested resources without fallback.
+  worker. Each stage is independent. Pin runtime, model, effort, access and requested resources before launch.
   A native worker without a file or access setting edits the assigned workspace through scoped operations and
   runs host actions by default. Explicit isolated stages keep disposable checks; file grants stay single-file.
   Neither CLI gets a direct checkout mount or host shell. Multi-file stages use the project-wiki skill and may
@@ -61,6 +61,7 @@ not built in v1.
 - R3.3 A worker can start pi-subagents helpers. The UI shows them as child runs of that worker.
 - R3.4 pi-spore never changes a role's model without approval. Choosing a router model (R4) counts as approval
   for every model that router picks. Provider, model and effort choices never select or change a runtime.
+  Only an explicit stage runtime or a user pipeline's allowed runtimes can authorize native execution.
 - R3.5 Lane agents ask their coordinator. Other pipeline stages ask the chat that started the pipeline (ADR 0179).
   Ordinary orchestrators and coordinators consult their Project Agent first for routine gaps in approved work
   with `ask_project_agent`. The planner uses `answer_project_question` for advice or one Home escalation. Keep
@@ -133,6 +134,10 @@ not built in v1.
     approves or declines (R3.4).
   - Neither pressure nor exploration may override unresolved judgment, intermediate eligibility or local context limits.
   - The thresholds are settings.
+- R4.11 Resolve automatic pipeline stages before launch. A rung without a runtime uses Pi. Support mixed and
+  native-only ladders without requiring a running Pi to select a native route. Respect exact stage and role pins,
+  the stage's permissions and configured fallback order. Explain skips, never switch a launched stage or replay
+  its effects, and preserve the route through questions and recovery (ADR 0282).
 
 ## R5. Chat UI
 
@@ -166,7 +171,7 @@ not built in v1.
 - R6.1 A pipeline is a declared file of stages. Agent stages have a role, a model or tier and a thinking level.
   Gate stages list checks. No fixed state machine.
 - R6.2 Pipeline files live in `~/.pi-spore/pipelines/` and `<project>/.pi-spore/pipelines/`. A project file with
-  the same id wins, except that a collision with a native worker or isolated stage pipeline blocks that id.
+  the same id wins, except that a collision with a native worker, multi-file native stage or runtime allowlist blocks that id.
 - R6.3 The default pipeline:
   1. `implement`: the worker.
   2. `review`: a fresh read-only reviewer, single pass.
@@ -396,6 +401,8 @@ not built in v1.
 - R18.7 Usage shows the shared Google AI Ultra coding-agent allowance from Pi observations, including unknown
   remaining usage, sign-in or temporary limits, freshness and any estimated reset. New `spore/auto` decisions
   skip Ultra only on fresh, explicit monthly exhaustion. Do not probe, switch credentials or change pins.
+- R18.8 Show stage routing decisions, runtime availability and skips in Settings and Usage. Treat native
+  Antigravity usage as unknown without a verified allowance signal. Do not count it against Pi or Google AI Ultra.
 
 ## R19. Remote peers
 

@@ -102,6 +102,8 @@ export type TokenUseResponse = Static<typeof TokenUseResponse>;
 export const RoutingDecision = Type.Object({
   at: Type.Number(),
   kind: Type.String(),
+  stage: Type.Optional(Type.String()),
+  runtime: Type.Optional(Type.String()),
   route: Type.String(),
   /** Lines written before rungs and plans existed lack these two. */
   rung: Type.Optional(Type.Integer()),

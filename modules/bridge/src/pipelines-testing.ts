@@ -22,7 +22,11 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule, type GithubPrModuleOptions } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import {
+  createPipelinesModule,
+  type Pipelines,
+  PipelinesKey,
+} from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -85,6 +89,7 @@ export async function start(
     runtime?: AgentsModuleOptions["runtime"];
     reviewCommand?: AgentsModuleOptions["reviewCommand"];
     codexCommand?: AgentsModuleOptions["codexCommand"];
+    classifier?: Parameters<typeof createPipelinesModule>[0];
   } = {},
 ) {
   const agents = createAgentsModule({
@@ -94,7 +99,12 @@ export async function start(
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: options.roleDefaults ?? (async () => ({})),
-    baseEnv: { PATH: process.env.PATH, ...options.env },
+    baseEnv: {
+      PATH: process.env.PATH,
+      FAKE_PI_MODELS:
+        "fake/fake-1,fake/weak,fake/strong,fake/mid,alpha/high,beta/high,gamma/high,claude-bridge/claude-opus-5-5,openai/gpt-6-astra,openrouter/openai/gpt-6.1-sol",
+      ...options.env,
+    },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
@@ -118,7 +128,7 @@ export async function start(
               ...(options.receiveTaskPr !== undefined && { receiveTaskPr: options.receiveTaskPr }),
             }),
           ]),
-      pipelinesModule,
+      createPipelinesModule(options.classifier ?? (async () => undefined)),
       runsModule,
       memoryModule,
       bridgeModule,

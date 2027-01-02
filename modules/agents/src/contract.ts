@@ -11,6 +11,7 @@ import type {
   NativeEffort,
   NativeRuntime,
   StageRole,
+  ThinkingLevel,
   Workspace,
   workspaceTool,
 } from "@pi-spore/shared";
@@ -269,8 +270,10 @@ export interface Agents {
       model?: string;
       runtime?: NativeRuntime;
       effort?: NativeEffort;
+      thinking?: ThinkingLevel;
     },
   ): Agent;
+  checkNative(runtime: NativeRuntime, cli?: "installed"): Promise<void>;
   /** The model and thinking level a role gets from the user's pi-subagents settings. */
   roleDefaults(role: string): Promise<RoleDefaults>;
   /**

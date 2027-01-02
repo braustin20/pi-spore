@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type AgentTokens, ApiError, type EventHub, type Logger } from "@pi-spore/module-api";
+import { checkLocalResume } from "@pi-spore/router";
 import {
   type Agent,
   type AgentDialog,
@@ -898,6 +899,8 @@ export class AgentManager {
 
   async setThinking(id: string, level: string): Promise<void> {
     const live = this.get(id);
+    if (live.record.kind === "stage")
+      throw new ApiError(409, "stage_model_fixed", "A pipeline stage keeps its effort");
     const runtime = this.runtime(live.record);
     const effort = requireOperation(runtime, "effort");
     await effort(await this.ensureRunning(live), level);
@@ -1294,6 +1297,8 @@ export class AgentManager {
       if (context.tools && record.role === "planner")
         throw new Error(`A launch hook gave tools to planner chat ${record.id}`);
       const resume = previous && record.ref;
+      const pin = context.env?.PI_SPORE_LOCAL_PIN;
+      if (resume && pin) checkLocalResume(pin, previous.autoState);
       let fork: string | undefined;
       let choice = previous?.model;
       let defaults: RoleDefaults = {};
@@ -1379,6 +1384,17 @@ export class AgentManager {
       checkAlive();
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))
         throw new Error("Runtime did not restore the selected model");
+      if (record.kind === "stage" && (runtime.id === "pi" || live.nativeStage)) {
+        // Pi reports the virtual selection here, not the physical route used for a response.
+        if (
+          record.model &&
+          (`${state.model?.provider}/${state.model?.id}` !== record.model ||
+            (record.thinking && state.thinkingLevel !== record.thinking))
+        )
+          throw new Error(
+            `Runtime did not confirm stage model ${record.model}${record.thinking ? ` (${record.thinking})` : ""}`,
+          );
+      }
       if (resume && state.ref !== resume)
         throw new Error("Runtime did not restore the requested session");
       if (!state.ref || state.ref === fork)

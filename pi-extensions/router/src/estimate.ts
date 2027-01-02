@@ -6,11 +6,21 @@ import { estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/e
 /** About four characters per token. Deliberately rough: the budget leaves half the context free. */
 export const tokensOfText = (text: string): number => Math.ceil(text.length / 4);
 
-/** Path-like words: they contain a slash or end in a file extension. */
-const PATH_WORD = /[\w@~.-]*[/\w.-]*\.[A-Za-z0-9]{1,10}\b|[\w@~.-]+(?:\/[\w@.-]+)+/g;
-
-/** Files at most this many are counted, so a prompt full of paths cannot stall the router. */
 const MAX_FILES = 200;
+
+function fileCandidates(brief: string): Set<string> {
+  const candidates = new Set<string>();
+  // Consume each word once. Searching for a suffix while matching the word can retry every prefix.
+  for (const [token] of brief.matchAll(/[\w@~./-]+/g)) {
+    let end = token.length;
+    while (token[end - 1] === ".") end--;
+    const word = token.slice(0, end);
+    if (!/\/[^/]/.test(word) && !/\.[A-Za-z0-9]{1,10}$/.test(word)) continue;
+    candidates.add(word);
+    if (candidates.size === MAX_FILES) break;
+  }
+  return candidates;
+}
 
 /** The text of a message's content, whatever its shape. */
 export function contentText(content: unknown): string {
@@ -62,10 +72,9 @@ export async function estimateTokens(
       );
     }
   }
-  const candidates = [...new Set(brief.match(PATH_WORD) ?? [])].slice(0, MAX_FILES);
   const namedFiles: string[] = [];
   let files = 0;
-  for (const word of candidates) {
+  for (const word of fileCandidates(brief)) {
     const path = isAbsolute(word) ? word : resolve(cwd, word.replace(/^\.\//, ""));
     const info = await stat(path).catch(() => undefined);
     if (!info?.isFile()) continue;

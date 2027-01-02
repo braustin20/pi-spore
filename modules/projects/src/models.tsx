@@ -1,5 +1,5 @@
 import { SettingsModelsContext } from "@pi-spore/module-api";
-import type { ModelChoices } from "@pi-spore/shared";
+import { isNativeRuntime, type ModelChoices } from "@pi-spore/shared";
 import { Notice } from "@pi-spore/ui";
 import { useContext } from "react";
 import {
@@ -26,13 +26,15 @@ export function modelRefs(schema: JsonSchema, value: unknown): string[] {
   if (isModel(schema) && typeof value === "string") return [value.trim()];
   const item = itemSchemaOf(schema);
   if (item && Array.isArray(value)) return value.flatMap((entry) => modelRefs(item, entry));
-  if (!isSchema(value)) return [];
+  if (!isSchema(value) || (typeof value.runtime === "string" && isNativeRuntime(value.runtime)))
+    return [];
   if (modelChoiceRecordOf(schema)) return Object.keys(value).filter((key) => value[key] !== null);
   return fieldsOf(schema).flatMap((field) => modelRefs(field.schema, value[field.name]));
 }
 
-function thinkingSupport(choices: ModelChoices, { model, thinking }: JsonSchema) {
-  if (typeof model !== "string") return;
+function thinkingSupport(choices: ModelChoices, { model, thinking, runtime }: JsonSchema) {
+  if (typeof model !== "string" || (typeof runtime === "string" && isNativeRuntime(runtime)))
+    return;
   const levels = listedModel(choices, model)?.thinkingLevels;
   if (!levels?.length) return { model };
   return { model, levels, invalid: !levels.some((level) => level === thinking) };
@@ -40,6 +42,17 @@ function thinkingSupport(choices: ModelChoices, { model, thinking }: JsonSchema)
 
 export function useThinkingSupport(fields: Field[], value: JsonSchema) {
   const choices = useModels();
+  if (value.runtime === "codex" || value.runtime === "antigravity") {
+    const levels = value.runtime === "codex" ? ["low", "medium", "high", "xhigh"] : ["low"];
+    return {
+      levels,
+      warning: (
+        <span className="text-sm text-muted">
+          Native {value.runtime}/id · {levels.join(", ")}. CLI and login checked at launch.
+        </span>
+      ),
+    };
+  }
   if (
     !choices ||
     !fields.some((field) => field.name === "model" && isModel(field.schema)) ||

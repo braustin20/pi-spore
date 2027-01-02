@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
+import {
+  CURRENT_SESSION_VERSION,
+  VIRTUAL_MODEL_STATE_ENTRY,
+} from "@earendil-works/pi-coding-agent";
 import { ApiError } from "@pi-spore/module-api";
 import type { ChatMessage } from "@pi-spore/shared";
 import Type from "typebox";
@@ -16,6 +19,7 @@ export interface Transcript {
   /** The model selected last on the active branch: Pi resumes with it. */
   model?: { provider: string; id: string };
   thinkingLevel?: string;
+  autoState?: unknown;
 }
 
 interface Entry {
@@ -23,11 +27,18 @@ interface Entry {
   id?: unknown;
   parentId?: unknown;
   message?: unknown;
+  customType?: unknown;
+  data?: unknown;
   provider?: unknown;
   modelId?: unknown;
   thinkingLevel?: unknown;
 }
 
+const AutoRoute = Type.Object({
+  provider: Type.Literal("spore"),
+  modelId: Type.Literal("auto"),
+  state: Type.Optional(Type.Unknown()),
+});
 const Compaction = Type.Object({
   summary: Type.String(),
   timestamp: Type.Optional(Type.Unknown()),
@@ -125,8 +136,15 @@ export async function readTranscript(
   const messages: ChatMessage[] = [];
   let model: Transcript["model"];
   let thinkingLevel: string | undefined;
+  let autoState: unknown;
   for (const entry of branch) {
     if (
+      entry.type === "custom" &&
+      entry.customType === VIRTUAL_MODEL_STATE_ENTRY &&
+      Check(AutoRoute, entry.data)
+    ) {
+      autoState = entry.data.state;
+    } else if (
       entry.type === "model_change" &&
       typeof entry.provider === "string" &&
       typeof entry.modelId === "string"
@@ -159,6 +177,7 @@ export async function readTranscript(
     cwd,
     messages,
     branch: fingerprints,
+    ...(autoState !== undefined && { autoState }),
     ...(model ? { model } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };

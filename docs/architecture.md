@@ -302,22 +302,22 @@ See [ADR 0270](decisions/0270-runtime-sessions.md) and [ADR 0273](decisions/0273
   agent: kind `stage`, with a role (`worker`, `reviewer`, or `adversarial-reviewer`), a title (`implement`,
   `Review 1`, ...; `<slice name> - implement` when the run has a name), and a fixed model. They appear in the picker
   after side chats. A busy, starting, or waiting stage agent sets the workspace's status line (section 13).
-  - `AgentsKey.createStage(workspaceId, { role, title, model? })` inserts the row and starts nothing, so the
-    pipelines module commits it with the `deliver` that starts it. `roleDefaults(role)` reads
+  - `AgentsKey.createStage(workspaceId, { role, title, model?, runtime?, effort?, thinking? })` inserts the row
+    and starts nothing. Pipelines commit the row with the `deliver` that starts it. `roleDefaults(role)` reads
     `subagents.agentOverrides.<role>`, with `planner` and `coordinator` falling back to `orchestrator` when they
     set neither model nor thinking (ADR 0175, ADR 0181); `availableModels(callerAgentId?)` lists the models Pi can run (a busy
     caller's own process answers, so it does not wait for a slot it holds); `modelsUsed(agentId)` lists the physical
     models Pi recorded on the agent's assistant messages; `sessionRoles(workspaceId)` lists the session file and role of each agent that has a session,
     so the `usage` module can split token use per role.
-  - The thinking level comes from the role default. Env adds `PI_SPORE_CHAT_KIND=stage` and `PI_SPORE_STAGE_ROLE`.
+  - Pi uses the selected rung or explicit thinking level, otherwise the role default. Native stages require a
+    pinned runtime, model and effort. Pi's environment adds `PI_SPORE_CHAT_KIND=stage` and `PI_SPORE_STAGE_ROLE`.
   - Reviewer roles are read-only like side chats: `--tools read,grep,find,ls,artifacts_list,artifacts_read,report,
     ask_coordinator,ask_orchestrator` (spore-bridge registers `ask_coordinator` only in a lane and
     `ask_orchestrator` only outside one), `--exclude-tools 'mcp__*'`, and a read-only token. A stage `worker` has
     Pi's normal tools less `contact_supervisor` (`--exclude-tools contact_supervisor`): that pi-subagents tool works
     only in a child pi-subagents started, so it always fails in a stage agent (ADR 0179).
-  - The model cannot change (`POST /api/agents/:id/model` answers 409 `stage_model_fixed`; the picker shows a
-    fixed model and still lets the user change effort). A stage whose agent failed continues on Retry, or gets a fresh agent on Fresh
-    agent (section 8, "Failed turns").
+  - The model and effort cannot change. Both operations answer 409 `stage_model_fixed`. A stage whose agent
+    failed continues on Retry, or gets a fresh agent on Fresh agent (section 8, "Failed turns").
   - `turnError(agentId)` says why the agent's last run failed, as `{ error, provider? }`: the error of a `failed`
     status, or the `errorMessage` of the last assistant message when Pi ended the turn with `stopReason: "error"` (a
     provider that refused, such as a full usage window), with that message's `provider`. While the agent is not busy,
@@ -1010,7 +1010,21 @@ gates pass (ADR 0158, ADR 0265).
   role default). Only `tier = "route"` is built; other tiers are an error that says so. `model` is refused in
   project files (R17.3). `worker = "reuse"` is allowed only on the worker stage, and not with `model` or `tier`.
   Legacy keys (`rounds`, `fix_passes`, `early_stop`, `polish`, `min_strength_over`) are accepted on parse and ignored
-  at runtime (ADR 0257, ADR 0265). Pi thinking comes from the role default.
+  at runtime (ADR 0257, ADR 0265). A user pipeline may set `thinking` with an explicit physical Pi `model`.
+  Otherwise Pi uses the selected rung's thinking or the role default.
+- **Stage selection** ([ADR 0282](decisions/0282-stage-routing.md), [examples](native-coding.md#route-a-stage)).
+  `runtimes` is a nonempty allowlist of `pi`, `codex` and `antigravity` on an agent stage of a separate user
+  pipeline. It excludes reuse, explicit model/runtime/effort, project collisions and a worker override on that
+  stage. An ordinary workspace can use it with `tier = "route"` for automatic selection or without a tier for
+  the exact `router.stageRoles` entry matching the stage role. A native option requires the same review and
+  gate coverage as a native pin. Native-only resources exclude Pi. Resolve these stages at run admission,
+  then validate the concrete stages and pin access, inputs and evidence as for a handwritten pipeline.
+  A review-only run skips worker selection. It retains a contributing pass's pin for evidence when available,
+  otherwise just the worker's name, role and gate isolation setting.
+  `pipelines_runs.stage_routes` stores the decisions alongside the concrete `stages`. The file hash binds
+  the unresolved source. Reapply the saved choices when checking the file, not current ladder preferences.
+  Existing pipeline definitions without `runtimes` keep their stage, run and role overrides and approval
+  rules. Resolve `spore/auto` for those stages at dispatch, within Pi only.
 - **Native stages** ([ADR 0273](decisions/0273-native-review.md), [ADR 0274](decisions/0274-native-worker.md),
   [ADR 0276](decisions/0276-native-codex.md), [ADR 0277](decisions/0277-isolated-native-coding.md)).
   Copy the example above to `<PI_SPORE_HOME>/pipelines/native.toml`, change `id` to `native` and add these
@@ -1475,8 +1489,9 @@ gates pass (ADR 0158, ADR 0265).
   counts as having room, as in the router. The review turn stores the swap as `modelNote`, and the Runs page shows
   it. When no candidate has room, the step throws with the plan and its
   reset, so the run is `blocked` until Retry. A pinned stage model is never swapped. Settings never change.
-- **Route** (R4.7). A worker report stores the newest `routing.jsonl` record for the worker agent on its turn
-  (`routing`: route, model, reasons). A stage on a fixed model has none.
+- **Route** (R4.7). A resolved stage writes its decision with the new agent id to `pipelines_turns.routing`
+  and `usage/routing.jsonl`. A worker report can fill an absent decision from older extension records but cannot
+  replace the launch decision. A fixed stage without a router decision may have none.
 - **Turn model.** Every turn has `model` (`provider/id`): the physical model its agent answered on. The report
   stores it in `pipelines_turns.model`, so reusing the worker for a correction does not change an older
   turn. A turn of a running run with no report and no error reads it live from `AgentsKey.liveState`: the model of
@@ -1615,7 +1630,7 @@ gates pass (ADR 0158, ADR 0265).
   uses it to record outcomes (section 11a). `onChange(listener)` runs with the workspace id whenever its runs
   change, as the topic does; the runs module uses it to show a lane's `blocked`. `runsOf(workspaceId)` returns the
   workspace's runs, newest first, as `GET /api/pipelines/workspaces/:id/runs` does.
-- Not built yet: tiers other than `route`, a thinking level per stage, a brief preset from the card and moving
+- Not built yet: tiers other than `route`, a brief preset from the card and moving
   the card when a run passes.
 
 ## 9. Runs and lanes
@@ -1846,7 +1861,30 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
 - `pi-extensions/router/` (package `@pi-spore/router`) registers the virtual model `spore/auto` with
   `pi.registerVirtualModel`. pi-spore agents load it with one more `-e` (section 2). Plain `pi` loads it with
   `pi -e <repo>/pi-extensions/router` or by adding the folder to Pi's `packages`.
-- On every request the router checks the whole settings file. Invalid settings and forbidden routes still stop the
+- **Pipeline routing.** The server calls `routeStage` with the stage brief, adding the independent review
+  role for review. It uses the built-in pi-ai classifier and environment authentication, not a Pi process.
+  Missing custom classifiers or credentials count as classifier failure. The estimate uses the task and named
+  files. `Router.initial` and `planStates` share the rules below. Each ladder rung can name `runtime` (Pi by
+  default). Native candidates require both a runtime on the rung and permission on the stage. A native-only
+  stage needs no Pi catalog. A stage allowing Pi can still run locally even if all cloud rungs are native.
+  The server checks Pi input and thinking support, or the native executable, login
+  setup and applicable skill. Native adapters confirm the actual model and effort at startup before work.
+  Full plans are skipped. Only with both explicit `runtimes` and configured ladders can preflight failure try
+  another authorized candidate. A bad pin, exhaustion or failed startup stops work. No retry on a new runtime.
+  Native Codex uses the existing Codex window regardless of plan label. The supported ACP exchange does
+  not establish an Antigravity allowance. We have no verified `agy usage --json` contract for account scope,
+  utilization, freshness and resets. Do not poll it or infer usage from a Pi pilot, Google AI Ultra or a
+  matching plan label. Report unknown as room.
+- Cloud Pi stages launch on the physical model. Only a local selection uses `spore/auto` to enforce an exact
+  `PI_SPORE_LOCAL_PIN` from the open turn. The extension checks the real prompt budget, target, task grant,
+  queue, health and lock without classifying again or escalating. The pin binds both local rungs to the same
+  open turn through answers and retries. On resume, Pi must still select `spore/auto`. The latest saved
+  `spore/auto` state on the active branch must match the pinned local model, thinking level, rung and turn.
+  A local worker grant cannot be reused for corrections. Stateless direct calls (compaction or extension
+  requests) use the stage pin and lease, not fresh task admission. A previous
+  physical model or thinking level must match the pin when supplied. A changed target or failed check
+  stops work. Plain Pi routing ignores non-Pi rungs.
+- On every request the Pi extension checks the whole settings file. Invalid settings and forbidden routes still stop the
   request. A missing ladder model or an unsupported thinking level on a rung or local target gives a chat warning and
   a reason on any decision record, with the setting path (such as `router.ladders[2].rungs[1].thinking`). A missing
   local target is ineligible. Catalog warnings do not change the choice.
@@ -1903,17 +1941,18 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
      does not parse adds the reason `router stats ignored: <error>` and never sends the task to rung 3. The router
      only reads the file.
   7. Store the choice (rung, plan, model, thinking level) as router state on the session branch. Later requests stay
-     on it, to keep the prompt cache. Requests outside the agent loop (`direct`, such as compaction) go to the model
-     that answered last, at its level. A new worker brief on a local pin is classified again without authorization.
+     on it, to keep the prompt cache. Outside pinned stages, direct requests use the last physical model and
+     level. If its level is missing, take only the level from the Pi rung 1 fallback. A new worker brief on
+     an unpinned local session is classified again without authorization.
      Local rung 2 stores the authorized turn id. A different launch grant, a new user message without a brief
      or an image the pinned model cannot inspect escalates to cloud rung 3.
-- On any rung below 3, a context overflow or the second failed request in a row moves
+- Except for pinned stages, on any rung below 3 a context overflow or the second failed request in a row moves
   the session up one rung, on the first plan with room. A `queue_wait_timeout` error (Strata busy, spike Q3) does not
   count as a failure. Rung 3 does not escalate.
-- If the router fails itself in another way, it routes to the first ladder's rung 3, pins the session there, records
-  `kind: "error"` with the message, and shows a warning. A direct request without a previous model normally uses
-  the first ladder's rung 1. If the fallback rung includes freshly exhausted Ultra, both paths use the first plan
-  with room instead, or wait ([ADR 0266](decisions/0266-google-ultra-allowance.md)).
+- Outside pinned stages, an internal router error uses the first Pi entry on rung 3, pins the session there,
+  records `kind: "error"` with the message and shows a warning. Direct requests without a previous model use
+  the first Pi entry on rung 1. A missing Pi rung stops the request. If the fallback rung includes freshly
+  exhausted Ultra, both paths use the first Pi plan with room instead, or wait ([ADR 0266](decisions/0266-google-ultra-allowance.md)).
 - Every decision is appended to `~/.pi-spore/usage/routing.jsonl`: time, kind (`initial`, `escalation`, `error`),
   route (`local`, `cloud`, `wait`; old lines may say `spill`), rung, plan, model, thinking level, reasons, Jev's
   probabilities (including `textInputs` and `imageInputs` when asked), the estimate and budget, `threshold` and
@@ -2091,7 +2130,7 @@ See [ADR 0022](decisions/0022-usage-tracking.md).
   before the provider request, after the router's work), the first `text_delta`, `thinking_delta`, or
   `toolcall_delta` as the first token, and `timestamp + durationMs` as the end. At write time it adds the
   project (`WorkspacesKey.get`), for a stage agent the turn of its newest turn created at or before the call's start
-  (`PipelinesKey.runsOf`), for a `spore/auto` chat the rung of the agent's newest routing record at or before the
+  (`PipelinesKey.runsOf`), for a stage or `spore/auto` chat the rung of the agent's newest routing record at or before the
   start (the parsed file is cached until its size changes; a routing file that is not a regular file, such as a FIFO,
   fails that lookup), and `local` from the settings tiers. Prefill speed is
   `(input + cache write) / (first token − start)`, decode speed `output / (end − first token)`, in tokens per
@@ -3655,8 +3694,9 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `null` for each built-in the list leaves out, and unsets `tiers` when nothing differs (ADR 0023). The page
   sets only the router keys it lists, never a whole `router` section, and never the `actions` section.
   Idempotency keys work as for every PUT (R16.2).
-- For `router.ladders` and `router.localTargets` only, the global PUT asks for Pi's cached model list before
-  joining the write queue. The agents module registers `availableModels` with the projects module. The checked
+- For Pi entries in `router.ladders`, `router.stageRoles` and `router.localTargets`, the global PUT asks for
+  Pi's cached model list before joining the write queue. The agents module registers `availableModels` with
+  the projects module. The checked
   write compares every model and thinking level in the one resolved list (the built-in list for Reset), including
   saves from JSON. A known mismatch answers 422 `bad_settings` with each indexed path, model, level, and allowed
   levels. An unavailable catalog also stops the save. Neither changes the file. A mismatch in the other list does
@@ -3684,8 +3724,10 @@ The resolver is `createSettings` in `packages/server-core`; modules reach it as 
   `format: "model"` string the model picker with "Custom…" to type a `provider/id`. A typed model that Pi does not list
   gets a warning. A new id for a trusted server must be selectable even when typed. A `format: "classifier"`
   string edits as text, because no route lists classifier models. When `GET /api/agents/models` fails, Settings
-  shows a warning and the model fields take typed ids. Saving or resetting the two router lists waits for a working catalog.
-  For each rung and local target the page warns about unsupported thinking both on load and in the form. The form
+  shows a warning and the model fields take typed ids. Saving Pi entries needs a working catalog. Native-only
+  entries use typed ids and runtime-specific effort choices. Settings shows the last stage in the 50 newest decisions;
+  Usage lists decisions with runtime, model, thinking, skipped candidates and failure reasons.
+  For each Pi rung and local target the page warns about unsupported thinking both on load and in the form. The form
   offers only levels Pi lists for the exact `provider/id`. It keeps an unsupported value visible but disabled, even
   after a model change, and blocks Save until the user chooses a supported level. For an unlisted model or missing
   or empty thinking levels, the page marks support unverified, offers the schema's choices, and allows saves.

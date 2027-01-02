@@ -299,6 +299,23 @@ describe("saving settings", () => {
     expect(await response.json()).toMatchObject({ error: { message: "Pi is down" } });
     expect(savedText()).toBe(text);
     expect((await put("/settings", { key: "retention.days", value: 7 })).status).toBe(200);
+    const native = { runtime: "antigravity", model: "antigravity/gemini-helium", thinking: "low" };
+    const key = "router.ladders";
+    expect(
+      (await put("/settings", { key, value: [{ plan: "native", rungs: Array(3).fill(native) }] }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await put("/settings", { key: "router.stageRoles", value: { worker: native } })).status,
+    ).toBe(200);
+    await expectRefused(
+      await put("/settings", {
+        key: "router.stageRoles",
+        value: { worker: { ...native, thinking: "high" } },
+      }),
+      "bad_settings",
+      "low thinking",
+    );
     expect(listModels).toHaveBeenCalledTimes(1);
   });
 

@@ -45,6 +45,10 @@ export const RoutingRecord = Type.Object({
   /** Set when the session runs as a pi-spore agent. */
   agentId: Type.Optional(Type.String()),
   workspaceId: Type.Optional(Type.String()),
+  stage: Type.Optional(Type.String()),
+  runtime: Type.Optional(
+    Type.Union([Type.Literal("pi"), Type.Literal("codex"), Type.Literal("antigravity")]),
+  ),
   estimate: Type.Optional(Type.Number()),
   budget: Type.Optional(Type.Number()),
   jev: Type.Optional(

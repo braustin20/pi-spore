@@ -3,12 +3,63 @@
 A pinned Codex or Antigravity worker edits the assigned worktree by default. Its `check` and `test` commands
 run on the host, using the workspace's installed dependencies. No trust prompt, offline npm archive or manual
 skill installation is required. The server handles each file operation and commit. The reviewer gets its own
-read-only session. This is not a chat runtime, a router choice or permission to publish.
+read-only session. This is not a chat runtime or permission to publish.
 
 **Host actions can execute proposed code as your user before review.** They have normal host filesystem,
 environment and network access. The CLI's own sandbox and workspace file filters do not constrain that code.
 For untrusted code, use explicit isolation with supported offline actions or do not run the pipeline.
 See [ADR 0279](decisions/0279-native-workspace-default.md).
+
+## Route a stage
+
+Automatic routing sends the brief to the configured classifier. The server needs credentials for that
+classifier in its environment. If classification fails, the router uses the strongest rung. Check the costs
+before enabling it. In Settings, set Model ladders in preference order and optional Pipeline role pins. A rung without `runtime`
+uses Pi even if the provider looks like a CLI name. Example `settings.json` fragment (replace the sample Pi
+model with one in your catalog):
+
+```json
+{
+  "router": {
+    "ladders": [
+      { "plan": "primary", "rungs": [
+        { "runtime": "antigravity", "model": "antigravity/gemini-helium", "thinking": "low" },
+        { "runtime": "codex", "model": "codex/gpt-5.4", "thinking": "medium" },
+        { "runtime": "codex", "model": "codex/gpt-5.4", "thinking": "high" }
+      ] },
+      { "plan": "backup", "rungs": [
+        { "model": "example/text", "thinking": "low" },
+        { "model": "example/text", "thinking": "medium" },
+        { "model": "example/text", "thinking": "high" }
+      ] }
+    ],
+    "stageRoles": {
+      "reviewer": { "runtime": "codex", "model": "codex/gpt-5.4", "thinking": "high" }
+    }
+  }
+}
+```
+
+To use only native stages, omit the backup ladder. In the user pipeline below replace the worker's `runtime`,
+`model` and `effort` with these lines. Keep `cli = "installed"` only for multi-file native stages:
+
+```toml
+runtimes = ["codex", "antigravity"]
+tier = "route"
+```
+
+Replace the reviewer's three pin fields with `runtimes = ["codex"]` **without** a tier to require the
+`reviewer` role pin. Use `worker`, `reviewer` or `adversarial-reviewer` as the settings key. Alternatively,
+keep any exact stage pin in the example below. For a Pi stage, use `model = "example/text"` and optionally
+`thinking = "medium"` without `runtime`, `runtimes` or `tier`.
+
+To admit Pi fallback add `"pi"` to the worker list and omit `cli` and other native-only resources there.
+Use a reviewer compatible with either worker, for example a pinned Pi reviewer. The allowlist is not a
+preference order. The router checks the same rung across the ladders. Later plans may cost money. Full plans,
+missing CLIs and unsupported Pi models can exclude candidates before launch. A failed startup or a missing
+role pin stops work; there is no second attempt on another model. Check **Usage → Routing decisions** for
+reasons and reset times. Run this only with trusted code: a selected native worker still defaults to workspace
+edits and host actions. See [stage routing](decisions/0282-stage-routing.md).
 
 ## Select a pipeline
 

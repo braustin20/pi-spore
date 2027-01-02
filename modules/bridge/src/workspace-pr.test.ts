@@ -24,7 +24,11 @@ import {
 } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import {
+  createPipelinesModule,
+  type Pipelines,
+  PipelinesKey,
+} from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -119,7 +123,11 @@ async function start(
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: async (role) =>
       options.script && role.endsWith("reviewer") ? { provider: "fake", modelId: "strong" } : {},
-    baseEnv: { PATH: process.env.PATH, ...(options.script && scriptEnv(options.script, scratch)) },
+    baseEnv: {
+      PATH: process.env.PATH,
+      FAKE_PI_MODELS: "fake/mid,claude-bridge/claude-opus-5-5",
+      ...(options.script && scriptEnv(options.script, scratch)),
+    },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
@@ -142,7 +150,7 @@ async function start(
             }),
             probe,
           ]),
-      pipelinesModule,
+      createPipelinesModule(async () => undefined),
       runsModule,
       memoryModule,
       bridgeModule,
@@ -286,6 +294,31 @@ async function refinement(script: Record<string, unknown[]>, test = "pass", home
 }
 
 describe("reviewing a declined PR", () => {
+  it("reviews a mixed pipeline without resolving its unavailable automatic worker", async () => {
+    const { server, run, edit, covered } = await refinement({ reviewer: [approve] });
+    edit("refined");
+    const codex = { runtime: "codex", model: "codex/gpt-5.4", thinking: "high" };
+    const router = {
+      ladders: [{ plan: "codex", rungs: Array(3).fill(codex) }],
+      stageRoles: { reviewer: { model: "fake/mid", thinking: "medium" } },
+    };
+    writeFileSync(join(server.paths.root, "settings.json"), JSON.stringify({ router }));
+    userPipeline(
+      server.paths.root,
+      "p",
+      `${withReview('runtimes = ["pi"]').replace('tier = "route"', 'tier = "route"\nruntimes = ["codex", "pi"]')}
+[[stage]]
+name = "gates"
+gates = ["check", "test"]
+fail_first = "artifact"`,
+    );
+    const result = await run({ ...review, pipeline: "p" });
+    expect(result.state, result.blocked).toBe("passed");
+    expect(result.stages[0]).toEqual({ name: "implement", role: "worker" });
+    expect(result.turns).toMatchObject([{ role: "reviewer", routing: { model: "fake/mid" } }]);
+    expect(await covered()).toBe(true);
+  });
+
   it("corrects a task across an unrelated pass without adopting its tests or allowing forks", async () => {
     const { run, call, edit } = await refinement({
       worker: [DONE, { summary: "Other", tests: [{ name: "other" }] }, DONE],

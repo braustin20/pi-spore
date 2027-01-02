@@ -1061,7 +1061,9 @@ model = "claude-bridge/claude-sonnet-5-5"
     await decide(server, "approve");
     await until(async () => (await getRun(server, run.id)).state === "passed");
 
-    expect(modelOf((await getRun(server, run.id)).workerAgentId as string)).toBe("spore/auto");
+    expect(modelOf((await getRun(server, run.id)).workerAgentId as string)).toBe(
+      "claude-bridge/claude-opus-5-5",
+    );
     expect(await openApprovals(server)).toHaveLength(0);
   });
 
@@ -1097,7 +1099,7 @@ model = "claude-bridge/claude-sonnet-5-5"
 
     const { run } = await runUntil(server, "routed", ROUTED, "passed");
 
-    expect(modelOf(run.workerAgentId as string)).toBe("spore/auto");
+    expect(modelOf(run.workerAgentId as string)).toBe("claude-bridge/claude-opus-5-5");
     expect(await openApprovals(server)).toHaveLength(0);
   });
 });
@@ -1254,7 +1256,11 @@ describe("a reviewer default on a full plan", () => {
     writeSettings(server.paths.root);
     for (const plan of ["alpha", "beta", "gamma"]) writeUsage(server.paths.root, plan, 1);
     const { workspaceId } = await workspace(server, "all-full");
-    userPipeline(server.paths.root, "p", withReview());
+    userPipeline(
+      server.paths.root,
+      "p",
+      withReview().replace('tier = "route"', 'model = "fake/strong"'),
+    );
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
 
     await until(async () => (await getRun(server, run.id)).blocked !== undefined);

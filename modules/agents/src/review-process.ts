@@ -102,6 +102,19 @@ async function local(signal: AbortSignal) {
   return { binary, login: ["--ro-bind", auth, `/home/reviewer/${relative}`], verify };
 }
 
+export async function checkAntigravity(root: string, command?: ReviewCommand, cli?: "installed") {
+  if (command) {
+    await access(command.command, constants.X_OK).catch(() => {
+      throw new Error("Antigravity executable unavailable");
+    });
+    return;
+  }
+  await sandbox(root, "/broker", "/review", AbortSignal.timeout(5000), cli);
+  await access("/usr/bin/bwrap", constants.X_OK).catch(() => {
+    throw new Error("Install bubblewrap for Antigravity");
+  });
+}
+
 // No checkout, server home, shell, host tools or shared writable profile in this mount namespace.
 async function sandbox(
   root: string,

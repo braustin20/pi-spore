@@ -10,7 +10,7 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { bridgeModule } from "@pi-spore/mod-bridge/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import { createPipelinesModule } from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { type Runs, RunsKey, runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -160,7 +160,11 @@ async function start(
     pi: { command: process.execPath, args: [FAKE_PI] },
     resourceArgs: async () => ["--no-extensions"],
     roleDefaults: async () => ({ provider: "fake", modelId: "mid" }),
-    baseEnv: { PATH: process.env.PATH, FAKE_PI_SCRIPT: file },
+    baseEnv: {
+      PATH: process.env.PATH,
+      FAKE_PI_SCRIPT: file,
+      FAKE_PI_MODELS: "claude-bridge/claude-opus-5-5",
+    },
     idleStopMs: 60_000,
     startTimeoutMs: 1_000,
   });
@@ -175,7 +179,7 @@ async function start(
       attentionModule,
       artifactsModule,
       kanbanModule,
-      pipelinesModule,
+      createPipelinesModule(async () => undefined),
       runsModule,
       memoryModule,
       bridgeModule,
@@ -497,10 +501,15 @@ describe("the agent graph", () => {
 
   it("ends every member of the group a stopped run was in, not only the first", async () => {
     const grouped = `${WITH_REVIEW}\n[[stage]]\nname = "adversarial"\nrole = "adversarial-reviewer"\nwith_previous = true\n`;
-    const server = await start({ worker: [DONE] }, grouped);
+    const server = await start(
+      { worker: [DONE] },
+      grouped.replace(
+        'role = "reviewer"',
+        'role = "reviewer"\nmodel = "fake/missing"\nthinking = "low"',
+      ),
+    );
     const { workspaceId } = await workspace(server, "group");
-    // Invalid settings block reviewer selection before either member has a turn.
-    writeFileSync(join(server.paths.root, "settings.json"), "{");
+    // The missing reviewer model blocks the group before either member has a turn.
     const run = await startRun(server, workspaceId);
     await until(async () => (await getPipelineRun(server, run.id)).blocked !== undefined);
     await json(await server.request("POST", `/api/pipelines/runs/${run.id}/cancel`));

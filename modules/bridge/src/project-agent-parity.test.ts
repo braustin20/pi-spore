@@ -29,7 +29,11 @@ import { attentionModule } from "@pi-spore/mod-attention/server";
 import { createGithubPrModule } from "@pi-spore/mod-github-pr/server";
 import { kanbanModule } from "@pi-spore/mod-kanban/server";
 import { memoryModule } from "@pi-spore/mod-memory/server";
-import { type Pipelines, PipelinesKey, pipelinesModule } from "@pi-spore/mod-pipelines/server";
+import {
+  createPipelinesModule,
+  type Pipelines,
+  PipelinesKey,
+} from "@pi-spore/mod-pipelines/server";
 import { projectsModule } from "@pi-spore/mod-projects/server";
 import { runsModule } from "@pi-spore/mod-runs/server";
 import { vcsFolderModule } from "@pi-spore/mod-vcs-folder/server";
@@ -192,6 +196,7 @@ async function startServer(
     ...(options.roleDefaults ? { roleDefaults: options.roleDefaults } : {}),
     baseEnv: {
       PATH: process.env.PATH,
+      FAKE_PI_MODELS: "fake/mid,claude-bridge/claude-opus-5-5",
       ...(options.script ? scriptEnv(options.script, scratch) : {}),
       FAKE_PI_RECORD: launchLogPath(),
     },
@@ -212,7 +217,7 @@ async function startServer(
       createGithubPrModule({
         gh: { command: process.execPath, args: [FAKE_GH, ghStatePath()] },
       }),
-      pipelinesModule,
+      createPipelinesModule(async () => undefined),
       runsModule,
       memoryModule,
       bridgeModule,

@@ -115,6 +115,7 @@ const parseJson = (text, where) => {
 };
 
 let sessionFile = arg("--session");
+let stagePin;
 let lastEntryId = null;
 let entryCount = 0;
 /** With FAKE_PI_LAZY_SESSION=1, the lines of a new session that Pi has not written yet. */
@@ -144,6 +145,7 @@ if (forkSource) {
   entryCount = copied.length + 1;
 } else if (sessionFile) {
   const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
+  stagePin = parseJson(lines[0], sessionFile).stagePin;
   const last = parseJson(lines.at(-1) ?? "", sessionFile);
   if (last.parseError) {
     process.stderr.write(`${last.parseError}\n`);
@@ -156,7 +158,9 @@ if (forkSource) {
   mkdirSync(dir, { recursive: true });
   // The pid keeps two agents that start in the same millisecond (a parallel review group) apart, as Pi's uuid does.
   sessionFile = join(dir, `${Date.now()}_${process.pid}_fake.jsonl`);
-  const header = `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: process.cwd() })}\n`;
+  if (process.env.PI_SPORE_CHAT_KIND === "stage")
+    stagePin = { provider: arg("--provider"), id: arg("--model"), thinking: arg("--thinking") };
+  const header = `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: process.cwd(), stagePin })}\n`;
   if (process.env.FAKE_PI_LAZY_SESSION === "1") unwritten = header;
   else writeFileSync(sessionFile, header);
 }
@@ -176,14 +180,20 @@ const appendEntry = (entry) => {
 const appendMessage = (message) => appendEntry({ type: "message", message });
 
 let model = {
-  provider: arg("--provider") ?? "fake",
-  id: arg("--model") ?? "fake-1",
+  provider: stagePin?.provider ?? arg("--provider") ?? "fake",
+  id: stagePin?.id ?? arg("--model") ?? "fake-1",
   name: "Fake",
   contextWindow: 100000,
   reasoning: true,
   input: ["text", "image"],
 };
-let thinkingLevel = arg("--thinking") ?? "medium";
+let thinkingLevel = stagePin?.thinking ?? arg("--thinking") ?? "medium";
+const localPin = process.env.PI_SPORE_LOCAL_PIN && JSON.parse(process.env.PI_SPORE_LOCAL_PIN);
+const responseModel = () => {
+  if (!localPin || model.provider !== "spore" || model.id !== "auto") return model;
+  const slash = localPin.model.indexOf("/");
+  return { provider: localPin.model.slice(0, slash), id: localPin.model.slice(slash + 1) };
+};
 const catalogPath = join(process.env.PI_SPORE_HOME ?? ".", "model-servers.json");
 const catalog = () =>
   existsSync(catalogPath)
@@ -391,8 +401,8 @@ async function toolCallMessage(call) {
   const assistant = {
     role: "assistant",
     content: [call],
-    provider: model.provider,
-    model: model.id,
+    provider: responseModel().provider,
+    model: responseModel().id,
     ...usage(),
     stopReason: "toolUse",
     timestamp,
@@ -521,6 +531,18 @@ async function scripted(text) {
     position = Number(readFileSync(cursorFile, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+  if (localPin && model.provider === "spore" && model.id === "auto") {
+    const { turn, ...route } = localPin;
+    appendEntry({
+      type: "custom",
+      customType: "pi.virtual-model-state",
+      data: {
+        provider: model.provider,
+        modelId: model.id,
+        state: { route: "local", ...route, stageTurn: turn },
+      },
+    });
   }
   const entry = script[role]?.[position];
   if (entry === undefined) {
@@ -747,8 +769,8 @@ async function run(text, images = [], emitStart = true, startResponse) {
             { type: "text", text: aborted ? reply.slice(0, 3) : reply },
           ]
         : [],
-    provider: call.provider ?? model.provider,
-    model: call.model ?? model.id,
+    provider: call.provider ?? responseModel().provider,
+    model: call.model ?? responseModel().id,
     ...usage(),
     ...(call.usage ? { usage: { totalTokens: 0, cost: { total: 0 }, ...call.usage } } : {}),
     ...(call.thinkingLevel ? { thinkingLevel: call.thinkingLevel } : {}),
