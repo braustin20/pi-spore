@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
 import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
+import { estimateTokens } from "./estimate.js";
 import { MAX_PROMPT_CHARS, WORKER_BRIEF } from "./jev.js";
 import { LocalLocks } from "./lock.js";
 import { readRecords, routingFile } from "./records.js";
@@ -632,6 +633,15 @@ describe("Router: first request of a session", () => {
     const { router } = harness();
     const { ctx } = fakeContext(cwd);
     expect(ref(await router.route(userRequest("Refactor src/huge.ts"), ctx))).toBe(OPUS);
+  });
+
+  it("counts distinct files after a long separator in the brief", async () => {
+    writeFileSync(join(cwd, "src/README"), "abcd");
+    writeFileSync(join(cwd, "notes.md"), "12345");
+    const brief = `${"-".repeat(8192)}\nSee ./src/math.ts, src/README and notes.md. Repeat notes.md.`;
+    const estimate = await estimateTokens("", [], brief, cwd);
+    expect(estimate.namedFiles).toEqual(["./src/math.ts", "src/README", "notes.md"]);
+    expect(estimate.files).toBe(8);
   });
 
   it("counts the system prompt in the estimate", async () => {
