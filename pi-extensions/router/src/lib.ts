@@ -8,7 +8,7 @@ export {
   WORKER_BRIEF,
 } from "./jev.js";
 export { appendRecord, pruneRecords, RoutingRecord, readRecords, routingFile } from "./records.js";
-export { parseLocalPin } from "./router.js";
+export { checkLocalResume } from "./router.js";
 export {
   DEFAULT_SETTINGS,
   DEFAULT_TIERS,

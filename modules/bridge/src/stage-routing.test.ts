@@ -47,19 +47,20 @@ const routine = async () => ({
 
 const local = { ...pi, contextWindow: 100000, budget: 0.5, concurrency: 1 };
 
-it("resumes a virtual worker on its saved physical local model and rejects another target", async () => {
-  const classifier = vi.fn(routine);
-  const server = await start({
-    classifier,
-    env: scriptEnv({ worker: ["crash", DONE, "crash", DONE] }),
-  });
-  const { workspaceId } = await workspace(server, "resume-local");
-  userPipeline(server.paths.root, "p", IMPLEMENT);
-  writeFileSync(
-    join(server.paths.root, "settings.json"),
-    JSON.stringify({ router: { localTargets: [local] } }),
-  );
-  for (const mismatch of [false, true]) {
+it.each(["intact", "model", "thinking", "rung", "stageTurn", "selection"] as const)(
+  "checks spore/auto recovery against the saved local pin: %s",
+  async (scenario) => {
+    const classifier = vi.fn(routine);
+    const server = await start({
+      classifier,
+      env: scriptEnv({ worker: ["crash", DONE] }),
+    });
+    const { workspaceId } = await workspace(server, "resume-local");
+    userPipeline(server.paths.root, "p", IMPLEMENT);
+    writeFileSync(
+      join(server.paths.root, "settings.json"),
+      JSON.stringify({ router: { localTargets: [local] } }),
+    );
     const { run } = await json<{ run: PipelineRun }>(await startRun(server, workspaceId), 201);
     const current = () => getRun(server, run.id);
     await until(async () => !!(await current()).blocked);
@@ -70,24 +71,44 @@ it("resumes a virtual worker on its saved physical local model and rejects anoth
       turn?.agentId as string,
     )?.session_file as string;
     const text = readFileSync(session, "utf8");
-    expect(text).toContain('"modelId":"mid"');
-    if (mismatch) writeFileSync(session, text.replace('"modelId":"mid"', '"modelId":"strong"'));
+    const lines = text
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const saved = lines.at(-1).data;
+    expect(saved).toMatchObject({
+      provider: "spore",
+      modelId: "auto",
+      state: { model: local.model, thinking: local.thinking, rung: 1, stageTurn: turn?.id },
+    });
+    if (scenario !== "intact") {
+      if (scenario === "selection") lines[0].stagePin = { provider: "fake", id: "mid" };
+      else
+        saved.state[scenario] = {
+          model: "fake/strong",
+          thinking: "low",
+          rung: 2,
+          stageTurn: "other",
+        }[scenario];
+      writeFileSync(session, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+    }
     await json(await server.request("POST", `/api/pipelines/runs/${run.id}/retry`));
     await until(async () => {
       const next = await current();
       return next.state === "passed" || (!!next.blocked && next.turns[0]?.attempts === 2);
     });
     const result = await current();
-    if (mismatch) expect(result.blocked).toContain("fake/mid");
+    if (scenario !== "intact")
+      expect(result.blocked).toContain(scenario === "selection" ? "spore/auto" : "fake/mid");
     else {
       expect(result.state, result.blocked).toBe("passed");
       expect(result.turns).toMatchObject([
         { id: turn?.id, agentId: turn?.agentId, model: local.model, attempts: 2 },
       ]);
     }
-  }
-  expect(classifier).toHaveBeenCalledTimes(2);
-});
+    expect(classifier).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("admits a permitted local target even when every cloud rung is native", async () => {
   const server = await start({

@@ -1878,9 +1878,10 @@ See [ADR 0009](decisions/0009-model-routing.md), [ADR 0010](decisions/0010-local
 - Cloud Pi stages launch on the physical model. Only a local selection uses `spore/auto` to enforce an exact
   `PI_SPORE_LOCAL_PIN` from the open turn. The extension checks the real prompt budget, target, task grant,
   queue, health and lock without classifying again or escalating. The pin binds both local rungs to the same
-  open turn through answers and retries. A resumed virtual stage with a local pin must restore the saved physical
-  model and thinking level. A local worker grant cannot be reused for corrections. Stateless direct calls
-  (compaction or extension requests) use the stage pin and lease, not fresh task admission. A previous
+  open turn through answers and retries. On resume, Pi must still select `spore/auto`. The latest saved
+  `spore/auto` state on the active branch must match the pinned local model, thinking level, rung and turn.
+  A local worker grant cannot be reused for corrections. Stateless direct calls (compaction or extension
+  requests) use the stage pin and lease, not fresh task admission. A previous
   physical model or thinking level must match the pin when supplied. A changed target or failed check
   stops work. Plain Pi routing ignores non-Pi rungs.
 - On every request the Pi extension checks the whole settings file. Invalid settings and forbidden routes still stop the

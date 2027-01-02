@@ -11,6 +11,7 @@ import type {
   ModelRouteRequest,
 } from "@earendil-works/pi-coding-agent";
 import Type from "typebox";
+import { Check } from "typebox/value";
 import {
   type DecideInput,
   type Decision,
@@ -73,7 +74,7 @@ export interface RouterState {
   stageTurn?: string;
 }
 
-export function parseLocalPin(value: string) {
+function parseLocalPin(value: string) {
   return parse(
     Type.Object({
       model: Type.String({ minLength: 1 }),
@@ -84,6 +85,21 @@ export function parseLocalPin(value: string) {
     JSON.parse(value),
     "local stage pin",
   );
+}
+
+export function checkLocalResume(raw: string, saved: unknown) {
+  const { model, thinking, rung, turn } = parseLocalPin(raw);
+  const expected = Type.Object({
+    route: Type.Literal("local"),
+    model: Type.Literal(model),
+    thinking: Type.Literal(thinking),
+    rung: Type.Literal(rung),
+    stageTurn: Type.Literal(turn),
+  });
+  if (!Check(expected, saved))
+    throw new Error(
+      `Saved route does not match local stage pin ${model} (${thinking}) for this turn`,
+    );
 }
 
 export type RouterRequest = ModelRouteRequest<RouterState>;

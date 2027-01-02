@@ -146,13 +146,6 @@ if (forkSource) {
 } else if (sessionFile) {
   const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
   stagePin = parseJson(lines[0], sessionFile).stagePin;
-  if (stagePin?.provider === "spore" && stagePin.id === "auto") {
-    const physical = lines
-      .map((line) => parseJson(line, sessionFile))
-      .findLast((entry) => entry.type === "model_change");
-    if (physical)
-      stagePin = { provider: physical.provider, id: physical.modelId, thinking: physical.thinking };
-  }
   const last = parseJson(lines.at(-1) ?? "", sessionFile);
   if (last.parseError) {
     process.stderr.write(`${last.parseError}\n`);
@@ -195,6 +188,12 @@ let model = {
   input: ["text", "image"],
 };
 let thinkingLevel = stagePin?.thinking ?? arg("--thinking") ?? "medium";
+const localPin = process.env.PI_SPORE_LOCAL_PIN && JSON.parse(process.env.PI_SPORE_LOCAL_PIN);
+const responseModel = () => {
+  if (!localPin || model.provider !== "spore" || model.id !== "auto") return model;
+  const slash = localPin.model.indexOf("/");
+  return { provider: localPin.model.slice(0, slash), id: localPin.model.slice(slash + 1) };
+};
 const catalogPath = join(process.env.PI_SPORE_HOME ?? ".", "model-servers.json");
 const catalog = () =>
   existsSync(catalogPath)
@@ -402,8 +401,8 @@ async function toolCallMessage(call) {
   const assistant = {
     role: "assistant",
     content: [call],
-    provider: model.provider,
-    model: model.id,
+    provider: responseModel().provider,
+    model: responseModel().id,
     ...usage(),
     stopReason: "toolUse",
     timestamp,
@@ -533,16 +532,16 @@ async function scripted(text) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (process.env.PI_SPORE_LOCAL_PIN && model.provider === "spore" && model.id === "auto") {
-    const pin = JSON.parse(process.env.PI_SPORE_LOCAL_PIN);
-    const slash = pin.model.indexOf("/");
-    model = { ...model, provider: pin.model.slice(0, slash), id: pin.model.slice(slash + 1) };
-    thinkingLevel = pin.thinking;
+  if (localPin && model.provider === "spore" && model.id === "auto") {
+    const { turn, ...route } = localPin;
     appendEntry({
-      type: "model_change",
-      provider: model.provider,
-      modelId: model.id,
-      thinking: thinkingLevel,
+      type: "custom",
+      customType: "pi.virtual-model-state",
+      data: {
+        provider: model.provider,
+        modelId: model.id,
+        state: { route: "local", ...route, stageTurn: turn },
+      },
     });
   }
   const entry = script[role]?.[position];
@@ -770,8 +769,8 @@ async function run(text, images = [], emitStart = true, startResponse) {
             { type: "text", text: aborted ? reply.slice(0, 3) : reply },
           ]
         : [],
-    provider: call.provider ?? model.provider,
-    model: call.model ?? model.id,
+    provider: call.provider ?? responseModel().provider,
+    model: call.model ?? responseModel().id,
     ...usage(),
     ...(call.usage ? { usage: { totalTokens: 0, cost: { total: 0 }, ...call.usage } } : {}),
     ...(call.thinkingLevel ? { thinkingLevel: call.thinkingLevel } : {}),

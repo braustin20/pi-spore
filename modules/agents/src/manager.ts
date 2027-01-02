@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type AgentTokens, ApiError, type EventHub, type Logger } from "@pi-spore/module-api";
-import { parseLocalPin } from "@pi-spore/router";
+import { checkLocalResume } from "@pi-spore/router";
 import {
   type Agent,
   type AgentDialog,
@@ -1297,6 +1297,8 @@ export class AgentManager {
       if (context.tools && record.role === "planner")
         throw new Error(`A launch hook gave tools to planner chat ${record.id}`);
       const resume = previous && record.ref;
+      const pin = context.env?.PI_SPORE_LOCAL_PIN;
+      if (resume && pin) checkLocalResume(pin, previous.autoState);
       let fork: string | undefined;
       let choice = previous?.model;
       let defaults: RoleDefaults = {};
@@ -1383,17 +1385,14 @@ export class AgentManager {
       if (pick && (state.model?.provider !== pick.provider || state.model.id !== pick.id))
         throw new Error("Runtime did not restore the selected model");
       if (record.kind === "stage" && (runtime.id === "pi" || live.nativeStage)) {
-        // A virtual Pi session may restore its physical model rather than its launch ref.
-        const pin = context.env?.PI_SPORE_LOCAL_PIN;
-        const expected =
-          resume && record.model === "spore/auto" ? (pin ? parseLocalPin(pin) : undefined) : record;
+        // Pi reports the virtual selection here, not the physical route used for a response.
         if (
-          expected?.model &&
-          (`${state.model?.provider}/${state.model?.id}` !== expected.model ||
-            (expected.thinking && state.thinkingLevel !== expected.thinking))
+          record.model &&
+          (`${state.model?.provider}/${state.model?.id}` !== record.model ||
+            (record.thinking && state.thinkingLevel !== record.thinking))
         )
           throw new Error(
-            `Runtime did not confirm stage model ${expected.model}${expected.thinking ? ` (${expected.thinking})` : ""}`,
+            `Runtime did not confirm stage model ${record.model}${record.thinking ? ` (${record.thinking})` : ""}`,
           );
       }
       if (resume && state.ref !== resume)
